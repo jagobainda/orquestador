@@ -2,7 +2,7 @@ import { useId, useState, type FormEvent, type KeyboardEvent } from "react";
 
 import { api } from "../../api/client";
 import { useApp } from "../../app/AppContext";
-import { alertClass, buttonClass, errorText, fieldClass } from "./ui";
+import { alertClass, buttonClass, errorText, fieldClass, rowClass } from "./ui";
 
 interface Outgoing {
   messageId: string;
@@ -70,7 +70,7 @@ export function Composer({
           {outbox.map((entry) => (
             <li
               key={entry.messageId}
-              className="flex flex-col gap-2 rounded-control p-4 shadow-control"
+              className={`flex flex-col gap-2 p-4 ${rowClass}`}
             >
               <p className="whitespace-pre-wrap break-words">{entry.text}</p>
               {entry.error === null ? (

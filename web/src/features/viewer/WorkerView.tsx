@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, type ReactNode } from "react";
 
 import type { Event, Worker } from "../../api/types";
 import { Markdown } from "../chat/Markdown";
-import { focusRing } from "../chat/ui";
+import { alertClass, focusRing, logClass, rowClass } from "../chat/ui";
 import {
   agentTranscript,
   isNearBottom,
@@ -26,8 +26,6 @@ const SPEAKER_LABELS: Record<Speaker, string> = {
   assistant: "Agente",
   system: "Sistema",
 };
-
-const stateClass = "font-medium text-accent-strong";
 
 const blockClass =
   "mt-1 font-mono text-sm break-words whitespace-pre-wrap text-ink";
@@ -71,7 +69,7 @@ export function WorkerView({ worker, transcript, now }: WorkerViewProps) {
       </h3>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
         <Fact label="Estado">
-          <span className={stateClass}>{STATE_LABELS[worker.state]}</span>
+          <span className={alertClass}>{STATE_LABELS[worker.state]}</span>
         </Fact>
         <Fact label="Proveedor">{modelLine(worker)}</Fact>
         {worker.phase !== null && <Fact label="Fase">{worker.phase}</Fact>}
@@ -97,7 +95,7 @@ export function WorkerView({ worker, transcript, now }: WorkerViewProps) {
         )}
       </dl>
       {worker.report !== null && (
-        <details className="rounded-control px-4 py-3 shadow-control contrast-more:border contrast-more:border-muted">
+        <details className={`px-4 py-3 ${rowClass}`}>
           <summary className={`cursor-pointer font-semibold ${focusRing}`}>
             Informe
           </summary>
@@ -110,7 +108,7 @@ export function WorkerView({ worker, transcript, now }: WorkerViewProps) {
         aria-label={`Transcripción: ${title}`}
         tabIndex={0}
         onScroll={onScroll}
-        className={`max-h-[60vh] overflow-y-auto rounded-card bg-surface p-6 inset-shadow-sunken ${focusRing}`}
+        className={logClass}
       >
         {items.length === 0 ? (
           <p className="text-muted">Aún no hay actividad de este trabajador.</p>
@@ -161,7 +159,7 @@ function TranscriptEntry({ item }: { item: TranscriptItem }) {
             <span className="font-semibold">
               {scope === "turn" ? "Fin del turno" : "Fin del trabajo"}:{" "}
             </span>
-            <span className={stateClass}>{outcomeLabel(outcome)}</span>
+            <span className={alertClass}>{outcomeLabel(outcome)}</span>
             {exitCode !== null && (
               <span className="text-muted"> · código {exitCode}</span>
             )}
@@ -175,7 +173,7 @@ function TranscriptEntry({ item }: { item: TranscriptItem }) {
       return (
         <p className="text-sm">
           <span className="text-muted">Estado: </span>
-          <span className={stateClass}>{STATE_LABELS[state]}</span>
+          <span className={alertClass}>{STATE_LABELS[state]}</span>
           {detail !== null && ` · ${detail}`}
         </p>
       );
@@ -193,7 +191,7 @@ function toolStatus({ result }: ToolItem): string {
 function ToolEntry({ item }: { item: ToolItem }) {
   const { call, result } = item;
   return (
-    <details className="rounded-control px-4 py-3 shadow-control contrast-more:border contrast-more:border-muted">
+    <details className={`px-4 py-3 ${rowClass}`}>
       <summary className={`cursor-pointer ${focusRing}`}>
         <span className="font-semibold">
           {call?.content.name ?? "Herramienta"}
@@ -204,7 +202,7 @@ function ToolEntry({ item }: { item: ToolItem }) {
             {summaryLine(call.content.inputSummary)}
           </span>
         )}
-        <span className={`text-sm ${stateClass}`}> · {toolStatus(item)}</span>
+        <span className={`text-sm ${alertClass}`}> · {toolStatus(item)}</span>
       </summary>
       {call !== null && (
         <>

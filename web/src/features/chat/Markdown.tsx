@@ -1,6 +1,8 @@
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+import { focusRing } from "./ui";
+
 const SAFE_PROTOCOLS = new Set(["http:", "https:"]);
 
 export function safeHref(url: string): string | null {
@@ -19,7 +21,7 @@ const components: Components = {
         href={href}
         target="_blank"
         rel="noopener noreferrer"
-        className="text-accent-strong underline"
+        className={`text-accent-strong underline ${focusRing}`}
       >
         {children}
       </a>

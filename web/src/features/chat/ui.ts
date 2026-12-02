@@ -16,6 +16,14 @@ export const choiceClass = `size-4 shrink-0 accent-accent-strong ${focusRing}`;
 
 export const alertClass = "font-medium text-accent-strong";
 
+export const rowClass =
+  "rounded-control shadow-control contrast-more:border contrast-more:border-muted";
+
+export const noticeClass =
+  "flex flex-col gap-3 rounded-control p-4 inset-shadow-control";
+
+export const logClass = `max-h-[60vh] overflow-y-auto rounded-card bg-surface p-6 inset-shadow-sunken ${focusRing}`;
+
 export function errorText(error: unknown): string {
   return isApiError(error)
     ? error.message
