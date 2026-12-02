@@ -166,6 +166,8 @@ The exact field validation, required keys, enum values, ordering and diagnostic 
 
 Toggle accepts an existing ID and a boolean. Enabling requires `estado_verificacion == "verificado"`. Validate the candidate pair before replacing the provider file. The API sends a strong ETag over current configuration bytes, including policy. The CLI captures the same revision when reading. Recheck under the exclusive lock immediately before replacing the file via a sibling temporary. A stale revision yields a conflict and fresh state on reload. Toggling changes only `habilitado` and future launches and selections.
 
+Default configuration: the sanitized `crates/orq-engine/defaults/` files are installed atomically, without overwriting, only by the server on startup when the default data root has neither `proveedores.json` nor `politica.json`. `orq` never installs them implicitly; on a root without configuration it fails with code 1 and a Spanish hint to run `orq migrar --desde <skill>` or open the app. `orq migrar` imports the real configuration as described in Migration source.
+
 ## Portable archive
 
 The archive has exactly four regular entries at the ZIP root. Use deflate and allow stored entries on read.

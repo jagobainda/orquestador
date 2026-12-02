@@ -28,6 +28,7 @@ The P-001–205 matrix is the compatibility baseline. Several observed defects w
 | P-203 | Repair the broken quota table in the Markdown transition. |
 | P-204 | Compare the recorded CLI contracts using fake fixtures. Surface installed version differences through comprobar. |
 | P-205 | Read both encodings and keep legacy ASCII escaping for new tareas.categorias values. |
+| All commands (line endings) | orq writes stdout and stderr with LF line endings on every platform. Python text mode writes CRLF on Windows. JSON consumers are unaffected; parity fixtures normalize CRLF to LF. |
 
 ## Consequences
 
