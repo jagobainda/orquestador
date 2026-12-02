@@ -5,6 +5,7 @@ use clap::Parser;
 use orq_server::{ServerOptions, bind};
 
 const DEFAULT_PORT: u16 = 4317;
+const PORT_ENV: &str = "ORQ_PORT";
 
 #[derive(Parser)]
 #[command(
@@ -19,14 +20,24 @@ struct Options {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let options = Options::parse();
+    let options = match Options::try_parse() {
+        Ok(options) => options,
+        Err(error) if error.use_stderr() => {
+            eprintln!("Argumentos no válidos. Uso: orq-server [--port <puerto>]");
+            return ExitCode::from(2);
+        }
+        Err(error) => {
+            let _ = error.print();
+            return ExitCode::SUCCESS;
+        }
+    };
     let port = match options.port {
         Some(port) => port,
-        None => match std::env::var("ORQ_PORT") {
+        None => match std::env::var(PORT_ENV) {
             Ok(value) => match value.parse() {
                 Ok(port) => port,
                 Err(_) => {
-                    eprintln!("ORQ_PORT no es un puerto válido.");
+                    eprintln!("{PORT_ENV} no es un puerto válido.");
                     return ExitCode::from(2);
                 }
             },
@@ -35,13 +46,13 @@ async fn main() -> ExitCode {
     };
     let server = match bind(ServerOptions {
         port,
-        folder_picker: None,
+        ..ServerOptions::default()
     })
     .await
     {
         Ok(server) => server,
-        Err(_) => {
-            eprintln!("No se pudo abrir el puerto {port} en 127.0.0.1.");
+        Err(error) => {
+            eprintln!("{error}");
             return ExitCode::from(1);
         }
     };

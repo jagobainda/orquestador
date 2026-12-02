@@ -1,0 +1,469 @@
+use std::fs;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use axum::http::StatusCode;
+use orq_core::interaction::{Interaction, InteractionKind, InteractionRef, Permission};
+use orq_core::projection::{FramePayload, OpenedInteraction, RunState};
+use orq_engine::store::app::AppStore;
+use orq_engine::supervisor::process::pid_is_alive;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::{
+    App, CLOSE, FIRST_TURN, INITIALIZE, PERMISSION, PROMPT, SECOND_END, SECOND_TURN, UNKNOWN_ID,
+    WAIT, assert_contiguous, data_root,
+};
+
+const MESSAGE_ID: &str = "22222222-2222-4222-8222-222222222222";
+const FOLLOW_UP: &str = "Sigue con la segunda parte.";
+
+async fn assert_gone(project: &Path) {
+    let pid: u32 = fs::read_to_string(project.join("pid.txt"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let deadline = Instant::now() + WAIT;
+    while pid_is_alive(pid) {
+        assert!(Instant::now() < deadline, "fake Claude {pid} still alive");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+fn user_contents(project: &Path) -> Vec<String> {
+    fs::read_to_string(project.join("stdin.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|line| line["type"] == "user")
+        .map(|line| line["message"]["content"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn of_type<'a>(events: &'a [Value], kind: &str) -> Vec<&'a Value> {
+    events
+        .iter()
+        .filter(|event| event["type"] == kind)
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hosted_run_goes_from_start_to_stop_through_a_message_and_a_permission() {
+    let app = App::new().await;
+    let script = [
+        INITIALIZE,
+        FIRST_TURN,
+        SECOND_TURN,
+        PERMISSION,
+        SECOND_END,
+        CLOSE,
+    ];
+    let (project_id, project) = app.project("proyecto con espacios ñ", &script).await;
+    assert_eq!(app.active_run().await, Value::Null);
+
+    let started = app
+        .post(
+            "/api/v1/runs",
+            json!({"projectId": project_id, "prompt": PROMPT}),
+        )
+        .await;
+    assert_eq!(started.status, StatusCode::CREATED);
+    let run = started.json()["run"].take();
+    let run_id = run["id"].as_str().unwrap();
+    assert_eq!(run["projectId"], project_id.as_str());
+    assert_eq!(run["state"], "starting");
+    assert_eq!(run["endedAt"], Value::Null);
+    assert_eq!(run["hostSessionId"], Value::Null);
+    assert_eq!(run["resumeCommand"], Value::Null);
+
+    let idle = app.until_state("idle").await;
+    assert_eq!(
+        idle,
+        json!({"runId": run_id, "projectId": project_id, "state": "idle", "pendingInteractions": 0})
+    );
+    app.post(
+        "/api/v1/runs",
+        json!({"projectId": project_id, "prompt": PROMPT}),
+    )
+    .await
+    .assert_error(StatusCode::CONFLICT, "host_busy");
+    let listed = app
+        .get(&format!("/api/v1/projects/{project_id}/runs"))
+        .await
+        .json();
+    assert_eq!(listed["runs"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["runs"][0]["id"], run_id);
+
+    let run_uri = format!("/api/v1/runs/{run_id}");
+    let messages = format!("{run_uri}/messages");
+    let message = json!({"messageId": MESSAGE_ID, "text": FOLLOW_UP});
+    for _ in 0..2 {
+        let accepted = app.post(&messages, message.clone()).await;
+        assert_eq!(accepted.status, StatusCode::ACCEPTED);
+        assert_eq!(accepted.json(), json!({"messageId": MESSAGE_ID}));
+    }
+    app.post(
+        &messages,
+        json!({"messageId": MESSAGE_ID, "text": "Otro texto."}),
+    )
+    .await
+    .assert_error(StatusCode::CONFLICT, "message_conflict");
+    for body in [
+        json!({"messageId": MESSAGE_ID, "text": "  "}),
+        json!({"messageId": "no-es-uuid", "text": "Hola"}),
+        json!({"messageId": MESSAGE_ID, "text": "Hola", "agentId": "task:1"}),
+    ] {
+        app.post(&messages, body)
+            .await
+            .assert_error(StatusCode::BAD_REQUEST, "invalid_request");
+    }
+
+    let waiting = app
+        .until_active(|active| active["pendingInteractions"] == 1)
+        .await;
+    assert_eq!(waiting["state"], "awaiting_input");
+    let snapshot = app.get(&run_uri).await.json();
+    assert_eq!(snapshot["run"]["state"], "awaiting_input");
+    let interactions = snapshot["interactions"].as_array().unwrap();
+    assert_eq!(interactions.len(), 1);
+    assert_eq!(interactions[0]["kind"], "permission");
+    assert_eq!(interactions[0]["tool"], "Bash");
+    assert_eq!(interactions[0]["canRemember"], false);
+    let interaction_id = interactions[0]["id"].as_str().unwrap();
+    let answer = format!("{run_uri}/interactions/{interaction_id}/answer");
+    let allow = json!({"kind": "permission", "decision": "allow", "remember": false});
+    for invalid in [
+        json!({"kind": "permission", "decision": "quizas", "remember": false}),
+        json!({"kind": "permission", "decision": "allow", "remember": false, "extra": 1}),
+        json!({"kind": "permission", "decision": "allow", "remember": true}),
+        json!({"kind": "question", "dismiss": true}),
+    ] {
+        app.post(&answer, invalid)
+            .await
+            .assert_error(StatusCode::BAD_REQUEST, "invalid_request");
+    }
+    app.post(
+        &format!("{run_uri}/interactions/{UNKNOWN_ID}/answer"),
+        allow.clone(),
+    )
+    .await
+    .assert_error(StatusCode::CONFLICT, "interaction_stale");
+    assert_eq!(app.active_run().await["pendingInteractions"], 1);
+    let preview = app
+        .post(
+            &format!("/api/v1/data/import/{UNKNOWN_ID}/commit"),
+            json!({"confirmed": true}),
+        )
+        .await;
+    preview.assert_error(StatusCode::CONFLICT, "host_busy");
+
+    let answered = app.post(&answer, allow.clone()).await;
+    assert_eq!(answered.status, StatusCode::NO_CONTENT);
+    assert!(answered.body.is_empty());
+    app.post(&answer, allow.clone())
+        .await
+        .assert_error(StatusCode::CONFLICT, "interaction_stale");
+    let settled = app
+        .until_active(|active| active["state"] == "idle" && active["pendingInteractions"] == 0)
+        .await;
+    assert_eq!(settled["runId"], run_id);
+    assert_eq!(app.get(&run_uri).await.json()["interactions"], json!([]));
+
+    let stop = format!("{run_uri}/stop");
+    for body in [
+        json!({"confirmed": false}),
+        json!({}),
+        json!({"confirmed": true, "x": 1}),
+    ] {
+        app.post(&stop, body)
+            .await
+            .assert_error(StatusCode::BAD_REQUEST, "invalid_request");
+    }
+    app.stop(run_id).await;
+    assert_gone(&project).await;
+
+    let ended = app.get(&run_uri).await.json();
+    let session = ended["run"]["hostSessionId"].as_str().unwrap();
+    assert!(Uuid::parse_str(session).is_ok());
+    assert_eq!(ended["run"]["state"], "canceled");
+    assert!(ended["run"]["endedAt"].is_string());
+    assert_eq!(
+        ended["run"]["resumeCommand"],
+        format!("claude --resume {session}").as_str()
+    );
+    assert_eq!(ended["interactions"], json!([]));
+    let workers = ended["workers"].as_array().unwrap();
+    assert_eq!(workers.len(), 1);
+    assert_eq!(workers[0]["id"], "root");
+    assert_eq!(workers[0]["role"], "orchestrator");
+    assert_eq!(workers[0]["state"], "canceled");
+
+    let events = app.events(run_id).await;
+    assert_contiguous(&events, 1);
+    assert_eq!(ended["cursor"], events.len());
+    let states: Vec<&str> = of_type(&events, "run.updated")
+        .iter()
+        .filter_map(|event| event["data"]["state"].as_str())
+        .collect();
+    let mut transitions = states.clone();
+    transitions.dedup();
+    assert_eq!(
+        transitions,
+        [
+            "starting",
+            "running",
+            "idle",
+            "running",
+            "awaiting_input",
+            "running",
+            "idle",
+            "stopping",
+            "canceled"
+        ]
+    );
+    let opened = of_type(&events, "interaction.opened");
+    assert_eq!(opened.len(), 1);
+    assert_eq!(
+        opened[0]["data"],
+        json!({"id": interaction_id, "kind": "permission"})
+    );
+    let closed = of_type(&events, "interaction.closed");
+    assert_eq!(closed.len(), 1);
+    assert_eq!(
+        closed[0]["data"],
+        json!({"id": interaction_id, "outcome": "answered"})
+    );
+    let texts: Vec<(&str, &str)> = of_type(&events, "transcript.upserted")
+        .iter()
+        .filter(|event| event["data"]["kind"] == "message")
+        .map(|event| {
+            let content = &event["data"]["content"];
+            (
+                content["speaker"].as_str().unwrap(),
+                content["text"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert!(texts.contains(&("user", PROMPT)));
+    assert!(texts.contains(&("user", FOLLOW_UP)));
+    assert!(texts.contains(&("assistant", "Inicio el trabajo.")));
+    assert!(texts.contains(&("assistant", "Sigo con ello.")));
+    assert!(events.iter().all(|event| {
+        event["type"] != "transcript.upserted" || event["data"]["agentId"] == "root"
+    }));
+    assert_eq!(
+        user_contents(&project),
+        [format!("/orquestador {PROMPT}"), FOLLOW_UP.to_owned()]
+    );
+
+    let mut paged = Vec::new();
+    let mut after = 0;
+    loop {
+        let page = app
+            .get(&format!("{run_uri}/events?after={after}&limit=4"))
+            .await
+            .json();
+        let frames = page["events"].as_array().unwrap();
+        assert!(frames.len() <= 4);
+        paged.extend(frames.iter().cloned());
+        after = page["next"].as_u64().unwrap();
+        if page["hasMore"] == false {
+            break;
+        }
+    }
+    assert_eq!(paged, events);
+    let beyond = app
+        .get(&format!("{run_uri}/events?after={}", events.len() + 5))
+        .await
+        .json();
+    assert_eq!(
+        beyond,
+        json!({"events": [], "next": events.len() + 5, "hasMore": false})
+    );
+    for query in ["limit=0", "limit=501", "after=-1", "after=x", "limit=x"] {
+        app.get(&format!("{run_uri}/events?{query}"))
+            .await
+            .assert_error(StatusCode::BAD_REQUEST, "invalid_request");
+    }
+
+    app.post(&stop, json!({"confirmed": true}))
+        .await
+        .assert_error(StatusCode::CONFLICT, "run_inactive");
+    app.post(&messages, message)
+        .await
+        .assert_error(StatusCode::CONFLICT, "run_inactive");
+    app.post(&answer, allow)
+        .await
+        .assert_error(StatusCode::CONFLICT, "run_inactive");
+    assert_eq!(app.active_run().await, Value::Null);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unknown_runs_and_projects_are_not_found() {
+    let app = App::new().await;
+    let run_uri = format!("/api/v1/runs/{UNKNOWN_ID}");
+    for uri in [
+        run_uri.clone(),
+        format!("{run_uri}/events"),
+        "/api/v1/runs/no-es-uuid".to_owned(),
+    ] {
+        app.get(&uri)
+            .await
+            .assert_error(StatusCode::NOT_FOUND, "not_found");
+    }
+    for (uri, body) in [
+        (
+            format!("{run_uri}/messages"),
+            json!({"messageId": MESSAGE_ID, "text": "Hola"}),
+        ),
+        (format!("{run_uri}/stop"), json!({"confirmed": true})),
+        (
+            format!("{run_uri}/interactions/{UNKNOWN_ID}/answer"),
+            json!({"kind": "question", "dismiss": true}),
+        ),
+        (
+            "/api/v1/runs".to_owned(),
+            json!({"projectId": UNKNOWN_ID, "prompt": PROMPT}),
+        ),
+    ] {
+        app.post(&uri, body)
+            .await
+            .assert_error(StatusCode::NOT_FOUND, "not_found");
+    }
+    for body in [
+        json!({"projectId": UNKNOWN_ID, "prompt": " "}),
+        json!({"projectId": UNKNOWN_ID}),
+        json!({"projectId": UNKNOWN_ID, "prompt": PROMPT, "agentId": "task:1"}),
+    ] {
+        app.post("/api/v1/runs", body)
+            .await
+            .assert_error(StatusCode::BAD_REQUEST, "invalid_request");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn startup_failure_becomes_a_failed_run_and_frees_the_host() {
+    let app = App::new().await;
+    let outdated = INITIALIZE.replace("2.1.334", "2.1.333");
+    let (project_id, project) = app.project("antiguo", &[&outdated, CLOSE]).await;
+    let run_id = app.start(&project_id).await;
+    app.until_active(Value::is_null).await;
+    let failed = app.get(&format!("/api/v1/runs/{run_id}")).await.json();
+    assert_eq!(failed["run"]["state"], "failed");
+    assert!(failed["run"]["endedAt"].is_string());
+    assert_eq!(failed["run"]["resumeCommand"], Value::Null);
+    assert_contiguous(&app.events(&run_id).await, 1);
+    assert_gone(&project).await;
+    assert!(user_contents(&project).is_empty());
+
+    fs::remove_dir_all(&project).unwrap();
+    app.post(
+        "/api/v1/runs",
+        json!({"projectId": project_id, "prompt": PROMPT}),
+    )
+    .await
+    .assert_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid_path");
+    assert_eq!(app.active_run().await, Value::Null);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_cancels_a_run_that_is_still_starting() {
+    let app = App::new().await;
+    let (project_id, project) = app.project("lento", &["hang"]).await;
+    let run_id = app.start(&project_id).await;
+    assert_eq!(app.active_run().await["state"], "starting");
+    app.post(
+        &format!("/api/v1/runs/{run_id}/messages"),
+        json!({"messageId": MESSAGE_ID, "text": "Hola"}),
+    )
+    .await
+    .assert_error(StatusCode::CONFLICT, "run_inactive");
+    let deadline = Instant::now() + WAIT;
+    while !project.join("pid.txt").exists() {
+        assert!(Instant::now() < deadline, "fake Claude did not start");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    app.stop(&run_id).await;
+    let canceled = app.get(&format!("/api/v1/runs/{run_id}")).await.json();
+    assert_eq!(canceled["run"]["state"], "canceled");
+    assert_gone(&project).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn restart_marks_the_interrupted_run_and_expires_its_interactions() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("proyecto");
+    fs::create_dir_all(&project).unwrap();
+    let interaction_id = Uuid::new_v4();
+    let run_id = {
+        let mut store = AppStore::open(&data_root(dir.path())).unwrap();
+        let project = store.open_project(project.to_str().unwrap()).unwrap();
+        let FramePayload::RunUpdated(run) = store.create_run(project.id).unwrap().payload else {
+            panic!("run frame expected");
+        };
+        store.transition(run.id, RunState::AwaitingInput).unwrap();
+        store
+            .set_session(
+                run.id,
+                Some("11111111-1111-4111-8111-111111111111"),
+                Some("claude --resume 11111111-1111-4111-8111-111111111111"),
+            )
+            .unwrap();
+        let opened = OpenedInteraction::Full(Interaction::Permission(Permission {
+            id: interaction_id,
+            source_agent_id: None,
+            created_at: chrono::Utc::now(),
+            tool: "Bash".into(),
+            input_summary: "npm test".into(),
+            can_remember: false,
+        }));
+        store
+            .append(run.id, FramePayload::InteractionOpened(opened))
+            .unwrap();
+        run.id
+    };
+
+    let app = App::open(dir, None)
+        .await
+        .map_err(|(_, error)| error)
+        .unwrap();
+    assert_eq!(app.active_run().await, Value::Null);
+    let recovered = app.get(&format!("/api/v1/runs/{run_id}")).await.json();
+    assert_eq!(recovered["run"]["state"], "interrupted");
+    assert!(recovered["run"]["endedAt"].is_string());
+    assert_eq!(
+        recovered["run"]["resumeCommand"],
+        "claude --resume 11111111-1111-4111-8111-111111111111"
+    );
+    assert_eq!(recovered["interactions"], json!([]));
+    let events = app.events(&run_id.to_string()).await;
+    assert_contiguous(&events, 1);
+    assert_eq!(recovered["cursor"], events.len());
+    let reference = InteractionRef {
+        id: interaction_id,
+        kind: InteractionKind::Permission,
+    };
+    assert_eq!(
+        of_type(&events, "interaction.opened")[0]["data"],
+        serde_json::to_value(reference).unwrap()
+    );
+    assert_eq!(
+        of_type(&events, "interaction.closed")[0]["data"],
+        json!({"id": interaction_id, "outcome": "expired"})
+    );
+    assert_eq!(events.last().unwrap()["data"]["state"], "interrupted");
+    for (uri, body) in [
+        ("stop", json!({"confirmed": true})),
+        ("messages", json!({"messageId": MESSAGE_ID, "text": "Hola"})),
+    ] {
+        app.post(&format!("/api/v1/runs/{run_id}/{uri}"), body)
+            .await
+            .assert_error(StatusCode::CONFLICT, "run_inactive");
+    }
+
+    let reopened = App::open(app.close(), None)
+        .await
+        .map_err(|(_, error)| error)
+        .unwrap();
+    assert_eq!(reopened.events(&run_id.to_string()).await, events);
+}

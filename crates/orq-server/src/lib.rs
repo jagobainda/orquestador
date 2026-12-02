@@ -4,6 +4,7 @@ pub mod auth;
 pub mod error;
 pub mod host;
 pub mod viewer;
-pub mod ws;
+mod ws;
 
 pub use api::{BoundServer, FolderPicker, ServerOptions, bind};
+pub use error::StartError;

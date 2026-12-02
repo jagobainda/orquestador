@@ -1,19 +1,41 @@
+mod data;
+mod projects;
+mod providers;
+mod runs;
+mod session;
+
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::future::Future;
 use std::io;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use axum::extract::State;
+use axum::extract::rejection::{JsonRejection, PathRejection};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::routing::get;
-use axum::{Json, Router, middleware};
-use orq_engine::providers::REGISTRY;
-use serde::Serialize;
+use axum::{Json, Router};
+use orq_engine::store::app::AppStore;
+use orq_engine::store::config::install_defaults;
+use orq_engine::store::paths::{DataRoot, Overrides, PathEnv};
+use orq_engine::store::portable;
+use serde::Deserialize;
+use serde_json::{Value, json};
 use tokio::net::TcpListener;
+use tokio::task::JoinHandle;
+use uuid::Uuid;
 
 use crate::auth::{self, Auth};
-use crate::error::ApiError;
-use crate::{assets, ws};
+use crate::error::{ApiError, StartError};
+use crate::host::OrchestratorHost;
+use crate::host::claude::ClaudeHost;
+use crate::host::interactions::ClaudeInteractions;
+use crate::ws;
+use data::Preview;
+use session::ActiveRun;
+
+const TEXT_BODY_LIMIT: usize = 1024 * 1024;
+const CLAUDE_EXECUTABLE: &str = "claude";
 
 pub trait FolderPicker: Send + Sync {
     fn pick_folder(&self) -> Option<PathBuf>;
@@ -23,6 +45,8 @@ pub trait FolderPicker: Send + Sync {
 pub struct ServerOptions {
     pub port: u16,
     pub folder_picker: Option<Arc<dyn FolderPicker>>,
+    pub data_root: Option<DataRoot>,
+    pub host: Option<Arc<dyn OrchestratorHost>>,
 }
 
 pub struct BoundServer {
@@ -30,6 +54,7 @@ pub struct BoundServer {
     router: Router,
     port: u16,
     launch_url: String,
+    state: Shared,
 }
 
 impl BoundServer {
@@ -41,92 +66,171 @@ impl BoundServer {
         &self.launch_url
     }
 
+    pub fn router(&self) -> Router {
+        self.router.clone()
+    }
+
     pub async fn serve(
         self,
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> io::Result<()> {
-        axum::serve(self.listener, self.router)
+        let served = axum::serve(self.listener, self.router)
             .with_graceful_shutdown(shutdown)
-            .await
+            .await;
+        self.state.shutdown().await;
+        served
     }
 }
 
-#[derive(Clone)]
-struct ApiState {
+pub(crate) type Shared = Arc<AppState>;
+pub(crate) type JsonBody<T> = Result<Json<T>, JsonRejection>;
+pub(crate) type PathParam<T> = Result<Path<T>, PathRejection>;
+
+pub(crate) struct AppState {
+    pub(crate) root: DataRoot,
+    pub(crate) store: Arc<Mutex<AppStore>>,
+    host: Arc<dyn OrchestratorHost>,
     folder_picker: Option<Arc<dyn FolderPicker>>,
+    active: Mutex<Option<Arc<ActiveRun>>>,
+    driver: Mutex<Option<JoinHandle<()>>>,
+    import: Mutex<Option<Preview>>,
+    _server_lock: File,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Capabilities {
-    native_folder_picker: bool,
+impl AppState {
+    pub(crate) fn store(&self) -> MutexGuard<'_, AppStore> {
+        locked(&self.store)
+    }
+
+    pub(crate) fn active(&self) -> Option<Arc<ActiveRun>> {
+        locked(&self.active).clone()
+    }
+
+    pub(crate) fn active_run(&self, run_id: Uuid) -> Option<Arc<ActiveRun>> {
+        self.active().filter(|active| active.run_id == run_id)
+    }
+
+    async fn shutdown(&self) {
+        if let Some(active) = self.active() {
+            let _ = session::request_stop(&active).await;
+        }
+        let driver = locked(&self.driver).take();
+        if let Some(driver) = driver {
+            let _ = driver.await;
+        }
+    }
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Provider {
-    id: &'static str,
-    name: &'static str,
-    color: &'static str,
-    icon: &'static str,
-    enabled: bool,
-    verification: &'static str,
-    can_enable: bool,
-    disabled_reason: Option<&'static str>,
-    quotas: Vec<serde_json::Value>,
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Confirmation {
+    confirmed: bool,
 }
 
-#[derive(Serialize)]
-struct Providers {
-    providers: Vec<Provider>,
-}
-
-pub async fn bind(options: ServerOptions) -> io::Result<BoundServer> {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, options.port)).await?;
-    let port = listener.local_addr()?.port();
+pub async fn bind(options: ServerOptions) -> Result<BoundServer, StartError> {
+    let root = match options.data_root {
+        Some(root) => root,
+        None => DataRoot::resolve(&PathEnv::current()).map_err(StartError::data)?,
+    };
+    let prepared = root.clone();
+    let (store, server_lock) = tokio::task::spawn_blocking(move || prepare(&prepared))
+        .await
+        .map_err(StartError::data)??;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, options.port))
+        .await
+        .map_err(|_| StartError::Port(options.port))?;
+    let port = listener
+        .local_addr()
+        .map_err(|_| StartError::Port(options.port))?
+        .port();
     let (auth, launch_token) = Auth::new(port);
     let launch_url = auth.launch_url(&launch_token);
-    let state = ApiState {
+    let state = Arc::new(AppState {
+        root,
+        store: Arc::new(Mutex::new(store)),
+        host: options.host.unwrap_or_else(|| {
+            Arc::new(ClaudeHost::new(
+                CLAUDE_EXECUTABLE,
+                Box::new(|| Box::new(ClaudeInteractions::default())),
+            ))
+        }),
         folder_picker: options.folder_picker,
-    };
+        active: Mutex::new(None),
+        driver: Mutex::new(None),
+        import: Mutex::new(None),
+        _server_lock: server_lock,
+    });
     let api = Router::new()
         .route("/capabilities", get(capabilities))
-        .route("/providers", get(providers))
+        .merge(projects::routes())
+        .merge(runs::routes())
+        .merge(providers::routes())
+        .merge(data::routes())
         .merge(ws::routes())
         .fallback(|| async { ApiError::not_found() })
-        .with_state(state);
-    let router = Router::new()
-        .nest("/api/v1", api)
-        .fallback(assets::serve)
-        .layer(middleware::from_fn_with_state(auth, auth::guard));
+        .layer(DefaultBodyLimit::max(TEXT_BODY_LIMIT))
+        .with_state(Arc::clone(&state));
     Ok(BoundServer {
         listener,
-        router,
+        router: auth::router(api, auth),
         port,
         launch_url,
+        state,
     })
 }
 
-async fn capabilities(State(state): State<ApiState>) -> Json<Capabilities> {
-    Json(Capabilities {
-        native_folder_picker: state.folder_picker.is_some(),
-    })
+fn prepare(root: &DataRoot) -> Result<(AppStore, File), StartError> {
+    fs::create_dir_all(root.path()).map_err(StartError::data)?;
+    let server_lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(root.server_lock())
+        .map_err(StartError::data)?;
+    match server_lock.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => return Err(StartError::Locked),
+        Err(TryLockError::Error(error)) => return Err(StartError::data(error)),
+    }
+    let data_lock = root.lock_exclusive().map_err(StartError::data)?;
+    portable::recover(&data_lock, root).map_err(StartError::data)?;
+    install_defaults(&root.files(&Overrides::default())).map_err(StartError::data)?;
+    drop(data_lock);
+    let mut store = AppStore::open(root).map_err(StartError::data)?;
+    store.recover_interrupted_runs().map_err(StartError::data)?;
+    Ok((store, server_lock))
 }
 
-async fn providers() -> Json<Providers> {
-    let providers = REGISTRY
-        .descriptors()
-        .map(|descriptor| Provider {
-            id: descriptor.id,
-            name: descriptor.name,
-            color: descriptor.color,
-            icon: descriptor.icon,
-            enabled: false,
-            verification: "pendiente",
-            can_enable: false,
-            disabled_reason: Some("La configuración aún no está disponible."),
-            quotas: Vec::new(),
-        })
-        .collect();
-    Json(Providers { providers })
+async fn capabilities(State(state): State<Shared>) -> Json<Value> {
+    Json(json!({"nativeFolderPicker": state.folder_picker.is_some()}))
+}
+
+pub(crate) fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(crate) async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, ApiError> + Send + 'static,
+) -> Result<T, ApiError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(ApiError::internal)?
+}
+
+pub(crate) fn body<T>(body: JsonBody<T>) -> Result<T, ApiError> {
+    body.map(|Json(body)| body).map_err(ApiError::rejected)
+}
+
+pub(crate) fn path<T>(path: PathParam<T>) -> Result<T, ApiError> {
+    path.map(|Path(path)| path)
+        .map_err(|_| ApiError::not_found())
+}
+
+fn confirmed(request: JsonBody<Confirmation>) -> Result<(), ApiError> {
+    if body(request)?.confirmed {
+        Ok(())
+    } else {
+        Err(ApiError::invalid_request("Falta la confirmación."))
+    }
 }
