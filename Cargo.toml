@@ -1,0 +1,43 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+orq-core = { path = "crates/orq-core" }
+orq-engine = { path = "crates/orq-engine" }
+orq-server = { path = "crates/orq-server" }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = { version = "=1.0.154", features = ["preserve_order"] }
+thiserror = "=2.0.21"
+chrono = { version = "=0.4.45", features = ["serde"] }
+regex = "=1.12.2"
+glob = "=0.3.3"
+dirs = "=7.0.0"
+tempfile = "=3.27.0"
+sha2 = "=0.11.1"
+rusqlite = { version = "=0.43.0", features = ["bundled"] }
+rusqlite_migration = "=2.9.0"
+zip = { version = "=9.9.0", default-features = false, features = ["deflate"] }
+which = "=8.0.6"
+process-wrap = { version = "=11.0.0", features = ["std", "tokio1"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Threading"] }
+ureq = { version = "=3.5.2", default-features = false, features = ["json"] }
+clap = { version = "=4.6.10", features = ["derive", "string"] }
+uuid = { version = "=1.29.3", features = ["v4", "serde"] }
+subtle = "=2.6.1"
+cookie = "=0.18.2"
+axum = { version = "=0.8.9", features = ["ws"] }
+tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread", "net", "sync", "time", "process", "io-util", "signal"] }
+rust-embed = { version = "=8.14.0", features = ["interpolate-folder-path", "mime-guess"] }
+tower = { version = "=0.5.3", features = ["util"] }
+tauri = { version = "=2.13.0", features = ["tray-icon"] }
+tauri-build = "=2.8.0"
+tauri-plugin-dialog = "=2.9.0"
+tauri-plugin-single-instance = "=2.5.5"
