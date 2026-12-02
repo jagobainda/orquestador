@@ -1,0 +1,2 @@
+crates/orq-engine/src/providers/*/resources/** -text
+crates/orq-engine/src/providers/*/fixtures/** -text
