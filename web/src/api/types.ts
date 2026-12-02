@@ -232,15 +232,18 @@ export interface InteractionRef {
   kind: Interaction["kind"];
 }
 
-export type QuestionAnswer =
-  | {
-      kind: "question";
-      answers: (
-        | { questionId: string; optionIds: string[] }
-        | { questionId: string; text: string }
-      )[];
-    }
-  | { kind: "question"; dismiss: true };
+export interface QuestionAnswer {
+  kind: "question";
+  answers: (
+    | { questionId: string; optionIds: string[] }
+    | { questionId: string; text: string }
+  )[];
+}
+
+export interface QuestionDismissal {
+  kind: "question";
+  dismiss: true;
+}
 
 export interface PermissionAnswer {
   kind: "permission";
@@ -248,7 +251,7 @@ export interface PermissionAnswer {
   remember: boolean;
 }
 
-export type Answer = QuestionAnswer | PermissionAnswer;
+export type Answer = QuestionAnswer | QuestionDismissal | PermissionAnswer;
 
 export type Frame =
   | { seq: number; type: "worker.upserted"; data: Worker }
@@ -264,6 +267,12 @@ export type Frame =
       type: "interaction.closed";
       data: { id: string; outcome: "answered" | "withdrawn" | "expired" };
     };
+
+export interface StatsFilter {
+  provider?: string;
+  model?: string;
+  category?: string;
+}
 
 export interface RunSnapshot {
   run: Run;
