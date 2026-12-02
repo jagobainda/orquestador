@@ -1,0 +1,16 @@
+{
+  "agentMode": "",
+  "toolPermission": "request-review",
+  "artifactReviewPolicy": "always-proceed",
+  "disableSlashCommands": true,
+  "useG1Credits": false,
+  "permissions": {
+    "deny": [
+      "write_file(*)",
+      "command(*)",
+      "read_url(*)",
+      "execute_url(*)",
+      "mcp(*)"
+    ]
+  }
+}

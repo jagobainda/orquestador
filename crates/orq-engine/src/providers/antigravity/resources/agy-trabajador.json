@@ -1,0 +1,8 @@
+{
+  "agentMode": "accept-edits",
+  "toolPermission": "proceed-in-sandbox",
+  "enableTerminalSandbox": true,
+  "artifactReviewPolicy": "always-proceed",
+  "disableSlashCommands": true,
+  "useG1Credits": false
+}
