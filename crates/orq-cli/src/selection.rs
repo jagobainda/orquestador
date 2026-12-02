@@ -1,18 +1,12 @@
-use std::fs;
-use std::io::{self, Read};
-
 use clap::ValueEnum;
-use orq_core::selection::{FailedModel, SelectionError};
+use orq_core::selection::FailedModel;
 use orq_engine::commands::context::CommandContext;
-use orq_engine::providers::REGISTRY;
-use orq_engine::selection_queries::{self as queries, QueryError, SelectionRequest};
-use orq_engine::store::config::ConfigStoreError;
-use orq_engine::store::legacy::HistoryError;
-use orq_engine::store::paths::{DataRoot, Overrides, PathEnv, PathError};
+use orq_engine::selection_queries::{self as queries, SelectionRequest};
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::args::{Cli, CliCommand, HistoryArgs, ModelAction, ModelArgs, SelectArgs, StatsArgs};
+use crate::context::{load_context, read_json_argument};
 use crate::error::CliError;
 use crate::output::{print_json, print_text, table};
 
@@ -67,30 +61,6 @@ pub fn run(cli: &Cli) -> Result<(), CliError> {
         CliCommand::Model(args) => model(&context, args),
         _ => Err(CliError::not_implemented()),
     }
-}
-
-pub fn load_context(cli: &Cli) -> Result<CommandContext, CliError> {
-    let root = DataRoot::resolve(&PathEnv::current())?;
-    let overrides = Overrides {
-        config: cli.config.as_deref(),
-        policy: cli.policy.as_deref(),
-        db: cli.db.as_deref(),
-    };
-    Ok(CommandContext::load(&root, overrides, &REGISTRY)?)
-}
-
-pub fn read_json_argument(value: &str, flag: &str) -> Result<Value, CliError> {
-    let text = if value == "-" {
-        let mut text = String::new();
-        io::stdin().read_to_string(&mut text).map(|_| text)
-    } else if value.trim_start().starts_with('{') {
-        Ok(value.to_owned())
-    } else {
-        fs::read_to_string(value)
-    }
-    .map_err(|error| CliError::runtime(format!("error: no se pudo leer {flag}: {error}")))?;
-    serde_json::from_str(&text)
-        .map_err(|error| CliError::runtime(format!("error: JSON no válido en {flag}: {error}")))
 }
 
 fn select(context: &CommandContext, args: &SelectArgs) -> Result<(), CliError> {
@@ -244,36 +214,5 @@ fn listing(rows: &[impl Serialize], json: bool, columns: &[&str]) -> Result<(), 
         print_json(&rows)
     } else {
         print_text(&table(rows, columns)?)
-    }
-}
-
-impl From<PathError> for CliError {
-    fn from(error: PathError) -> Self {
-        Self::rejected(format!("error: {error}"))
-    }
-}
-
-impl From<ConfigStoreError> for CliError {
-    fn from(error: ConfigStoreError) -> Self {
-        match error {
-            ConfigStoreError::Invalid(error) => Self::rejected(error.to_string()),
-            error => Self::runtime(format!("error: {error}")),
-        }
-    }
-}
-
-impl From<QueryError> for CliError {
-    fn from(error: QueryError) -> Self {
-        let message = format!("error: {error}");
-        match error {
-            QueryError::Selection(SelectionError::UnknownFailureCause { .. }) => {
-                Self::runtime(error.to_string())
-            }
-            QueryError::History(HistoryError::Rejected(_) | HistoryError::MissingKey(_))
-            | QueryError::Selection(SelectionError::MissingKey(_))
-            | QueryError::Lookup(_)
-            | QueryError::Rejected(_) => Self::rejected(message),
-            _ => Self::runtime(message),
-        }
     }
 }

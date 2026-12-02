@@ -1,0 +1,106 @@
+use std::collections::HashMap;
+use std::env;
+use std::fs;
+use std::io::{self, BufRead, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process;
+use std::thread;
+use std::time::Duration;
+
+const RESPONSES: &str = "ORQ_A13_RESPUESTAS";
+
+fn main() {
+    let name = env::current_exe()
+        .ok()
+        .and_then(|path| {
+            path.file_stem()
+                .map(|stem| stem.to_string_lossy().to_lowercase())
+        })
+        .unwrap_or_default();
+    let args: Vec<String> = env::args().skip(1).collect();
+    let first = args.first().map(String::as_str);
+    if first == Some("--version") {
+        println!("{name} 9.9.9 (falso)");
+        return;
+    }
+    if name == "codex" && first == Some("app-server") {
+        return app_server();
+    }
+    if name == "claude" && args.iter().any(|arg| arg == "/usage") {
+        print!("{}", response("claude-usage.jsonl").unwrap_or_default());
+        return;
+    }
+    work(&args);
+}
+
+fn response(name: &str) -> Option<String> {
+    let dir = PathBuf::from(env::var_os(RESPONSES)?);
+    fs::read_to_string(dir.join(name)).ok()
+}
+
+fn app_server() {
+    let stdout = io::stdout();
+    for line in io::stdin().lock().lines() {
+        let Ok(line) = line else { break };
+        let (Some(id), Some(method)) = (
+            number_after(&line, "\"id\":"),
+            text_after(&line, "\"method\":\""),
+        ) else {
+            continue;
+        };
+        let result = response(&format!("codex-{}.json", method.replace('/', "_")))
+            .unwrap_or_else(|| "{}".into())
+            .replace(['\r', '\n'], " ");
+        let mut stdout = stdout.lock();
+        writeln!(stdout, "{{\"id\":{id},\"result\":{}}}", result.trim()).unwrap();
+        stdout.flush().unwrap();
+    }
+}
+
+fn number_after<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    let rest = &line[line.find(key)? + key.len()..];
+    let end = rest
+        .find(|character: char| !character.is_ascii_digit())
+        .unwrap_or(rest.len());
+    (end > 0).then(|| &rest[..end])
+}
+
+fn text_after<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    let rest = &line[line.find(key)? + key.len()..];
+    Some(&rest[..rest.find('"')?])
+}
+
+fn work(args: &[String]) {
+    let mut brief = String::new();
+    io::stdin().read_to_string(&mut brief).unwrap();
+    let value_after = |flag: &str| {
+        args.iter()
+            .position(|arg| arg == flag)
+            .and_then(|index| args.get(index + 1))
+    };
+    println!("{{\"type\":\"falso\",\"argv\":{}}}", args.len());
+    let directives: HashMap<&str, &str> = brief
+        .lines()
+        .filter(|line| {
+            line.contains('=')
+                || (!line.is_empty() && line.chars().all(|c| c.is_ascii_uppercase() || c == '_'))
+        })
+        .map(|line| line.split_once('=').unwrap_or((line, "")))
+        .collect();
+    if let Some(seconds) = directives.get("DORMIR") {
+        thread::sleep(Duration::from_secs_f64(seconds.parse().unwrap()));
+    }
+    if let Some(report) = value_after("-o").filter(|_| !directives.contains_key("SIN_INFORME")) {
+        let model = value_after("-m").map_or("", String::as_str);
+        fs::write(
+            Path::new(report),
+            format!("# Informe\n\nModelo: {model}\n\n{brief}"),
+        )
+        .unwrap();
+    }
+    process::exit(
+        directives
+            .get("SALIDA")
+            .map_or(0, |code| code.parse().unwrap()),
+    );
+}

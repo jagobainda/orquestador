@@ -1,5 +1,14 @@
 use std::fmt;
 
+use clap::error::{ContextKind, ContextValue, ErrorKind};
+use orq_core::selection::SelectionError;
+use orq_engine::commands::CommandError;
+use orq_engine::selection_queries::QueryError;
+use orq_engine::store::config::ConfigStoreError;
+use orq_engine::store::legacy::HistoryError;
+use orq_engine::store::paths::PathError;
+use orq_engine::supervisor::worker::LaunchError;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CliError {
     pub code: u8,
@@ -21,8 +30,23 @@ impl CliError {
         }
     }
 
+    pub fn exit(code: u8) -> Self {
+        Self {
+            code,
+            message: String::new(),
+        }
+    }
+
     pub fn not_implemented() -> Self {
         Self::runtime("error: esta orden aún no está implementada")
+    }
+
+    fn prefixed_runtime(error: impl fmt::Display) -> Self {
+        Self::runtime(format!("error: {error}"))
+    }
+
+    fn prefixed_rejected(error: impl fmt::Display) -> Self {
+        Self::rejected(format!("error: {error}"))
     }
 }
 
@@ -33,3 +57,155 @@ impl fmt::Display for CliError {
 }
 
 impl std::error::Error for CliError {}
+
+impl From<PathError> for CliError {
+    fn from(error: PathError) -> Self {
+        Self::prefixed_rejected(error)
+    }
+}
+
+impl From<ConfigStoreError> for CliError {
+    fn from(error: ConfigStoreError) -> Self {
+        match error {
+            ConfigStoreError::Invalid(error) => Self::rejected(error.to_string()),
+            ConfigStoreError::UnknownProvider(_) | ConfigStoreError::Unverified(_) => {
+                Self::prefixed_rejected(error)
+            }
+            error => Self::prefixed_runtime(error),
+        }
+    }
+}
+
+impl From<HistoryError> for CliError {
+    fn from(error: HistoryError) -> Self {
+        match error {
+            HistoryError::Rejected(_) | HistoryError::MissingKey(_) => {
+                Self::prefixed_rejected(error)
+            }
+            error => Self::prefixed_runtime(error),
+        }
+    }
+}
+
+impl From<QueryError> for CliError {
+    fn from(error: QueryError) -> Self {
+        match error {
+            QueryError::Selection(SelectionError::UnknownFailureCause { .. }) => {
+                Self::runtime(error.to_string())
+            }
+            QueryError::History(error) => error.into(),
+            QueryError::Selection(SelectionError::MissingKey(_))
+            | QueryError::Lookup(_)
+            | QueryError::Rejected(_) => Self::prefixed_rejected(error),
+            error => Self::prefixed_runtime(error),
+        }
+    }
+}
+
+impl From<LaunchError> for CliError {
+    fn from(error: LaunchError) -> Self {
+        match error {
+            LaunchError::Adapter(_) | LaunchError::Rejected(_) => Self::prefixed_rejected(error),
+            LaunchError::Native => Self::runtime(error.to_string()),
+            LaunchError::History(error) => error.into(),
+            LaunchError::Io(_) => Self::prefixed_runtime(error),
+        }
+    }
+}
+
+impl From<CommandError> for CliError {
+    fn from(error: CommandError) -> Self {
+        match error {
+            CommandError::Rejected(_) | CommandError::Adapter(_) | CommandError::Lookup(_) => {
+                Self::prefixed_rejected(error)
+            }
+            CommandError::Exit(message) => Self::runtime(message),
+            CommandError::History(error) => error.into(),
+            CommandError::Config(error) => error.into(),
+            CommandError::Launch(error) => error.into(),
+            CommandError::Invalid(_) | CommandError::Io(_) | CommandError::Json(_) => {
+                Self::prefixed_runtime(error)
+            }
+        }
+    }
+}
+
+pub fn usage_message(error: &clap::Error) -> String {
+    let text = |kind| match error.get(kind) {
+        Some(ContextValue::String(value)) => Some(value.as_str()),
+        _ => None,
+    };
+    let list = |kind| match error.get(kind) {
+        Some(ContextValue::Strings(values)) => values.join(", "),
+        _ => String::new(),
+    };
+    let argument = text(ContextKind::InvalidArg).unwrap_or_default();
+    let value = text(ContextKind::InvalidValue).unwrap_or_default();
+    let mut message = match error.kind() {
+        ErrorKind::InvalidValue if value.is_empty() => {
+            format!("'{argument}' necesita un valor y no se ha indicado ninguno")
+        }
+        ErrorKind::InvalidValue | ErrorKind::ValueValidation => {
+            format!("valor no válido '{value}' para '{argument}'")
+        }
+        ErrorKind::UnknownArgument => format!("argumento inesperado '{argument}'"),
+        ErrorKind::InvalidSubcommand => format!(
+            "orden no reconocida '{}'",
+            text(ContextKind::InvalidSubcommand).unwrap_or_default()
+        ),
+        ErrorKind::MissingRequiredArgument => match error.get(ContextKind::InvalidArg) {
+            Some(ContextValue::Strings(arguments)) => arguments.iter().fold(
+                "faltan argumentos obligatorios:".to_owned(),
+                |message, argument| format!("{message}\n  {argument}"),
+            ),
+            _ => "faltan argumentos obligatorios".into(),
+        },
+        ErrorKind::MissingSubcommand => format!(
+            "'{}' necesita una orden",
+            text(ContextKind::InvalidSubcommand).unwrap_or("orq")
+        ),
+        ErrorKind::ArgumentConflict => {
+            format!("el argumento '{argument}' no se puede repetir ni combinar así")
+        }
+        ErrorKind::TooManyValues => {
+            format!("valor inesperado '{value}' para '{argument}'")
+        }
+        ErrorKind::InvalidUtf8 => "argumento con UTF-8 no válido".into(),
+        _ => format!("argumentos no válidos para '{argument}'"),
+    };
+    for (kind, label) in [
+        (ContextKind::ValidValue, "valores posibles"),
+        (ContextKind::ValidSubcommand, "órdenes"),
+    ] {
+        let values = list(kind);
+        if !values.is_empty() {
+            message.push_str(&format!("\n  [{label}: {values}]"));
+        }
+    }
+    let suggestions = [
+        ContextKind::SuggestedSubcommand,
+        ContextKind::SuggestedArg,
+        ContextKind::SuggestedValue,
+    ]
+    .into_iter()
+    .filter_map(|kind| match error.get(kind) {
+        Some(ContextValue::String(value)) => Some(value.clone()),
+        Some(ContextValue::Strings(values)) => Some(values.join("', '")),
+        _ => None,
+    })
+    .collect::<Vec<_>>();
+    if !suggestions.is_empty() {
+        message.push('\n');
+    }
+    for suggestion in suggestions {
+        message.push_str(&format!("\n  consejo: ¿quisiste decir '{suggestion}'?"));
+    }
+    if let Some(ContextValue::StyledStr(usage)) = error.get(ContextKind::Usage) {
+        let usage = usage.to_string();
+        let usage = usage
+            .strip_prefix("Usage:")
+            .map_or(usage.clone(), |rest| format!("Uso:{rest}"));
+        message.push_str(&format!("\n\n{usage}"));
+    }
+    format!("error: {message}\n\nPara más información, prueba '--help'.\n")
+}

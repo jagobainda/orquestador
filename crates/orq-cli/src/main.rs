@@ -1,6 +1,7 @@
 use std::process::ExitCode;
 
 use orq_cli::args::{self, CliCommand};
+use orq_cli::error::usage_message;
 use orq_cli::{commands, migrate, selection};
 
 fn main() -> ExitCode {
@@ -8,7 +9,11 @@ fn main() -> ExitCode {
         Ok(cli) => cli,
         Err(error) => {
             let code = error.exit_code();
-            let _ = error.print();
+            if error.use_stderr() {
+                eprint!("{}", usage_message(&error));
+            } else {
+                let _ = error.print();
+            }
             return ExitCode::from(u8::try_from(code).unwrap_or(2));
         }
     };
@@ -23,7 +28,9 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("{error}");
+            if !error.message.is_empty() {
+                eprintln!("{error}");
+            }
             ExitCode::from(error.code)
         }
     }

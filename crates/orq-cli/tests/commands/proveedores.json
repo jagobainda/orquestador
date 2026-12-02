@@ -1,0 +1,163 @@
+{
+  "version_esquema": 1,
+  "_nota": "Configuración de prueba fija para scripts/tests: desacoplada de proveedores.json real.",
+  "presupuestos": {
+    "claude-suscripcion": {
+      "proveedor": "claude",
+      "nombre": "Suscripción Claude (prueba)",
+      "fuente_cuota": "claude-usage",
+      "medidor": { "scope": null },
+      "reserva_cierre_pct": 15,
+      "umbral_presion_pct": 30
+    },
+    "codex-suscripcion": {
+      "proveedor": "codex",
+      "nombre": "Suscripción Codex (prueba)",
+      "fuente_cuota": "codex-app-server",
+      "medidor": { "limit_id": "codex" },
+      "reserva_cierre_pct": 10,
+      "umbral_presion_pct": 30
+    },
+    "kimi-suscripcion": {
+      "proveedor": "kimi",
+      "nombre": "Plan Kimi (prueba)",
+      "fuente_cuota": "kimi-usages",
+      "medidor": { "limit_id": "kimi" },
+      "reserva_cierre_pct": 10,
+      "umbral_presion_pct": 30
+    },
+    "antigravity-gemini": {
+      "proveedor": "antigravity",
+      "nombre": "Antigravity Gemini (prueba)",
+      "fuente_cuota": "antigravity-usage",
+      "medidor": { "limit_id": "gemini-models" },
+      "reserva_cierre_pct": 10,
+      "umbral_presion_pct": 30
+    },
+    "antigravity-argon": {
+      "proveedor": "antigravity",
+      "nombre": "Antigravity Argon (prueba)",
+      "fuente_cuota": "antigravity-usage",
+      "medidor": { "limit_id": "gemini-4-argon" },
+      "reserva_cierre_pct": 10,
+      "umbral_presion_pct": 30
+    },
+    "antigravity-3p": {
+      "proveedor": "antigravity",
+      "nombre": "Antigravity 3P (prueba)",
+      "fuente_cuota": "antigravity-usage",
+      "medidor": { "limit_id": "claude-and-gpt-models" },
+      "reserva_cierre_pct": 10,
+      "umbral_presion_pct": 30,
+      "perfil": "breve",
+      "max_en_vuelo": 1
+    }
+  },
+  "proveedores": [
+    {
+      "id": "claude",
+      "nombre": "Claude Code",
+      "habilitado": true,
+      "estado_verificacion": "verificado",
+      "integraciones": [
+        { "adaptador": "claude-agent", "tipo": "nativo", "solo_desde": "claude", "escritura": true, "solo_lectura": "parcial" },
+        { "adaptador": "claude-cli", "tipo": "cli", "ejecutable": "claude", "escritura": true, "solo_lectura": "parcial" }
+      ],
+      "orden_esfuerzos": ["low", "medium", "high", "xhigh", "max"],
+      "concurrencia_max": 2,
+      "timeouts_s": { "exploracion": 1800, "implementacion": 3600, "integracion": 3600, "revision": 1800 },
+      "modelo_predeterminado": "claude-opus-5-5",
+      "modelos": [
+        { "id": "claude-opus-5-5", "alias": "opus", "familia": "claude-opus", "version": "5.5", "gama": "premium",
+          "habilitado": true, "esfuerzos": ["low", "medium", "high", "xhigh", "max"], "esfuerzo": "high",
+          "presupuestos": ["claude-suscripcion"] },
+        { "id": "claude-sonnet-5-5", "alias": "sonnet", "familia": "claude-sonnet", "version": "5.5", "gama": "estandar",
+          "habilitado": true, "esfuerzos": ["low", "medium", "high", "xhigh", "max"], "esfuerzo": "maximo",
+          "presupuestos": ["claude-suscripcion"] },
+        { "id": "claude-haiku-5-5", "alias": "haiku", "familia": "claude-haiku", "version": "5.5", "gama": "ligero",
+          "habilitado": true, "esfuerzos": ["low", "medium", "high", "xhigh", "max"], "esfuerzo": "maximo",
+          "presupuestos": ["claude-suscripcion"] }
+      ]
+    },
+    {
+      "id": "codex",
+      "nombre": "Codex CLI",
+      "habilitado": true,
+      "estado_verificacion": "verificado",
+      "integraciones": [
+        { "adaptador": "codex-cli", "tipo": "cli", "ejecutable": "codex", "escritura": true,
+          "solo_lectura": "forzada", "red": false }
+      ],
+      "orden_esfuerzos": ["low", "medium", "high", "xhigh", "max", "ultra"],
+      "concurrencia_max": 2,
+      "timeouts_s": { "exploracion": 1800, "implementacion": 3600, "integracion": 3600, "revision": 1800 },
+      "modelo_predeterminado": "gpt-6.1-sol",
+      "modelos": [
+        { "id": "gpt-6.1-sol", "familia": "gpt-sol", "version": "6.1", "gama": "premium", "habilitado": true,
+          "esfuerzos": ["low", "medium", "high", "xhigh", "max", "ultra"], "esfuerzo": "high",
+          "presupuestos": ["codex-suscripcion"] },
+        { "id": "gpt-6-luna", "familia": "gpt-luna", "version": "6", "gama": "ligero", "habilitado": true,
+          "esfuerzos": ["low", "medium", "high", "xhigh", "max"], "esfuerzo": "maximo",
+          "presupuestos": ["codex-suscripcion"] }
+      ]
+    },
+    {
+      "id": "kimi",
+      "nombre": "Kimi Code CLI",
+      "habilitado": true,
+      "estado_verificacion": "verificado",
+      "integraciones": [
+        { "adaptador": "kimi-cli", "tipo": "cli", "ejecutable": "kimi", "escritura": true,
+          "solo_lectura": "forzada", "esfuerzo_por_invocacion": true }
+      ],
+      "orden_esfuerzos": ["low", "high", "max"],
+      "concurrencia_max": 1,
+      "timeouts_s": { "exploracion": 1800, "implementacion": 3600, "integracion": 3600, "revision": 1800 },
+      "modelo_predeterminado": "kimi-code/k3.1-pro",
+      "modelos": [
+        { "id": "kimi-code/k3.1-pro", "familia": "kimi-pro", "version": "3.1", "gama": "premium", "habilitado": true,
+          "esfuerzos": ["low", "high", "max"], "esfuerzo_predeterminado": "high", "esfuerzo": "high",
+          "presupuestos": ["kimi-suscripcion"] },
+        { "id": "kimi-code/k3", "familia": "kimi-k3", "version": "3", "gama": null, "habilitado": false,
+          "esfuerzos": ["low", "high", "max"], "esfuerzo_predeterminado": "high", "esfuerzo": "high",
+          "presupuestos": ["kimi-suscripcion"] }
+      ]
+    },
+    {
+      "id": "antigravity",
+      "nombre": "Antigravity CLI",
+      "habilitado": true,
+      "estado_verificacion": "verificado",
+      "integraciones": [
+        { "adaptador": "antigravity-cli", "tipo": "cli", "ejecutable": "agy", "escritura": true,
+          "solo_lectura": "forzada", "esfuerzo_por_invocacion": true, "escritura_comandos": false, "red": false }
+      ],
+      "orden_esfuerzos": ["low", "medium", "high", "xhigh", "max"],
+      "concurrencia_max": 2,
+      "timeouts_s": { "exploracion": 1800, "implementacion": 3600, "integracion": 3600, "revision": 1800 },
+      "modelo_predeterminado": "gemini-4-neon",
+      "modelos": [
+        { "id": "gemini-4-neon", "familia": "gemini-neon", "version": "4", "gama": "premium", "habilitado": true,
+          "esfuerzos": ["low", "medium", "high", "xhigh"], "esfuerzo_predeterminado": "medium", "esfuerzo": "high",
+          "presupuestos": ["antigravity-gemini"] },
+        { "id": "gemini-4-argon", "familia": "gemini-argon", "version": "4", "gama": "premium", "habilitado": true,
+          "esfuerzos": ["low", "medium", "high"], "esfuerzo_predeterminado": "medium", "esfuerzo": "high",
+          "presupuestos": ["antigravity-argon"] },
+        { "id": "gemini-4-hydrogen", "familia": "gemini-hydrogen", "version": "4", "gama": "estandar", "habilitado": true,
+          "esfuerzos": ["low", "medium", "high", "xhigh"], "esfuerzo_predeterminado": "medium", "esfuerzo": "maximo",
+          "presupuestos": ["antigravity-gemini"] },
+        { "id": "gemini-3.8-flash", "familia": "gemini-flash", "version": "3.8", "gama": "ligero", "habilitado": true,
+          "esfuerzos": ["low", "medium", "high"], "esfuerzo_predeterminado": "medium", "esfuerzo": "maximo",
+          "presupuestos": ["antigravity-gemini"] },
+        { "id": "claude-opus-5-5", "familia": "claude-opus", "version": "5.5", "gama": "premium", "habilitado": true,
+          "esfuerzos": ["low", "medium", "high"], "esfuerzo_predeterminado": "medium", "esfuerzo": "high",
+          "presupuestos": ["antigravity-3p"] },
+        { "id": "claude-sonnet-5-5", "familia": "claude-sonnet", "version": "5.5", "gama": "estandar", "habilitado": true,
+          "esfuerzos": ["low", "medium", "high"], "esfuerzo_predeterminado": "medium", "esfuerzo": "maximo",
+          "presupuestos": ["antigravity-3p"] },
+        { "id": "gemini-pro-orchestrator-neon", "familia": "gemini-orchestrator", "version": "4", "gama": null,
+          "habilitado": false, "esfuerzos": null, "esfuerzo": null, "presupuestos": ["antigravity-gemini"] }
+      ]
+    }
+  ]
+}

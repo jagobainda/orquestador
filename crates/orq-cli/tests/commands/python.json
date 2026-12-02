@@ -1,0 +1,338 @@
+[
+  {
+    "nombre": "validar",
+    "codigo": 0,
+    "stdout": "{\n  \"ok\": true,\n  \"proveedores\": [\n    {\n      \"proveedor\": \"claude\",\n      \"habilitado\": true,\n      \"verificacion\": \"verificado\",\n      \"modelos\": [\n        \"claude-opus-5-5\",\n        \"claude-sonnet-5-5\",\n        \"claude-haiku-5-5\"\n      ]\n    },\n    {\n      \"proveedor\": \"codex\",\n      \"habilitado\": true,\n      \"verificacion\": \"verificado\",\n      \"modelos\": [\n        \"gpt-6.1-sol\",\n        \"gpt-6-luna\"\n      ]\n    },\n    {\n      \"proveedor\": \"kimi\",\n      \"habilitado\": true,\n      \"verificacion\": \"verificado\",\n      \"modelos\": [\n        \"kimi-code/k3.1-pro\",\n        \"kimi-code/k3 (deshabilitado)\"\n      ]\n    },\n    {\n      \"proveedor\": \"antigravity\",\n      \"habilitado\": true,\n      \"verificacion\": \"verificado\",\n      \"modelos\": [\n        \"gemini-4-neon\",\n        \"gemini-4-argon\",\n        \"gemini-4-hydrogen\",\n        \"gemini-3.8-flash\",\n        \"claude-opus-5-5\",\n        \"claude-sonnet-5-5\",\n        \"gemini-pro-orchestrator-neon (deshabilitado)\"\n      ]\n    }\n  ],\n  \"categorias\": [\n    \"arquitectura\",\n    \"bases-de-datos\",\n    \"debugging\",\n    \"devops\",\n    \"documentacion\",\n    \"implementacion\",\n    \"integracion-apis\",\n    \"investigacion\",\n    \"refactorizacion\",\n    \"rendimiento\",\n    \"revision\",\n    \"seguridad\",\n    \"testing\"\n  ]\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "capacidad",
+    "codigo": 0,
+    "stdout": "{\n  \"orquestador\": {\n    \"proveedor\": \"claude\",\n    \"modelo\": \"claude-opus-5-5\"\n  },\n  \"presupuestos\": {},\n  \"modelos\": {\n    \"claude/claude-opus-5-5\": \"verificado\"\n  },\n  \"en_vuelo\": {}\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "capacidad conserva campos",
+    "codigo": 0,
+    "stdout": "{\n  \"orquestador\": {\n    \"proveedor\": \"claude\",\n    \"modelo\": \"opus\"\n  },\n  \"presupuestos\": {\n    \"codex-suscripcion\": {\n      \"restante_pct\": 40.0,\n      \"bloqueado\": false,\n      \"fuente\": \"manual: usuario\",\n      \"hora\": \"<fecha>\",\n      \"ventanas\": []\n    }\n  },\n  \"modelos\": {\n    \"claude/claude-opus-5-5\": \"verificado\",\n    \"claude/opus\": \"verificado\"\n  },\n  \"en_vuelo\": {}\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "capacidad modelo desconocido",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: 'modelo desconocido en claude: nope'\n"
+  },
+  {
+    "nombre": "capacidad proveedor desconocido",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: 'proveedor desconocido: nope'\n"
+  },
+  {
+    "nombre": "cuota manual",
+    "codigo": 0,
+    "stdout": "{\n  \"lectura\": {\n    \"restante_pct\": 55.0,\n    \"bloqueado\": false,\n    \"fuente\": \"manual: panel\",\n    \"hora\": \"<fecha>\",\n    \"ventanas\": []\n  },\n  \"presupuestos\": {\n    \"codex-suscripcion\": {\n      \"restante_pct\": 55.0,\n      \"bloqueado\": false,\n      \"fuente\": \"manual: panel\",\n      \"hora\": \"<fecha>\",\n      \"ventanas\": []\n    }\n  },\n  \"avisos\": []\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "cuota manual agotada",
+    "codigo": 0,
+    "stdout": "{\n  \"lectura\": {\n    \"restante_pct\": 0.0,\n    \"bloqueado\": true,\n    \"fuente\": \"manual: usuario\",\n    \"hora\": \"<fecha>\",\n    \"ventanas\": []\n  },\n  \"presupuestos\": {\n    \"codex-suscripcion\": {\n      \"restante_pct\": 55.0,\n      \"bloqueado\": false,\n      \"fuente\": \"manual: panel\",\n      \"hora\": \"<fecha>\",\n      \"ventanas\": []\n    },\n    \"kimi-suscripcion\": {\n      \"restante_pct\": 0.0,\n      \"bloqueado\": true,\n      \"fuente\": \"manual: usuario\",\n      \"hora\": \"<fecha>\",\n      \"ventanas\": []\n    }\n  },\n  \"avisos\": []\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "cuota manual sin capacidad",
+    "codigo": 0,
+    "stdout": "{\n  \"lectura\": {\n    \"restante_pct\": 12.5,\n    \"bloqueado\": false,\n    \"fuente\": \"manual: usuario\",\n    \"hora\": \"<fecha>\",\n    \"ventanas\": []\n  },\n  \"presupuestos\": {\n    \"claude-suscripcion\": {\n      \"restante_pct\": 12.5,\n      \"bloqueado\": false,\n      \"fuente\": \"manual: usuario\",\n      \"hora\": \"<fecha>\",\n      \"ventanas\": []\n    }\n  },\n  \"avisos\": []\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "cuota presupuesto desconocido",
+    "codigo": 1,
+    "stdout": "",
+    "stderr": "presupuesto desconocido: nope\n"
+  },
+  {
+    "nombre": "cuota sin restante",
+    "codigo": 1,
+    "stdout": "",
+    "stderr": "--restante es obligatorio en una lectura manual\n"
+  },
+  {
+    "nombre": "cuota proveedor desconocido",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: 'proveedor desconocido: nope'\n"
+  },
+  {
+    "nombre": "cuota sin proveedor",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: 'proveedor desconocido: None'\n"
+  },
+  {
+    "nombre": "modelos sin catalogo",
+    "codigo": 1,
+    "stdout": "",
+    "stderr": "claude: sin catálogo consultable; verifica IDs con metadatos de sesión\n"
+  },
+  {
+    "nombre": "modelos proveedor desconocido",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: 'proveedor desconocido: nope'\n"
+  },
+  {
+    "nombre": "comando agent",
+    "codigo": 0,
+    "stdout": "{\n  \"herramienta\": \"Agent\",\n  \"model\": \"opus\",\n  \"effort\": \"high\",\n  \"nota\": \"Comprueba modelo y esfuerzo efectivos en los metadatos de la tarea; el alias puede resolver a otra versión. Revisión: sin herramientas de edición.\"\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "comando agent maximo revision",
+    "codigo": 0,
+    "stdout": "{\n  \"herramienta\": \"Agent\",\n  \"model\": \"sonnet\",\n  \"effort\": \"max\",\n  \"nota\": \"Comprueba modelo y esfuerzo efectivos en los metadatos de la tarea; el alias puede resolver a otra versión. Revisión: sin herramientas de edición.\"\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "comando kimi prohibido",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: kimi/kimi-code/k3 está prohibido: decisión del usuario: versión antigua de Kimi\n"
+  },
+  {
+    "nombre": "comando kimi sin brief",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: kimi ignora stdin: hace falta brief_ref con la ruta absoluta del brief\n"
+  },
+  {
+    "nombre": "comando prohibido inexistente",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: antigravity/gemini-3.7-flash está prohibido: decisión del usuario: versión antigua de Gemini Flash\n"
+  },
+  {
+    "nombre": "comando deshabilitado",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: antigravity/gemini-pro-orchestrator-neon está deshabilitado en proveedores.json\n"
+  },
+  {
+    "nombre": "comando proveedor desconocido",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: 'proveedor desconocido: nope'\n"
+  },
+  {
+    "nombre": "comando modelo desconocido",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: 'modelo desconocido en codex: nope'\n"
+  },
+  {
+    "nombre": "comando repo relativo",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: repo debe ser una ruta absoluta\n"
+  },
+  {
+    "nombre": "comando salida relativa",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: salida debe ser una ruta absoluta\n"
+  },
+  {
+    "nombre": "comando ejecutable ausente del PATH",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: no se encuentra 'claude' en PATH\n"
+  },
+  {
+    "nombre": "cancelar",
+    "codigo": 0,
+    "stdout": "{\n  \"solicitado\": true,\n  \"meta\": \"{dir}/m.json\"\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "registrar ejecucion",
+    "codigo": 0,
+    "stdout": "{\n  \"ejecucion_id\": \"E1\"\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "registrar ejecucion sin modelo",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: ejecucion.orquestador_modelo es obligatorio\n"
+  },
+  {
+    "nombre": "registrar tarea",
+    "codigo": 0,
+    "stdout": "{\n  \"ok\": true\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "registrar tarea categoria desconocida",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: tarea.categorias: ['cocina'] no están en la taxonomía (['arquitectura', 'bases-de-datos', 'debugging', 'devops', 'documentacion', 'implementacion', 'integracion-apis', 'investigacion', 'refactorizacion', 'rendimiento', 'revision', 'seguridad', 'testing'])\n"
+  },
+  {
+    "nombre": "registrar asignacion",
+    "codigo": 0,
+    "stdout": "{\n  \"asignacion_id\": 1\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "registrar asignacion sin tarea",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: tarea 'SIN-REG' no registrada en 'E1': registra antes la tarea con 'registrar tarea' o 'seleccionar --registrar'\n"
+  },
+  {
+    "nombre": "registrar asignacion escalado no numerico",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: asignacion.escalado_desde: debe ser un entero positivo (escalado_desde es el ID de la asignación anterior)\n"
+  },
+  {
+    "nombre": "registrar asignacion sin adaptador",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: asignacion.adaptador es obligatorio\n"
+  },
+  {
+    "nombre": "registrar cierre sin id",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: 'asignacion_id'\n"
+  },
+  {
+    "nombre": "registrar cierre estado no valido",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: cierre.estado: uno de ('terminado', 'fallido', 'timeout', 'cancelado')\n"
+  },
+  {
+    "nombre": "registrar cierre causa no valida",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: cierre.causa_fallo: una de ['capacidad', 'comprension', 'cuota', 'implementacion', 'infraestructura', 'integracion', 'permisos']\n"
+  },
+  {
+    "nombre": "registrar evaluacion antes del cierre",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: evalúa tras cerrar la asignación, no cuando el trabajador dice haber terminado\n"
+  },
+  {
+    "nombre": "registrar cierre",
+    "codigo": 0,
+    "stdout": "{\n  \"ok\": true\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "registrar cierre inexistente",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: asignación 99 inexistente\n"
+  },
+  {
+    "nombre": "registrar evaluacion trabajador",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: la autoevaluación del trabajador no se registra como evaluación\n"
+  },
+  {
+    "nombre": "registrar evaluacion misma revision",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: una revisión del mismo modelo que implementó no cuenta como independiente\n"
+  },
+  {
+    "nombre": "registrar evaluacion",
+    "codigo": 0,
+    "stdout": "{\n  \"evaluacion_id\": 1\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "registrar fin-ejecucion sin id",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: 'id'\n"
+  },
+  {
+    "nombre": "registrar fin-ejecucion",
+    "codigo": 0,
+    "stdout": "{\n  \"ok\": true\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "historial tras registrar",
+    "codigo": 0,
+    "stdout": "[\n  {\n    \"id\": 1,\n    \"ejecucion_id\": \"E1\",\n    \"tarea_id\": \"T1\",\n    \"intento\": 1,\n    \"proveedor\": \"codex\",\n    \"modelo\": \"gpt-6.1-sol\",\n    \"version_modelo\": \"6.1\",\n    \"esfuerzo\": \"high\",\n    \"estado\": \"terminado\",\n    \"causa_fallo\": null,\n    \"exploracion\": 0,\n    \"pid\": null,\n    \"motivo\": null,\n    \"confianza\": null,\n    \"evaluaciones\": \"objetiva:exito\"\n  }\n]\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "comando baneado",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: codex/gpt-6.1-sol está baneado por el usuario: no usar\n"
+  },
+  {
+    "nombre": "validar-plan valido",
+    "codigo": 0,
+    "stdout": "{\n  \"errores\": [],\n  \"avisos\": []\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "validar-plan solapados",
+    "codigo": 1,
+    "stdout": "{\n  \"errores\": [\n    \"P1 y P2 escriben a la vez sobre 'src/' / 'SRC\\\\theme.ts'\"\n  ],\n  \"avisos\": []\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "validar-plan comodines",
+    "codigo": 1,
+    "stdout": "{\n  \"errores\": [\n    \"P1: 'src/**' usa comodines; enumera los archivos propios\"\n  ],\n  \"avisos\": []\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "validar-plan integracion serial",
+    "codigo": 1,
+    "stdout": "{\n  \"errores\": [\n    \"más de un integrador activo: la integración es serial\",\n    \"I1: integración iniciada con escritores sin terminar: ['P1']\",\n    \"I2: integración iniciada con escritores sin terminar: ['P1']\"\n  ],\n  \"avisos\": []\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "validar-plan revision",
+    "codigo": 1,
+    "stdout": "{\n  \"errores\": [\n    \"R1: revision debe ser de solo lectura\",\n    \"R1: revision no posee archivos del producto\",\n    \"R1: el revisor reutiliza la sesión de un autor\"\n  ],\n  \"avisos\": [\n    \"R1: mismo modelo que un autor; sesión nueva obligatoria y, si hay cuota, preferir otro proveedor\"\n  ]\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "validar-plan relevo",
+    "codigo": 1,
+    "stdout": "{\n  \"errores\": [\n    \"P1b: relevo de P1 antes de confirmar que el escritor anterior terminó\",\n    \"P1 y P1b escriben a la vez sobre 'src/Header.tsx' / 'src/Header.tsx'\"\n  ],\n  \"avisos\": []\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "validar-plan sin id",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: 'id'\n"
+  },
+  {
+    "nombre": "validar-plan vacio",
+    "codigo": 0,
+    "stdout": "{\n  \"errores\": [],\n  \"avisos\": []\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "archivo capacidad",
+    "codigo": 0,
+    "stdout": "{\n  \"orquestador\": {\n    \"proveedor\": \"claude\",\n    \"modelo\": \"opus\"\n  },\n  \"presupuestos\": {\n    \"codex-suscripcion\": {\n      \"restante_pct\": 55.0,\n      \"bloqueado\": false,\n      \"fuente\": \"manual: panel\",\n      \"hora\": \"<fecha>\",\n      \"ventanas\": []\n    },\n    \"kimi-suscripcion\": {\n      \"restante_pct\": 0.0,\n      \"bloqueado\": true,\n      \"fuente\": \"manual: usuario\",\n      \"hora\": \"<fecha>\",\n      \"ventanas\": []\n    }\n  },\n  \"modelos\": {\n    \"claude/claude-opus-5-5\": \"verificado\",\n    \"claude/opus\": \"verificado\"\n  },\n  \"en_vuelo\": {}\n}",
+    "stderr": ""
+  }
+]
