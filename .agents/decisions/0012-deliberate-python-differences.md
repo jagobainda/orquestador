@@ -1,0 +1,34 @@
+# Deliberate Python differences
+
+## Context
+
+The P-001–205 matrix is the compatibility baseline. Several observed defects would cause unsafe or misleading behavior in the new engine.
+
+## Decision
+
+| Matrix | Deliberate behavior |
+| --- | --- |
+| P-001, P-003–004, P-011–012, P-028, P-199 | Use clap's Spanish usage/validation surface and safe runtime diagnostics. Retain codes and compatibility-sensitive domain fields and known key-lookup wording, including documented key quotes. Replace Python traceback and unstable parser diagnostics. Version suggestions and help point to orq. |
+| P-017–021, P-087, P-135, P-151, P-202 | Read-only queries never stamp the current schema or create an absent database. Writes initialize it, and writable upgrades use explicit migrations. Configuration, history and resource routes follow ADRs [0004](0004-local-data-root.md), [0005](0005-sqlite-legacy-schema.md) and [0014](0014-engine-provider-resources.md). ORQUESTADOR_HISTORICO selects the migration source only. |
+| P-023, P-024, P-029, P-126, P-128, P-195 | Resolve trusted native delegates for known batch shims, apply the legacy metacharacter checks, and use an owned job with unconditional cleanup after a partial launch. |
+| P-094 and P-117 | Claude CLI emits stream-json and records its session, per [ADR 0008](0008-claude-worker-stream.md). |
+| P-095 and P-117 | Codex emits structured stdout and records its thread, per [ADR 0010](0010-jsonl-tail-and-correlation.md). |
+| P-098 | Test simulation uses a fake executable shipped with the tests and located by `ORQ_SIMULATED_BIN` ([adapter contract](../contracts/provider-adapter.md)). Keep simulation fixture semantics and the explicit test env guard. Production distribution has no Python fixture dependency. |
+| P-105–128, P-181–183 | Only with a valid [hosted run handoff](../contracts/data.md#hosted-run-handoff) context, `lanzar` also writes its launch record and a `validar-plan` without errors also writes the plan snapshot. Stdout and exit codes are unchanged. A handoff write failure adds one stderr line. Without the context there is no difference. |
+| P-121, P-162, P-197 | Automatic closure updates lifecycle fields; explicit close updates present fields. Omitted values preserve existing metrics, evidence, exit and timings; explicit null clears nullable ones. |
+| P-190 | Use the .claude clone, including seleccionar --sin-sandbox-autorizado. Clone JSON compatibility is evaluated independently. |
+| P-191 | Use deterministic optional-version ordering without mixing incomparable types. Preserve scored rows and their aggregate operational count. When a reference has no scored samples, emit a version-null operational-only row per observed matching category with exactly `version: null`, `tareas: 0`, `n_eff: 0.0`, `media: 0.5`, `lcb: 0.025`, `fiabilidad: null`, `duracion_mediana_s: null`, `cuota_mediana: {}`, `complejidad_media: null`, `contradicciones: 0`, `fuentes: []` and `fallos_operativos` set to the reference's count. |
+| P-192 | App-server deadline becomes a typed adapter error. Where the catalog command surfaces that error, exit 2. A Codex quota deadline yields an unknown observation and code 0. |
+| P-193 | Quota deadlines for Claude and Antigravity yield unknown snapshots with warnings and code 0. |
+| P-194 | Omit both -o and its value when Codex has no --salida. |
+| P-196 | Reject --registrar without --ejecucion before opening history. Preserve the diagnostic and code 1. |
+| P-198 | A missing slash in capacidad yields a Spanish diagnostic with code 1. Invalid legacy JSON/type/split exceptions also yield stable Spanish diagnostics, preserving their documented runtime code. |
+| P-200 | Reject the forbidden trabajador weight with the effective legacy validation rule. Drop the unreachable branch. |
+| P-201 | Make exploration explicitly disabled without execution-scoped history, preserving Python's conservative eligibility in that case. With an execution, keep the same ratio rule. |
+| P-203 | Repair the broken quota table in the Markdown transition. |
+| P-204 | Compare the recorded CLI contracts using fake fixtures. Surface installed version differences through comprobar. |
+| P-205 | Read both encodings and keep legacy ASCII escaping for new tareas.categorias values. |
+
+## Consequences
+
+Parity fixtures independently assert these branches. Normalize only the specific differences recorded here and in the linked decisions. Retain all other matrix behavior and mark each point with its verification evidence.

@@ -1,0 +1,42 @@
+# Provider adapter contract
+
+An object-safe trait lives in `orq-engine::providers`. The process/HTTP capabilities in its context are supplied by the engine and injectable for tests. Synchronous provider calls stay off axum's async executor. A registered provider can expose multiple integrations. Core receives the descriptor and resolved capabilities by value.
+
+```rust
+pub trait ProviderAdapter: Send + Sync {
+    fn descriptor(&self) -> &'static ProviderDescriptor;
+    fn probe(&self, integration: &Integration, request: &ProbeRequest, io: &ProviderIo) -> Result<Availability, AdapterError>;
+    fn catalog(&self, integration: &Integration, io: &ProviderIo) -> Result<Option<Vec<CatalogModel>>, AdapterError>;
+    fn command(&self, integration: &Integration, request: &LaunchRequest, io: &ProviderIo) -> Result<LaunchSpec, AdapterError>;
+    fn input(&self, launch: &LaunchSpec, brief: &str) -> Result<Vec<u8>, AdapterError>;
+    fn quota(&self, integration: &Integration, io: &ProviderIo) -> Result<Option<QuotaSnapshot>, AdapterError>;
+    fn metadata(&self, run: &ObservedRun, io: &ProviderIo) -> Result<Option<SessionMetadata>, AdapterError>;
+    fn classify_result(&self, outcome: &WorkerOutcome, metadata: Option<&SessionMetadata>, report: Option<&str>) -> Option<WorkerOutcome>;
+    fn final_report(&self, run: &ObservedRun, io: &ProviderIo) -> Result<Option<String>, AdapterError>;
+    fn transcript_sources(&self, run: &ObservedRun, io: &ProviderIo) -> Result<Vec<TranscriptSource>, AdapterError>;
+    fn normalize(&self, record: &TranscriptRecord, context: &mut TranscriptContext) -> Result<Vec<ObservedEvent>, AdapterError>;
+}
+```
+
+- `ProviderDescriptor` carries a module ID, name, six-digit hex decorative color, original plain-text icon and a list of integration descriptors. An integration descriptor has the stable adapter ID, integration kind, verified status, allowed executable leaf names, supported features, optional quota source ID and `brief_by_file`. Descriptor values are the allowlist consumed by pure core validation. The registry validates unique integration IDs and quota capabilities at startup/test. The configured provider ID can be distinct from module ID (test fixtures may use a simulated integration).
+- The simulated integration (P-098, [ADR 0012](../decisions/0012-deliberate-python-differences.md)) launches the absolute path in `ORQ_SIMULATED_BIN` with argv `--modelo <id> --salida <salida>` plus `--esfuerzo <e>` when resolved. It requires `ORQUESTADOR_SIMULADO=1` and keeps the legacy message otherwise. A missing, relative or non-file `ORQ_SIMULATED_BIN` makes the integration unavailable. The fake executable is built from `e2e/fake-cli/`.
+- `ProbeRequest` is `{orchestrator: Option<String>}`, the `--orquestador` provider ID. The native `claude-agent` probe uses it with `solo_desde` exactly as P-041 specifies.
+- `CatalogModel` is `{id, name, efforts, is_default: Option<bool>, default_effort: Option<String>}`, serialized with the legacy keys `id`, `nombre`, `esfuerzos`, `predeterminado` and `esfuerzo_predeterminado`. Absent options are omitted. Codex fills `predeterminado`, Kimi fills `esfuerzo_predeterminado` (P-082).
+- `LaunchRequest` has the selected model, alias, resolution of effort and restrictions from core, project, scratch, extra directories, report and brief paths. Core resolves configured effort with the P-099 rule. The adapter specifies whether and how to express that effort and read-only mode. `LaunchSpec` is `Native(NativeSpec)` or `Process(ProcessSpec)`; the latter holds executable, argv elements, allowed env additions, stdin kind and file-brief requirement. Executable validation and final native argv handling belong to supervisor.
+- `ProviderIo` owns safe command execution, injected time and bounded, read-only path access. It does not expose a shell or raw credential lookup. Transports use the quotas and catalogs in [ADR 0011](../decisions/0011-parity-quota-transports.md).
+- `ObservedRun` carries app run/launch identity, integration, optional provider session ID, cwd, owned log/report locations and process outcome. `TranscriptSource` is a validated owned log, verified external JSONL or a safe read-only vendor lookup with source identity and priority. `TranscriptRecord` carries source kind, offset and parsed or plain payload. `TranscriptContext` tracks adapter-specific correlation and bounded parser state. `ObservedEvent` contains the projection and stable deduplication key. The server assigns external sequence numbers.
+- `QuotaSnapshot` retains provider, source, UTC observation, meters, warnings and separate extra usage. A supported unavailable reading is an observation with no meters. `None` denotes unsupported. Report reconstruction uses final adapter text when specified by parity. Reclassify only if the supervisor did not force a timeout or cancel.
+
+### Registry and generic view
+
+Use one compile-time registry list with a small declarative macro invocation per module that both declares the module and inserts its adapter. Look up by integration ID; map configured providers through their integrations. Keep presentation and executable allowlists there too. No extra registration framework. The generic adapter serves unresolved historical integration IDs and renders status, duration, exit code and stdout/stderr as bounded text. It exposes no launch or probe capability. Strict configuration validation surfaces an unknown configured integration.
+
+Example serialization for a descriptor projected to the UI:
+
+```json
+{"id":"example","name":"Example","color":"#3B6C75","icon":"◇"}
+```
+
+### Contract suite
+
+Every module invokes the same `provider_contract` assertions with its own fixture case. Check registration/descriptor uniqueness, unknown lookup, capabilities, availability/version, supported catalog and quota, exact argv/input/env, effort and read-only translation, process/session identity, final metadata/classification/report, transcript mapping and benign malformed/unknown output. Include unsupported paths and explicit unknown quota. Use fake processes and sanitized JSONL/HTTP/RPC responses. Inject an independent test registry that adds a fictional provider and proves validation, selection, adapter dispatch and UI descriptor projection using existing interfaces. Its production registry and other modules remain unchanged.

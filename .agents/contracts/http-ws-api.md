@@ -1,0 +1,113 @@
+# HTTP and WebSocket contract
+
+Axum serves the UI and same-origin versioned API. JSON uses UTF-8 and camelCase. IDs are opaque, and UUIDs are validated where specified. Timestamps are UTC RFC 3339. Errors are `{"error":{"code":"revision_conflict","message":"La configuración ha cambiado."}}`. Messages are Spanish and exclude raw OS errors, command input and tokens.
+
+## Server startup
+
+`orq-server [--port <u16>]` serves the data root resolved by the [data contract](data.md#paths-and-coordination). The port comes from `--port`, then `ORQ_PORT`, then `4317`. `0` binds an ephemeral port. An invalid value exits with code 2. A port in use or a `server.lock` held by another server exits with code 1 and a Spanish diagnostic on stderr. After binding, stdout receives exactly one LF-terminated line and is flushed. Nothing else is written to stdout:
+
+```text
+URL: http://127.0.0.1:<port>/auth?token=<token>
+```
+
+`<port>` is the bound port and `<token>` is the one-time launch secret. Diagnostics use stderr and never contain the token. The desktop binary runs the same server in process on an ephemeral port, prints nothing and opens its webview at that link.
+
+## Authentication
+
+Bind only `127.0.0.1`. Accept the actual `Host: 127.0.0.1:<port>` only. If an Origin is present, require exact `http://127.0.0.1:<port>`. A valid Origin is mandatory for browser mutations and WebSocket upgrades. Missing Origin is allowed for authenticated safe reads and browser navigation. Reject duplicates and mismatches before dispatch. CORS is disabled.
+
+`GET /auth?token=<one-time-secret>` validates the startup token and exchanges it for a distinct, random credential in `Set-Cookie: orq_<port>=<credential>; HttpOnly; SameSite=Strict; Path=/`. It responds `303 Location: /`. This is the only browser bootstrap. Each launch link is single-use. Every other browser route, including assets and WS, requires the session cookie. Cookies expire with the server. Keep tokens out of diagnostics, capture and browser client state. The browser uses relative URLs and no WS query credential.
+
+Without a valid cookie, `/api/*` returns `401 authentication_required` JSON and the WS upgrade is refused with 401. Any other path returns `401` with a static `text/html; charset=utf-8` page without scripts that says `Abre de nuevo el enlace de arranque.` Every response carries:
+
+```text
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' ws://127.0.0.1:<port>; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+```
+
+`/auth`, the 401 page and every `/api/*` response also carry `Cache-Control: no-store`.
+
+## HTTP endpoints
+
+All routes below begin `/api/v1`. An empty response has status 204. List ordering is explicit. Project IDs, run IDs and message IDs are UUIDs. Optional payload values are omitted or null as indicated. State-changing endpoints require body content type `application/json` when they have a JSON body. Reject unknown keys on mutations. Receive plain uploaded ZIP bytes on the preview route.
+
+| Method and path | Request | Success |
+| --- | --- | --- |
+| GET `/capabilities` | — | 200 `{nativeFolderPicker:boolean}`. |
+| GET `/active-run` | — | 200 `{activeRun:ActiveRun|null}`. At most one hosted run is active per server. |
+| GET `/projects` | — | 200 `{projects:Project[]}`, most recent first. |
+| POST `/projects` | `{path:string}` | 200 `{project:Project}`, reopen or record canonical existing local directory. |
+| POST `/projects/pick` | Empty | 200 `{project:Project|null}`. Null means cancel. 404 when native picker unavailable. |
+| GET `/projects/{projectId}/runs` | — | 200 `{runs:Run[]}`, newest first. |
+| POST `/runs` | `{projectId,prompt:string}` | 201 `{run:Run}`, initial start record. Startup failures after creation become run status events. 409 `host_busy` while another run is active. |
+| GET `/runs/{runId}` | — | 200 `{run:Run,workers:Worker[],interactions:Interaction[],cursor:uint}`. Snapshot and watermark are from one read transaction with the host's synchronized pending state. |
+| GET `/runs/{runId}/events?after=0&limit=200` | Sequence cursor and page size 1–500 | 200 `{events:Frame[],next:uint,hasMore:boolean}` in ascending sequence. |
+| POST `/runs/{runId}/messages` | `{messageId:uuid,text:string}` | 202 `{messageId}`, accepted into the root host queue. An identical retry with the same ID returns 202 again. The same ID with different text returns 409 `message_conflict`. An inactive run returns 409 `run_inactive`. |
+| POST `/runs/{runId}/stop` | `{confirmed:true}` | 202 `{state:"stopping"}`. Repeated calls during stopping return the same state. An ended run returns 409 `run_inactive`. |
+| POST `/runs/{runId}/interactions/{interactionId}/answer` | `Answer` in the [interaction contract](questions-permissions.md) | 204 when accepted. A duplicate, stale or closed interaction returns 409 `interaction_stale`. An inactive run returns 409 `run_inactive`. |
+| GET `/providers` | — | 200 `{providers:Provider[]}` with strong `ETag`. Configured order. Reads cached observations only. |
+| PATCH `/providers/{providerId}` | `If-Match: <etag>`, `{enabled:boolean}` | 200 `{provider:Provider}` with new `ETag`. A stale revision returns 409 `revision_conflict`. |
+| GET `/stats` | Optional `provider`, `model`, `category` | 200 `{rows:Stat[]}`, the P-174 rows in the same order. |
+| GET `/data/export` | — | 200 `application/zip` attachment, no-store. |
+| POST `/data/import/preview` | `Content-Type: application/zip`, ZIP bytes | 200 `{importId:uuid,willReplace:boolean,sqliteUserVersion:uint}`; preview expires in 10 minutes. |
+| POST `/data/import/{importId}/commit` | `{confirmed:true}` | 204 after backup and replacement. An expired preview or changed base revision returns 409 `import_stale`. An active run returns 409 `host_busy`. |
+
+`Project`, `Run`, `Worker`, `RunEventFrame` (`Frame` below) and their state and role enums are neutral projection types in `orq-core`, serialized with serde in camelCase. `orq-engine::store::app` and `orq-server` both use them. `ActiveRun`, `Provider` and `Stat` are server response types.
+
+```text
+Project = {id, path:string, lastOpenedAt:timestamp}
+Run = {id, projectId, state:RunState, startedAt:timestamp, endedAt:timestamp|null,
+       hostSessionId:string|null, resumeCommand:string|null}
+RunState = starting|running|idle|awaiting_input|stopping|completed|failed|canceled|interrupted
+ActiveRun = {runId:uuid, projectId:uuid, state:RunState, pendingInteractions:uint}
+Worker = {id:string, parentId:string|null, phase:string|null, role:WorkerRole|null, provider:string, model:string|null,
+          effort:string|null, selectionReason:string|null, state:WorkerState, startedAt:timestamp|null,
+          durationMs:uint|null, exitCode:int|null, assignedFiles:string[], report:string|null}
+WorkerRole = orchestrator|exploration|implementation|integration|review
+WorkerState = starting|running|completed|failed|timed_out|canceled|unknown
+Provider = {id,name,color,icon,enabled:boolean,verification:string,canEnable:boolean,disabledReason:string|null,
+            quotas:[{budgetId:string,remainingPct:number|null,blocked:boolean,observedAt:timestamp|null,source:string|null}]}
+Stat = {provider:string, model:string, version:string|null, category:string, tasks:uint, nEff:number, mean:number,
+        lcb:number, reliability:number|null, medianDurationS:number|null, medianQuota:Record<string,number>,
+        averageComplexity:number|null, contradictions:uint, sources:string[], operationalFailures:uint}
+```
+
+- `Worker.id` equals the `agentId` of the worker's normalized events: `root`, `task:<task_id>` or `launch:<launchId>` ([hosted run handoff](data.md#hosted-run-handoff)). The root worker has role `orchestrator`. Legacy Spanish roles map `exploracion → exploration`, `implementacion → implementation`, `integracion → integration`, `revision → review`, and other values to null. Legacy states map `en_curso`/`lanzado → running`, `terminado → completed`, `fallido → failed`, `timeout → timed_out`, `cancelado → canceled`, and anything else to `unknown`.
+- `Provider.quotas` lists every budget configured for the provider in configured order. A budget without an observation has `remainingPct:null, blocked:false, observedAt:null, source:null`. The list is empty only when the provider has no budgets.
+- `Stat` maps P-174 one to one: `proveedor → provider`, `modelo → model`, `version`, `categoria → category`, `tareas → tasks`, `n_eff → nEff`, `media → mean`, `lcb`, `fiabilidad → reliability`, `duracion_mediana_s → medianDurationS`, `cuota_mediana → medianQuota`, `complejidad_media → averageComplexity`, `contradicciones → contradictions`, `fuentes → sources`, `fallos_operativos → operationalFailures`. Operational-only rows use the values fixed in [ADR 0012](../decisions/0012-deliberate-python-differences.md) (P-191).
+
+Open project paths are absolute and canonicalized from an existing directory on a local drive letter. Reject UNC paths (`\\server\share`, `\\?\UNC\…`), device paths (`\\.\…` and `\\?\` without a drive letter), alternate streams and reparses that resolve to any of those. Allow the `\\?\C:\` drive prefix produced internally by canonicalization of a verified local path. Revalidate stored project and source roots at use. There are no arbitrary-file read endpoints. An imported archive cannot control a filesystem target. Bound prompt/message body, response and live queues. Use 1 MiB for text mutations unless the archive route explicitly provides its own cap.
+
+Errors use `400 invalid_request` for malformed bodies, `401 authentication_required`, `403 forbidden_origin`, `404 not_found`, `409 revision_conflict|run_inactive|interaction_stale|import_stale|host_busy|message_conflict` as listed per endpoint, `413 body_too_large`, `421 invalid_host`, `422 invalid_path|invalid_data|provider_unverified`, `428 revision_required`, and `500 internal_error` with a safe message. Refetch the provider list on a revision conflict. The UI displays the scope of a toggle when `GET /active-run` reports an active run. The server rejects worker-addressed messages, permissions and cancellation.
+
+## WebSocket
+
+`GET /api/v1/runs/{runId}/ws?after=<lastAppliedSequence>` upgrades with Host, Origin and cookie validated. Frames are server-to-client JSON, with this tagged shape:
+
+```json
+{"seq":18,"type":"worker.upserted","data":{"id":"launch:33333333-3333-4333-8333-333333333333","parentId":"root","phase":"pistas","role":"implementation","provider":"example","model":"model-1","effort":"high","selectionReason":"Calidad demostrada","state":"running","startedAt":"2026-12-02T18:00:00Z","durationMs":null,"exitCode":null,"assignedFiles":["src/example.rs"],"report":null}}
+```
+
+```text
+Frame = {seq:uint, type:"worker.upserted", data:Worker}
+      | {seq:uint, type:"transcript.upserted", data:Event}
+      | {seq:uint, type:"run.updated", data:Run}
+      | {seq:uint, type:"interaction.opened", data:Interaction | InteractionRef}
+      | {seq:uint, type:"interaction.closed", data:{id:uuid, outcome:"answered"|"withdrawn"|"expired"}}
+InteractionRef = {id:uuid, kind:"question"|"permission"}
+```
+
+`Event` is the [normalized event](normalized-event.md) and `Interaction` is defined in the [interaction contract](questions-permissions.md). Interaction open/close sequences are durable. The stored and replayed `interaction.opened` frame carries only `InteractionRef`. The live frame carries the full `Interaction`. Snapshots expose only interactions still pending. On a replayed or redacted open frame refetch the run snapshot for content. Replay from storage then continue at the live watermark using a subscribe-before-replay handoff. Duplicate frames can be ignored by sequence. A gap causes replay from the last applied sequence, and a reconnect with an invalid cursor forces the client to reload the snapshot and timeline. Slow subscribers may be disconnected and replay. Use protocol ping/pong for liveness. After authentication loss, the UI shows that the launch link must be opened again.
+
+On initial open, use run snapshot plus events through its watermark to hydrate transcript, then connect after that watermark. Keep the snapshot's authoritative pending set while hydrating older events. On WS loss retain view state and retry with capped backoff. Historical runs are read-only and can use snapshot plus paged replay.
+
+Example mutation:
+
+```text
+PATCH /api/v1/providers/example
+If-Match: "27ce"
+Content-Type: application/json
+
+{"enabled":false}
+```

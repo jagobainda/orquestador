@@ -1,0 +1,53 @@
+# Orquestador Desktop
+
+Read the entire `C:\Users\Jagoba\.claude\skills\always\SKILL.md` before editing. Include its path and the no-comments rule in every worker brief. Follow the [general rules](.agents/general.md).
+
+## Mandatory rule: no comments in code
+
+Never write a single comment in source code: no `//`, `/* */`, JSDoc `/** */`,
+`<!-- -->` in HTML/Astro templates, `{/* */}` in JSX, `#`. This includes tests,
+config files and scripts.
+
+- If a comment would excuse or explain confusing code, fix the code instead in
+  the simplest way (rename, extract, simplify).
+- If it would record a technical decision that is not obvious from the code, add
+  a short ADR in [.agents/decisions/](.agents/decisions/README.md) instead.
+- When you change code that carries an existing comment, remove the comment.
+
+Why: agents read comments instead of the code, trust them and stop reviewing the
+code critically, so bugs that contradict a comment go unnoticed. Details in
+[.agents/general.md](.agents/general.md).
+
+## Architecture
+
+A Rust workspace isolates the pure domain in `orq-core`. The engine shares provider adapters, SQLite storage and process ownership between the `orq` CLI and axum. Axum serves one React + TypeScript + Vite frontend with Tailwind CSS 4 and `@tailwindcss/vite`. Tauri 2 opens that same UI over loopback. Playwright exercises the installed interfaces with synthetic fixtures and fake CLIs. Inno Setup packages the Windows executables.
+
+- [Architecture and allowed dependencies](.agents/architecture.md)
+- [Provider addition and removal](.agents/adding-a-provider.md)
+- [Architecture decisions](.agents/decisions/README.md)
+- [CLI contract](.agents/contracts/orq-cli.md) and [HTTP/WebSocket contract](.agents/contracts/http-ws-api.md)
+
+## Commands after scaffolding
+
+Run from the repository root in PowerShell. Install and lock dependencies in phase 0. Build the frontend before compiling the workspace with embedded assets.
+
+| Check | Command |
+| --- | --- |
+| Rust format | `cargo fmt --all -- --check` |
+| Rust lint | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
+| Rust tests, including the provider contract | `cargo test --workspace --locked` |
+| Web format | `npm --prefix web run format:check` |
+| Web lint | `npm --prefix web run lint` |
+| Web typecheck | `npm --prefix web run typecheck` |
+| Web tests | `npm --prefix web test` |
+| Web assets | `npm --prefix web run build` |
+| Workspace build | `cargo build --workspace --locked` |
+| Desktop build | `npm --prefix web run tauri:build` |
+| Python differential parity | `cargo test --locked -p orq-cli --test parity -- --include-ignored` |
+| Web end-to-end | `npm --prefix e2e test` |
+| Tauri smoke | `npm --prefix e2e run test:desktop` |
+| Installer smoke | `npm --prefix e2e run test:installer` |
+| Skill smoke | `npm --prefix e2e run test:skill` |
+| Unsigned setup | `.\scripts\build-release.ps1 -Version 0.1.0 -Installer` |
+
+The differential suite requires Python and `ORQ_PYTHON_SKILL_DIR` pointing to a read-only copy of the authoritative Claude skill. It supplies explicit temporary configuration, database and fixture paths. See the [parity contract](.agents/contracts/orq-cli.md#verification) for normalization rules.
