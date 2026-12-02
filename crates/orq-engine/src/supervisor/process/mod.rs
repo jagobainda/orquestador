@@ -5,9 +5,11 @@ use std::process::{Command, Stdio};
 
 mod executable;
 mod files;
+mod system;
 
 pub use executable::{resolve_claude_executable, resolve_executable, validate_argv};
 pub use files::{FileExit, FileProcess, StopReason, spawn_files};
+pub use system::{CAPTURE_LIMIT, SystemCommands};
 
 #[derive(Debug, Clone)]
 pub struct CommandSpec {
@@ -45,13 +47,19 @@ impl CommandSpec {
 }
 
 pub fn spawn_piped(spec: &CommandSpec) -> io::Result<Box<dyn process_wrap::tokio::ChildWrapper>> {
+    spawn_with_stdio(spec, Stdio::piped(), Stdio::piped(), Stdio::piped())
+}
+
+fn spawn_with_stdio(
+    spec: &CommandSpec,
+    stdin: Stdio,
+    stdout: Stdio,
+    stderr: Stdio,
+) -> io::Result<Box<dyn process_wrap::tokio::ChildWrapper>> {
     use process_wrap::tokio as wrap;
 
     let mut command = spec.command()?;
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    command.stdin(stdin).stdout(stdout).stderr(stderr);
     let program = command.get_program().to_owned();
     let mut wrapped = wrap::CommandWrap::with_new(program, |target| {
         *target = command.into();
@@ -85,4 +93,9 @@ pub fn pid_is_alive(pid: u32) -> bool {
     }
     let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
     unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) == WAIT_TIMEOUT }
+}
+
+#[cfg(not(windows))]
+pub fn pid_is_alive(pid: u32) -> bool {
+    pid != 0 && std::path::Path::new("/proc").join(pid.to_string()).exists()
 }

@@ -13,6 +13,7 @@ use orq_engine::supervisor::process::{
 };
 
 mod fixture;
+mod piped;
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(8);
 
