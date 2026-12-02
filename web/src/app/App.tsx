@@ -3,13 +3,11 @@ import {
   useEffect,
   useMemo,
   useReducer,
-  useState,
   type Dispatch,
 } from "react";
 
 import { api, isApiError } from "../api/client";
 import type { SocketStatus } from "../api/runSocket";
-import type { Provider } from "../api/types";
 import { ChatPanel } from "../features/chat/ChatPanel";
 import { DataPanel } from "../features/data/DataPanel";
 import { HistoryPanel } from "../features/history/HistoryPanel";
@@ -43,7 +41,6 @@ async function restoreActiveRun(dispatch: Dispatch<AppAction>) {
 
 export function App() {
   const [state, dispatch] = useReducer(appReducer, initialAppState);
-  const [providers, setProviders] = useState<Provider[]>([]);
 
   const notifyError = useCallback((error: unknown) => {
     if (isApiError(error, "authentication_required")) {
@@ -54,10 +51,6 @@ export function App() {
   useRunSync(state.activeRunId, state.activeRun, dispatch, notifyError);
 
   useEffect(() => {
-    api
-      .providers()
-      .then((response) => setProviders(response.providers))
-      .catch(notifyError);
     restoreActiveRun(dispatch).catch(notifyError);
   }, [notifyError]);
 
@@ -92,7 +85,7 @@ export function App() {
         <ProjectsPanel />
         <ChatPanel />
         <ViewerPanel />
-        <ProvidersPanel providers={providers} />
+        <ProvidersPanel />
         <HistoryPanel />
         <DataPanel />
       </main>
