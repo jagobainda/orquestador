@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import type { Interaction, RunState } from "../../api/types";
+import type { Interaction } from "../../api/types";
 import { useApp } from "../../app/AppContext";
 import {
   isInteractionRef,
@@ -17,7 +17,7 @@ import {
 } from "./conversation";
 import { InteractionCard } from "./InteractionCard";
 import { Markdown } from "./Markdown";
-import { cardClass, focusRing } from "./ui";
+import { cardClass, logClass, rowClass } from "./ui";
 
 const SPEAKER_LABELS: Record<
   OrchestratorMessage["content"]["speaker"],
@@ -50,7 +50,7 @@ export function ChatPanel() {
 }
 
 function Conversation({ projection }: { projection: RunProjection }) {
-  const { run, transcript, interactions } = projection;
+  const { run, transcript, interactions, closedInteractions } = projection;
   const messages = orchestratorMessages(transcript);
 
   return (
@@ -59,7 +59,7 @@ function Conversation({ projection }: { projection: RunProjection }) {
         role="log"
         aria-label="Mensajes de la conversación"
         tabIndex={0}
-        className={`max-h-[60vh] overflow-y-auto rounded-card bg-surface p-6 inset-shadow-sunken ${focusRing}`}
+        className={logClass}
       >
         {messages.length === 0 ? (
           <p className="text-muted">Aún no hay mensajes.</p>
@@ -71,7 +71,7 @@ function Conversation({ projection }: { projection: RunProjection }) {
                 aria-busy={message.content.provisional}
                 className={
                   message.content.speaker === "user"
-                    ? "rounded-control px-5 py-3 shadow-control"
+                    ? `px-5 py-3 ${rowClass}`
                     : "px-1"
                 }
               >
@@ -87,8 +87,8 @@ function Conversation({ projection }: { projection: RunProjection }) {
       </div>
       <Interactions
         runId={run.id}
-        runState={run.state}
         pending={interactions}
+        closed={closedInteractions}
       />
       <Composer runId={run.id} enabled={acceptsInput(run.state)} />
     </div>
@@ -97,12 +97,12 @@ function Conversation({ projection }: { projection: RunProjection }) {
 
 function Interactions({
   runId,
-  runState,
   pending,
+  closed,
 }: {
   runId: string;
-  runState: RunState;
   pending: PendingInteraction[];
+  closed: RunProjection["closedInteractions"];
 }) {
   const [seen, setSeen] = useState<Interaction[]>([]);
   const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set());
@@ -110,7 +110,7 @@ function Interactions({
   if (remembered !== seen) {
     setSeen(remembered);
   }
-  const cards = interactionCards(remembered, pending, answered, runState);
+  const cards = interactionCards(remembered, closed, answered);
   const loading = pending.some(isInteractionRef);
 
   if (cards.length === 0 && !loading) {

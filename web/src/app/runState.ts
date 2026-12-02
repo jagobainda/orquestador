@@ -13,11 +13,17 @@ import type {
 
 export type PendingInteraction = Interaction | InteractionRef;
 
+export type InteractionOutcome = Extract<
+  Frame,
+  { type: "interaction.closed" }
+>["data"]["outcome"];
+
 export interface RunProjection {
   run: Run;
   workers: Worker[];
   transcript: Event[];
   interactions: PendingInteraction[];
+  closedInteractions: Partial<Record<string, InteractionOutcome>>;
   snapshotCursor: number;
   lastSeq: number;
 }
@@ -117,6 +123,7 @@ export function applyFrames(
     workers: [...projection.workers],
     transcript: [...projection.transcript],
     interactions: [...projection.interactions],
+    closedInteractions: { ...projection.closedInteractions },
   };
   const transcriptIndex = new Map(
     next.transcript.map((event, index) => [event.id, index]),
@@ -126,6 +133,9 @@ export function applyFrames(
       continue;
     }
     next.lastSeq = frame.seq;
+    if (frame.type === "interaction.closed") {
+      next.closedInteractions[frame.data.id] = frame.data.outcome;
+    }
     if (frame.type === "transcript.upserted") {
       const index = transcriptIndex.get(frame.data.id);
       if (index === undefined) {
@@ -151,6 +161,7 @@ export function projectRun(
       workers: snapshot.workers,
       transcript: [],
       interactions: snapshot.interactions,
+      closedInteractions: {},
       snapshotCursor: snapshot.cursor,
       lastSeq: 0,
     },

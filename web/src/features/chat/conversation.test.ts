@@ -96,23 +96,30 @@ describe("rememberInteractions", () => {
 });
 
 describe("interactionCards", () => {
-  const seen = [permission("open"), question("mine"), permission("gone")];
-  const pending = [permission("open"), question("mine")];
+  const seen = [
+    permission("open"),
+    question("mine"),
+    permission("gone"),
+    question("late"),
+  ];
 
-  it("marks answered, open and withdrawn cards while the run is live", () => {
-    const cards = interactionCards(seen, pending, new Set(["mine"]), "running");
+  it("shows the exact closing outcome of each closed card", () => {
+    const cards = interactionCards(
+      seen,
+      { mine: "answered", gone: "withdrawn", late: "expired" },
+      new Set(),
+    );
     expect(cards.map((card) => card.status)).toEqual([
       "open",
       "answered",
       "withdrawn",
+      "expired",
     ]);
   });
 
-  it("marks closed cards as expired once the run stops or ends", () => {
-    for (const state of ["stopping", "interrupted"] as const) {
-      expect(
-        interactionCards(seen, [], new Set(), state).map((card) => card.status),
-      ).toEqual(["expired", "expired", "expired"]);
-    }
+  it("marks a card answered locally until its closing frame arrives", () => {
+    expect(
+      interactionCards(seen, {}, new Set(["open"])).map((card) => card.status),
+    ).toEqual(["answered", "open", "open", "open"]);
   });
 });

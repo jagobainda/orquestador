@@ -222,6 +222,21 @@ describe("applyFrames", () => {
       },
     ]);
     expect(closed.interactions.map((item) => item.id)).toEqual(["p-2"]);
+    expect(closed.closedInteractions).toEqual({ "p-1": "answered" });
+    expect(next.closedInteractions).toEqual({});
+  });
+
+  it("keeps the outcome of interactions closed before the snapshot cursor", () => {
+    const projection = projectRun(snapshot({ cursor: 2 }), [
+      { seq: 1, type: "interaction.opened", data: permission("p-1") },
+      {
+        seq: 2,
+        type: "interaction.closed",
+        data: { id: "p-1", outcome: "withdrawn" },
+      },
+    ]);
+    expect(projection.interactions).toEqual([]);
+    expect(projection.closedInteractions).toEqual({ "p-1": "withdrawn" });
   });
 });
 

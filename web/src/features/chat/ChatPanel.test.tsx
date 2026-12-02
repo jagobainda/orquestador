@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Event, Permission, Question, RunState } from "../../api/types";
 import { AppContext } from "../../app/AppContext";
+import { appContextStub } from "../../app/appContextStub";
 import { initialAppState, type RunProjection } from "../../app/runState";
 import { ChatPanel } from "./ChatPanel";
 
@@ -75,21 +76,19 @@ const render = (state: RunState) => {
       message("m2", "assistant", "**Inicio** el trabajo."),
     ],
     interactions: [question, permission],
+    closedInteractions: {},
     snapshotCursor: 0,
     lastSeq: 0,
   };
   return renderToStaticMarkup(
     <AppContext
-      value={{
+      value={appContextStub({
         state: {
           ...initialAppState,
           activeRunId: RUN_ID,
           activeRun: projection,
         },
-        selectProject: () => undefined,
-        openRun: () => undefined,
-        notifyError: () => undefined,
-      }}
+      })}
     >
       <ChatPanel />
     </AppContext>,

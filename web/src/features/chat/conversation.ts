@@ -2,12 +2,14 @@ import type { Event, Interaction, RunState } from "../../api/types";
 import {
   isInteractionRef,
   isRunLive,
+  type InteractionOutcome,
   type PendingInteraction,
+  type RunProjection,
 } from "../../app/runState";
 
 export type OrchestratorMessage = Extract<Event, { kind: "message" }>;
 
-export type CardStatus = "open" | "answered" | "withdrawn" | "expired";
+export type CardStatus = "open" | InteractionOutcome;
 
 export interface InteractionCardModel {
   interaction: Interaction;
@@ -41,23 +43,15 @@ export function rememberInteractions(
   return fresh.length === 0 ? seen : [...seen, ...fresh];
 }
 
-function closedStatus(runState: RunState): CardStatus {
-  return acceptsInput(runState) ? "withdrawn" : "expired";
-}
-
 export function interactionCards(
   seen: Interaction[],
-  pending: PendingInteraction[],
+  closed: RunProjection["closedInteractions"],
   answered: ReadonlySet<string>,
-  runState: RunState,
 ): InteractionCardModel[] {
-  const open = new Set(pending.map((interaction) => interaction.id));
   return seen.map((interaction) => ({
     interaction,
-    status: answered.has(interaction.id)
-      ? "answered"
-      : open.has(interaction.id)
-        ? "open"
-        : closedStatus(runState),
+    status:
+      closed[interaction.id] ??
+      (answered.has(interaction.id) ? "answered" : "open"),
   }));
 }
