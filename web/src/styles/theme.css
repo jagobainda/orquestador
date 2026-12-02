@@ -1,12 +1,12 @@
 @theme {
   --color-*: initial;
-  --color-surface: #f0eee6;
-  --color-ink: #141413;
-  --color-muted: #524d43;
-  --color-accent: #d97757;
-  --color-accent-strong: #a9522f;
-  --color-shade: #cbc7ba;
-  --color-highlight: #ffffff;
+  --color-surface: #1f1f1f;
+  --color-ink: #ededed;
+  --color-muted: #a8a8a8;
+  --color-accent: #c6613f;
+  --color-accent-strong: #d97757;
+  --color-shade: #111111;
+  --color-highlight: #2d2d2d;
   --shadow-raised:
     10px 10px 22px var(--color-shade), -10px -10px 22px var(--color-highlight);
   --shadow-control:
@@ -25,9 +25,13 @@
 }
 
 @layer theme {
+  :root {
+    color-scheme: dark;
+  }
+
   @media (prefers-contrast: more) {
     :root {
-      --color-shade: #b5b0a2;
+      --color-shade: #000000;
     }
   }
 }
