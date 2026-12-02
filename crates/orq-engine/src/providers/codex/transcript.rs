@@ -1,0 +1,373 @@
+use std::path::{Path, PathBuf};
+
+use chrono::{DateTime, Utc};
+use orq_core::event::{
+    EventBody, INPUT_SUMMARY_LIMIT, Message, ResultOutcome, ResultScope, Speaker, Status,
+    StatusState, TEXT_LIMIT, ToolResult, ToolUse, TurnResult,
+};
+use serde_json::{Map, Value, json};
+use uuid::Uuid;
+
+use crate::providers::{
+    AdapterError, ObservedEvent, ObservedRun, ProviderIo, RecordPayload, SessionMetadata,
+    TranscriptContext, TranscriptLocation, TranscriptRecord, TranscriptSource, bounded_text,
+};
+
+const STDOUT_LIMIT: u64 = 64 << 20;
+const LINE_LIMIT: u64 = 16 << 20;
+const ROLLOUTS_PER_DAY: usize = 2;
+const THREAD: &str = "thread";
+
+type Bodies = Vec<(String, EventBody)>;
+
+fn thread_started(entry: &Value) -> Option<Uuid> {
+    (entry["type"] == "thread.started")
+        .then(|| entry["thread_id"].as_str())
+        .flatten()
+        .and_then(|id| Uuid::parse_str(id).ok())
+}
+
+pub(super) fn session_metadata(
+    run: &ObservedRun,
+    io: &ProviderIo,
+) -> Result<Option<SessionMetadata>, AdapterError> {
+    let stdout = io.files.read(&run.stdout, STDOUT_LIMIT)?;
+    Ok(String::from_utf8_lossy(&stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find_map(|entry| thread_started(&entry))
+        .map(|thread| SessionMetadata(Map::from_iter([("sesion".into(), json!(thread))]))))
+}
+
+fn sessions_dir(io: &ProviderIo) -> Option<PathBuf> {
+    io.environment
+        .var("CODEX_HOME")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| io.environment.home().map(|home| home.join(".codex")))
+        .filter(|root| root.is_absolute())
+        .map(|root| root.join("sessions"))
+}
+
+fn starts_thread(path: &Path, thread: Uuid, io: &ProviderIo) -> bool {
+    io.files.read(path, LINE_LIMIT).is_ok_and(|bytes| {
+        let first = bytes
+            .split(|byte| *byte == b'\n')
+            .next()
+            .unwrap_or_default();
+        serde_json::from_slice::<Value>(first).is_ok_and(|meta| {
+            meta["type"] == "session_meta"
+                && meta["payload"]["id"]
+                    .as_str()
+                    .and_then(|id| Uuid::parse_str(id).ok())
+                    == Some(thread)
+        })
+    })
+}
+
+fn rollout(run: &ObservedRun, io: &ProviderIo) -> Result<Option<PathBuf>, AdapterError> {
+    let thread = run
+        .session_id
+        .as_deref()
+        .and_then(|id| Uuid::parse_str(id).ok());
+    let (Some(sessions), Some(thread)) = (sessions_dir(io), thread) else {
+        return Ok(None);
+    };
+    let day = run.started_at.date_naive();
+    let mut verified = Vec::new();
+    for date in [day.pred_opt(), Some(day), day.succ_opt()]
+        .into_iter()
+        .flatten()
+    {
+        let pattern = format!("{}/rollout-*-{thread}.jsonl", date.format("%Y/%m/%d"));
+        for path in io.files.find(&sessions, &pattern, ROLLOUTS_PER_DAY)? {
+            if starts_thread(&path, thread, io) {
+                verified.push(path);
+            }
+        }
+    }
+    Ok(match verified.as_slice() {
+        [found] => Some(found.clone()),
+        _ => None,
+    })
+}
+
+pub(super) fn sources(
+    run: &ObservedRun,
+    io: &ProviderIo,
+) -> Result<Vec<TranscriptSource>, AdapterError> {
+    let mut sources = vec![TranscriptSource {
+        identity: "stdout".into(),
+        priority: 0,
+        location: TranscriptLocation::OwnedLog(run.stdout.clone()),
+    }];
+    if let Some(rollout) = rollout(run, io)? {
+        sources.push(TranscriptSource {
+            identity: "rollout".into(),
+            priority: 1,
+            location: TranscriptLocation::ExternalJsonl(rollout),
+        });
+    }
+    Ok(sources)
+}
+
+fn message(speaker: Speaker, text: &str, provisional: bool) -> Option<EventBody> {
+    (!text.trim().is_empty()).then(|| {
+        EventBody::Message(Message {
+            speaker,
+            text: bounded_text(text, TEXT_LIMIT),
+            provisional,
+        })
+    })
+}
+
+fn status(state: StatusState) -> EventBody {
+    EventBody::Status(Status {
+        state,
+        detail: None,
+    })
+}
+
+fn turn(outcome: ResultOutcome, summary: &Value) -> EventBody {
+    EventBody::Result(TurnResult {
+        scope: ResultScope::Turn,
+        outcome,
+        summary: summary.as_str().map(|text| bounded_text(text, TEXT_LIMIT)),
+        exit_code: None,
+    })
+}
+
+fn summary(input: &Value) -> String {
+    let only = input
+        .as_object()
+        .filter(|fields| fields.len() == 1)
+        .and_then(|fields| fields.values().next());
+    match only.unwrap_or(input) {
+        Value::String(text) => text.clone(),
+        _ => input.to_string(),
+    }
+}
+
+fn content_text(content: &Value) -> String {
+    match content {
+        Value::String(text) => text.clone(),
+        Value::Array(blocks) => blocks
+            .iter()
+            .filter_map(|block| block["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
+fn tool_use(call_id: &str, name: &str, input: &str) -> EventBody {
+    EventBody::ToolUse(ToolUse {
+        call_id: bounded_text(call_id, TEXT_LIMIT),
+        name: bounded_text(name, TEXT_LIMIT),
+        input_summary: bounded_text(input, INPUT_SUMMARY_LIMIT),
+    })
+}
+
+fn tool_result(call_id: &str, output: &str, is_error: bool) -> EventBody {
+    EventBody::ToolResult(ToolResult {
+        call_id: bounded_text(call_id, TEXT_LIMIT),
+        output: bounded_text(output, TEXT_LIMIT),
+        is_error,
+    })
+}
+
+fn text(value: &Value) -> String {
+    value.as_str().unwrap_or_default().to_owned()
+}
+
+struct Call {
+    name: String,
+    input: String,
+    output: String,
+    failed: bool,
+}
+
+fn call(item: &Value) -> Option<Call> {
+    let rejected = matches!(item["status"].as_str(), Some("failed" | "declined"));
+    let kind = item["type"].as_str()?;
+    Some(match kind {
+        "command_execution" => Call {
+            name: kind.into(),
+            input: text(&item["command"]),
+            output: text(&item["aggregated_output"]),
+            failed: rejected || item["exit_code"].as_i64().is_some_and(|code| code != 0),
+        },
+        "mcp_tool_call" => Call {
+            name: format!("{}.{}", text(&item["server"]), text(&item["tool"])),
+            input: summary(&item["arguments"]),
+            output: item["error"]["message"]
+                .as_str()
+                .map_or_else(|| content_text(&item["result"]["content"]), str::to_owned),
+            failed: rejected || !item["error"].is_null(),
+        },
+        "file_change" => Call {
+            name: kind.into(),
+            input: item["changes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|change| format!("{} {}", text(&change["kind"]), text(&change["path"])))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            output: String::new(),
+            failed: rejected,
+        },
+        "web_search" => Call {
+            name: kind.into(),
+            input: text(&item["query"]),
+            output: String::new(),
+            failed: false,
+        },
+        _ => return None,
+    })
+}
+
+fn item(entry: &Value, key: String) -> Bodies {
+    let item = &entry["item"];
+    let completed = entry["type"] == "item.completed";
+    let speaker = match item["type"].as_str() {
+        Some("agent_message") => Some((Speaker::Assistant, &item["text"])),
+        Some("error") => Some((Speaker::System, &item["message"])),
+        _ => None,
+    };
+    if let Some((speaker, content)) = speaker {
+        return message(speaker, &text(content), !completed)
+            .map(|body| (key, body))
+            .into_iter()
+            .collect();
+    }
+    let Some(call) = call(item) else {
+        return Vec::new();
+    };
+    let call_id = text(&item["id"]);
+    let mut bodies = vec![(key.clone(), tool_use(&call_id, &call.name, &call.input))];
+    if completed {
+        bodies.push((
+            format!("{key}:result"),
+            tool_result(&call_id, &call.output, call.failed),
+        ));
+    }
+    bodies
+}
+
+fn response_item(payload: &Value, key: String) -> Option<(String, EventBody)> {
+    let call_id = payload["call_id"].as_str();
+    let body = match payload["type"].as_str()? {
+        "message" => {
+            let speaker = match payload["role"].as_str()? {
+                "user" => Speaker::User,
+                "assistant" => Speaker::Assistant,
+                _ => return None,
+            };
+            message(speaker, &content_text(&payload["content"]), false)?
+        }
+        "function_call" => {
+            let arguments = payload["arguments"]
+                .as_str()
+                .and_then(|arguments| serde_json::from_str(arguments).ok())
+                .unwrap_or_else(|| payload["arguments"].clone());
+            tool_use(call_id?, &text(&payload["name"]), &summary(&arguments))
+        }
+        "custom_tool_call" => tool_use(
+            call_id?,
+            &text(&payload["name"]),
+            &summary(&payload["input"]),
+        ),
+        "function_call_output" | "custom_tool_call_output" => {
+            tool_result(call_id?, &content_text(&payload["output"]), false)
+        }
+        _ => return None,
+    };
+    Some((key, body))
+}
+
+fn task_event(payload: &Value) -> Option<EventBody> {
+    Some(match payload["type"].as_str()? {
+        "task_started" => status(StatusState::Running),
+        "task_complete" => turn(ResultOutcome::Succeeded, &payload["last_agent_message"]),
+        "turn_aborted" => turn(ResultOutcome::Canceled, &payload["reason"]),
+        _ => return None,
+    })
+}
+
+fn remember_thread(context: &mut TranscriptContext, thread: Option<Uuid>) {
+    if let Some(thread) = thread {
+        context
+            .correlation
+            .insert(THREAD.into(), thread.to_string());
+    }
+}
+
+fn key(record: &TranscriptRecord, context: &TranscriptContext, native: Option<String>) -> String {
+    match (context.correlation.get(THREAD), native) {
+        (Some(thread), Some(native)) => format!("{thread}:{native}"),
+        _ => format!("{}:{}", record.source, record.offset),
+    }
+}
+
+pub(super) fn normalize(
+    record: &TranscriptRecord,
+    context: &mut TranscriptContext,
+) -> Vec<ObservedEvent> {
+    let RecordPayload::Json(entry) = &record.payload else {
+        return Vec::new();
+    };
+    let payload = &entry["payload"];
+    let ordinal = entry["ordinal"].as_u64().map(|ordinal| ordinal.to_string());
+    let bodies: Bodies = match entry["type"].as_str() {
+        Some("thread.started") => {
+            remember_thread(context, thread_started(entry));
+            let key = key(record, context, Some("thread.started".into()));
+            vec![(key, status(StatusState::Running))]
+        }
+        Some("turn.completed") => vec![(
+            key(record, context, None),
+            turn(ResultOutcome::Succeeded, &Value::Null),
+        )],
+        Some("turn.failed") => vec![(
+            key(record, context, None),
+            turn(ResultOutcome::Failed, &entry["error"]["message"]),
+        )],
+        Some("error") => message(Speaker::System, &text(&entry["message"]), false)
+            .map(|body| (key(record, context, None), body))
+            .into_iter()
+            .collect(),
+        Some("item.started" | "item.updated" | "item.completed") => {
+            let native = entry["item"]["id"].as_str().map(str::to_owned);
+            item(entry, key(record, context, native))
+        }
+        Some("session_meta") => {
+            remember_thread(
+                context,
+                payload["id"]
+                    .as_str()
+                    .and_then(|id| Uuid::parse_str(id).ok()),
+            );
+            Vec::new()
+        }
+        Some("response_item") => response_item(payload, key(record, context, ordinal))
+            .into_iter()
+            .collect(),
+        Some("event_msg") => task_event(payload)
+            .map(|body| (key(record, context, ordinal), body))
+            .into_iter()
+            .collect(),
+        _ => Vec::new(),
+    };
+    let timestamp = entry["timestamp"]
+        .as_str()
+        .and_then(|time| DateTime::parse_from_rfc3339(time).ok())
+        .map(|time| time.with_timezone(&Utc));
+    bodies
+        .into_iter()
+        .map(|(id, body)| ObservedEvent {
+            dedup_key: id.clone(),
+            event: context.event(id, timestamp, body),
+        })
+        .collect()
+}

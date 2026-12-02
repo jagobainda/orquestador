@@ -1,0 +1,7 @@
+{"type":"thread.started","thread_id":"33333333-3333-4333-8333-333333333333"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"reasoning","text":"**Leyendo el archivo**"}}
+{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"cat src/main.rs","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"cat src/main.rs","aggregated_output":"fn main() {}\n","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"Lectura terminada."}}
+{"type":"turn.completed","usage":{"input_tokens":1200,"cached_input_tokens":0,"output_tokens":40}}
