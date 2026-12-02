@@ -1,0 +1,334 @@
+use std::io;
+use std::sync::Arc;
+
+use chrono::Utc;
+use orq_core::event::{Event, EventBody, Message, Speaker, TEXT_LIMIT};
+use orq_core::projection::RunState;
+use orq_engine::providers::claude::Adapter;
+use orq_engine::providers::{ProviderAdapter, RecordPayload, TranscriptRecord, bounded_text};
+use serde_json::{Map, Value, json};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, BufReader};
+use tokio::process::ChildStdout;
+use uuid::Uuid;
+
+use super::session::{Shared, State};
+use crate::host::{
+    BrokerDecision, CanUseToolRequest, ControlReply, HostKind, HostObservation, SessionRef,
+    TaskLink,
+};
+
+const LINE_LIMIT: u64 = 16 << 20;
+const SOURCE: &str = "stdout";
+const SENSITIVE_FIELDS: [&str; 4] = [
+    "account",
+    "stored_login_organization_uuid",
+    "messaging_socket_path",
+    "output_file",
+];
+const SUBAGENT_TOOLS: [&str; 2] = ["Agent", "Task"];
+const AGENT_CALL_LIMIT: usize = 4096;
+const SKILL_EVENT_ID: &str = "skill:orquestador";
+const SKILL_LOADED: &str = "Skill orquestador cargada.";
+const UNSUPPORTED_REQUEST: &str = "Solicitud de control no admitida.";
+
+type Routed = (Vec<HostObservation>, Option<Vec<u8>>);
+
+pub(super) async fn read(stdout: ChildStdout, shared: Arc<Shared>) {
+    let mut reader = BufReader::new(stdout);
+    let mut line = Vec::new();
+    let mut offset = 0;
+    while let Ok(Some(consumed)) = next_line(&mut reader, &mut line).await {
+        if let Ok(entry) = serde_json::from_slice(&line) {
+            shared.dispatch(entry, offset).await;
+        }
+        offset += consumed;
+    }
+}
+
+async fn next_line(
+    reader: &mut (impl AsyncBufRead + Unpin),
+    line: &mut Vec<u8>,
+) -> io::Result<Option<u64>> {
+    line.clear();
+    let read = (&mut *reader)
+        .take(LINE_LIMIT + 1)
+        .read_until(b'\n', line)
+        .await? as u64;
+    if read == 0 {
+        return Ok(None);
+    }
+    if line.last() == Some(&b'\n') || read <= LINE_LIMIT {
+        return Ok(Some(read));
+    }
+    line.clear();
+    eprintln!("Se descartó una línea de Claude Code de más de 16 MiB.");
+    Ok(Some(read + discard_line(reader).await?))
+}
+
+async fn discard_line(reader: &mut (impl AsyncBufRead + Unpin)) -> io::Result<u64> {
+    let mut discarded = 0;
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            return Ok(discarded);
+        }
+        let end = available.iter().position(|byte| *byte == b'\n');
+        let length = end.map_or(available.len(), |end| end + 1);
+        reader.consume(length);
+        discarded += length as u64;
+        if end.is_some() {
+            return Ok(discarded);
+        }
+    }
+}
+
+impl Shared {
+    async fn dispatch(&self, mut entry: Value, offset: u64) {
+        scrub(&mut entry);
+        let (observations, reply) = self.route(entry, offset);
+        if let Some(reply) = reply {
+            let _ = self.send_control(reply).await;
+        }
+        for observation in observations {
+            self.observe(observation).await;
+        }
+    }
+
+    fn route(&self, mut entry: Value, offset: u64) -> Routed {
+        match entry["type"].as_str() {
+            Some("control_response") => {
+                self.resolve(entry["response"].take());
+                (Vec::new(), None)
+            }
+            Some("control_request") => self.control_request(entry),
+            Some("control_cancel_request") => {
+                let closed = entry["request_id"]
+                    .as_str()
+                    .and_then(|id| self.broker().withdraw(id));
+                (
+                    closed
+                        .map(HostObservation::InteractionClosed)
+                        .into_iter()
+                        .collect(),
+                    None,
+                )
+            }
+            kind => {
+                if kind == Some("result") {
+                    self.results.send_modify(|count| *count += 1);
+                }
+                let session_id = self.session_id;
+                (self.state().observe(entry, offset, session_id), None)
+            }
+        }
+    }
+
+    fn resolve(&self, mut response: Value) {
+        let Some(id) = response["request_id"].as_str() else {
+            return;
+        };
+        let Some(sender) = self.state().requests.remove(id) else {
+            return;
+        };
+        let success = response["subtype"] == "success";
+        let _ = sender.send(success.then(|| response["response"].take()));
+    }
+
+    fn control_request(&self, mut entry: Value) -> Routed {
+        let Some(request_id) = entry["request_id"].as_str().map(str::to_owned) else {
+            return (Vec::new(), None);
+        };
+        if entry["request"]["subtype"] != "can_use_tool" {
+            return (
+                Vec::new(),
+                Some(control_error(&request_id, UNSUPPORTED_REQUEST)),
+            );
+        }
+        let request = CanUseToolRequest {
+            request_id,
+            request: entry["request"].take(),
+        };
+        let decision = self.broker().open(request);
+        match decision {
+            BrokerDecision::Open(interaction) => {
+                (vec![HostObservation::InteractionOpened(interaction)], None)
+            }
+            BrokerDecision::Reply(reply) => (Vec::new(), Some(control_success(&reply))),
+        }
+    }
+}
+
+impl State {
+    fn observe(&mut self, entry: Value, offset: u64, session_id: Uuid) -> Vec<HostObservation> {
+        let mut observations = Vec::new();
+        match (entry["type"].as_str(), entry["subtype"].as_str()) {
+            (Some("system"), Some("session_state_changed")) => {
+                return self.session_state(&entry).into_iter().collect();
+            }
+            (Some("user"), _) if self.is_own(&entry) => return observations,
+            (Some("user"), _) if is_expansion(&entry) => {
+                return self.skill_loaded().into_iter().collect();
+            }
+            (Some("system"), Some("init")) => observations.extend(self.init(&entry, session_id)),
+            (Some("system"), Some("task_started")) => observations.extend(self.task_link(&entry)),
+            _ => {}
+        }
+        observations.extend(self.transcript(entry, offset));
+        observations
+    }
+
+    fn session_state(&mut self, entry: &Value) -> Option<HostObservation> {
+        let state = match entry["state"].as_str()? {
+            "running" => RunState::Running,
+            "requires_action" => RunState::AwaitingInput,
+            "idle" => RunState::Idle,
+            _ => return None,
+        };
+        if self.stopping || self.finished || state == self.run {
+            return None;
+        }
+        self.run = state;
+        Some(HostObservation::State(state))
+    }
+
+    fn is_own(&self, entry: &Value) -> bool {
+        entry["uuid"]
+            .as_str()
+            .and_then(|id| Uuid::parse_str(id).ok())
+            .is_some_and(|id| self.messages.contains_key(&id))
+    }
+
+    fn skill_loaded(&mut self) -> Option<HostObservation> {
+        std::mem::take(&mut self.announce_skill).then(|| {
+            HostObservation::Transcript(self.event(
+                SKILL_EVENT_ID.into(),
+                EventBody::Message(Message {
+                    speaker: Speaker::System,
+                    text: SKILL_LOADED.into(),
+                    provisional: false,
+                }),
+            ))
+        })
+    }
+
+    fn init(&mut self, entry: &Value, session_id: Uuid) -> Option<HostObservation> {
+        if let Some(model) = entry["model"].as_str() {
+            self.context.model = Some(bounded_text(model, TEXT_LIMIT));
+        }
+        let reported = entry["session_id"]
+            .as_str()
+            .and_then(|id| Uuid::parse_str(id).ok());
+        if self.confirmed || reported != Some(session_id) {
+            return None;
+        }
+        self.confirmed = true;
+        Some(HostObservation::SessionConfirmed(SessionRef {
+            kind: HostKind::Claude,
+            session_id: session_id.to_string(),
+            confirmed: true,
+        }))
+    }
+
+    fn task_link(&self, entry: &Value) -> Option<HostObservation> {
+        let task_id = entry["task_id"].as_str()?;
+        let tool_use_id = entry["tool_use_id"].as_str()?;
+        let parent_agent_id = self.agent_calls.get(tool_use_id)?;
+        Some(HostObservation::Task(TaskLink {
+            task_id: task_id.into(),
+            tool_use_id: tool_use_id.into(),
+            parent_agent_id: parent_agent_id.clone(),
+            role: None,
+            description: entry["description"]
+                .as_str()
+                .map(|text| bounded_text(text, TEXT_LIMIT)),
+        }))
+    }
+
+    fn transcript(&mut self, entry: Value, offset: u64) -> Vec<HostObservation> {
+        self.context.received_at = Utc::now();
+        let record = TranscriptRecord {
+            source: SOURCE.into(),
+            offset,
+            payload: RecordPayload::Json(entry),
+        };
+        let events = Adapter
+            .normalize(&record, &mut self.context)
+            .unwrap_or_default();
+        events
+            .into_iter()
+            .map(|observed| {
+                self.remember_agent_call(&observed.event);
+                HostObservation::Transcript(observed.event)
+            })
+            .collect()
+    }
+
+    fn remember_agent_call(&mut self, event: &Event) {
+        if let EventBody::ToolUse(tool) = &event.body
+            && SUBAGENT_TOOLS.contains(&tool.name.as_str())
+            && self.agent_calls.len() < AGENT_CALL_LIMIT
+        {
+            self.agent_calls
+                .insert(tool.call_id.clone(), event.agent_id.clone());
+        }
+    }
+}
+
+fn is_expansion(entry: &Value) -> bool {
+    let tool_result = entry["message"]["content"]
+        .as_array()
+        .is_some_and(|blocks| blocks.iter().any(|block| block["type"] == "tool_result"));
+    entry["parent_tool_use_id"].is_null() && !tool_result
+}
+
+fn scrub(entry: &mut Value) {
+    if let Some(response) = entry
+        .pointer_mut("/response/response")
+        .and_then(Value::as_object_mut)
+    {
+        remove_sensitive(response);
+    }
+    if let Some(object) = entry.as_object_mut() {
+        remove_sensitive(object);
+    }
+}
+
+fn remove_sensitive(object: &mut Map<String, Value>) {
+    for field in SENSITIVE_FIELDS {
+        object.remove(field);
+    }
+}
+
+pub(super) fn control_request(request_id: &str, request: Value) -> Vec<u8> {
+    line(json!({"type": "control_request", "request_id": request_id, "request": request}))
+}
+
+pub(super) fn control_success(reply: &ControlReply) -> Vec<u8> {
+    line(json!({
+        "type": "control_response",
+        "response": {"subtype": "success", "request_id": reply.request_id, "response": reply.response},
+    }))
+}
+
+fn control_error(request_id: &str, error: &str) -> Vec<u8> {
+    line(json!({
+        "type": "control_response",
+        "response": {"subtype": "error", "request_id": request_id, "error": error},
+    }))
+}
+
+pub(super) fn user_message(session_id: Uuid, id: Uuid, content: &str) -> Vec<u8> {
+    line(json!({
+        "type": "user",
+        "uuid": id,
+        "message": {"role": "user", "content": content},
+        "parent_tool_use_id": null,
+        "session_id": session_id,
+    }))
+}
+
+fn line(value: Value) -> Vec<u8> {
+    let mut bytes = value.to_string().into_bytes();
+    bytes.push(b'\n');
+    bytes
+}
