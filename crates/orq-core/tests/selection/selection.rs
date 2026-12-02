@@ -1331,7 +1331,7 @@ fn test_stable_equivalents_and_compact_candidate_order() {
 }
 
 #[test]
-fn test_cyclic_reliability_preferences_return_a_domain_error() {
+fn test_cyclic_reliability_preferences_match_python() {
     let mut fixture = Fixture::new();
     for (reference, instructions) in [(OPUS, 0.84), (SOL, 0.88), (KIMI, 0.92)] {
         fixture.seed(
@@ -1346,18 +1346,11 @@ fn test_cyclic_reliability_preferences_return_a_domain_error() {
     }
     let mut readings = capacity(95, 80);
     observe(&mut readings, "kimi-suscripcion", 70);
+    let result = fixture.select(&implementation(), &readings, Default::default());
+    assert_chosen(&result, OPUS);
     assert_eq!(
-        select(SelectionInput {
-            config: &fixture.config,
-            policy: &fixture.policy,
-            task: &implementation(),
-            capacity: &readings,
-            descriptors: &DESCRIPTORS,
-            history: &fixture.history,
-            options: SelectionOptions::default(),
-            now: now(),
-        }),
-        Err(SelectionError::CyclicRanking)
+        serde_json::to_string_pretty(&result).unwrap(),
+        include_str!("python_cyclic_output.json").trim_end()
     );
 }
 

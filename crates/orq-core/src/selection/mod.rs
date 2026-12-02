@@ -2,6 +2,7 @@ mod candidates;
 mod evidence;
 mod quota;
 mod result;
+mod short_sort;
 mod types;
 
 use chrono::{DateTime, Utc};
@@ -263,12 +264,18 @@ pub fn select(input: SelectionInput<'_>) -> Result<SelectionResult, SelectionErr
         ));
     }
 
-    let equivalents = rank_equivalents(
-        equivalent_candidates(&eligible, task, thresholds.margin),
-        task,
-        options.authors,
-        &thresholds,
-    )?;
+    let mut equivalents = equivalent_candidates(&eligible, task, thresholds.margin);
+    short_sort::sort_by_less(&mut equivalents, |left, right| {
+        compare(
+            left,
+            right,
+            &task.role,
+            options.authors,
+            thresholds.margin,
+            thresholds.minimum,
+        )
+        .is_lt()
+    })?;
     let exploration = exploration_candidate(&eligible, &equivalents, task, policy, options)?;
     let chosen = exploration.unwrap_or(equivalents[0]);
     let reason = selection_reason(
@@ -337,43 +344,6 @@ fn equivalent_candidates<'a>(
         .copied()
         .filter(|candidate| Some(key(candidate)) == best)
         .collect()
-}
-
-fn rank_equivalents<'a>(
-    candidates: Vec<&'a Candidate<'a>>,
-    task: &Task,
-    authors: &[String],
-    thresholds: &Thresholds<'_>,
-) -> Result<Vec<&'a Candidate<'a>>, SelectionError> {
-    let mut ranks = vec![0; candidates.len()];
-    for (right_index, right) in candidates.iter().enumerate() {
-        for (left_index, left) in candidates[..right_index].iter().enumerate() {
-            let preference = compare(
-                left,
-                right,
-                &task.role,
-                authors,
-                thresholds.margin,
-                thresholds.minimum,
-            );
-            let later = if preference.is_lt() {
-                right_index
-            } else {
-                left_index
-            };
-            ranks[later] += 1;
-        }
-    }
-    let mut ranked: Vec<_> = ranks.into_iter().zip(candidates).collect();
-    ranked.sort_by_key(|&(rank, _)| rank);
-    if ranked
-        .iter()
-        .enumerate()
-        .any(|(position, &(rank, _))| position != rank)
-    {
-        return Err(SelectionError::CyclicRanking);
-    }
-    Ok(ranked.into_iter().map(|(_, candidate)| candidate).collect())
 }
 
 fn exploration_candidate<'a>(

@@ -1,0 +1,263 @@
+{
+  "tarea": "T",
+  "accion": "delegar",
+  "elegido": {
+    "proveedor": "claude",
+    "modelo": "claude-opus-5-5",
+    "alias": "opus",
+    "version": "5.5",
+    "esfuerzo": "high",
+    "adaptador": "claude-agent",
+    "gama": "premium",
+    "sin_sandbox": false
+  },
+  "exploracion": false,
+  "confianza": "alta",
+  "requiere_autorizacion_usuario": false,
+  "autorizacion_pendiente": null,
+  "motivo": "calidad demostrada en implementacion (media 0.867, cota inferior 0.716); equivalente a codex/gpt-6.1-sol, kimi/kimi-code/k3.1-pro: desempate por independencia, fiabilidad, cuota y coste",
+  "limitaciones": [
+    "ID no comprobado en esta sesión: verificar antes de lanzar"
+  ],
+  "candidatos": [
+    {
+      "ref": "claude/claude-opus-5-5",
+      "clase": 0,
+      "gama": "premium",
+      "media": 0.867,
+      "lcb": 0.716,
+      "n_eff": 10.74,
+      "tareas": 12,
+      "fiabilidad": 0.84,
+      "fallos_operativos": 0,
+      "excluido": null,
+      "limitaciones": [
+        "ID no comprobado en esta sesión: verificar antes de lanzar"
+      ],
+      "sin_sandbox": null,
+      "cuota": "normal"
+    },
+    {
+      "ref": "claude/claude-sonnet-5-5",
+      "clase": null,
+      "gama": "estandar",
+      "media": 0.5,
+      "lcb": 0.025,
+      "n_eff": 0.0,
+      "tareas": 0,
+      "fiabilidad": null,
+      "fallos_operativos": 0,
+      "excluido": "sin evidencia suficiente y gama inferior a la mínima para criticidad media",
+      "limitaciones": [
+        "ID no comprobado en esta sesión: verificar antes de lanzar"
+      ],
+      "sin_sandbox": null,
+      "cuota": "normal"
+    },
+    {
+      "ref": "claude/claude-haiku-5-5",
+      "clase": null,
+      "gama": "ligero",
+      "media": 0.5,
+      "lcb": 0.025,
+      "n_eff": 0.0,
+      "tareas": 0,
+      "fiabilidad": null,
+      "fallos_operativos": 0,
+      "excluido": "sin evidencia suficiente y gama inferior a la mínima para criticidad media",
+      "limitaciones": [
+        "ID no comprobado en esta sesión: verificar antes de lanzar"
+      ],
+      "sin_sandbox": null,
+      "cuota": "normal"
+    },
+    {
+      "ref": "codex/gpt-6.1-sol",
+      "clase": 0,
+      "gama": "premium",
+      "media": 0.875,
+      "lcb": 0.728,
+      "n_eff": 10.74,
+      "tareas": 12,
+      "fiabilidad": 0.88,
+      "fallos_operativos": 0,
+      "excluido": null,
+      "limitaciones": [
+        "ID no comprobado en esta sesión: verificar antes de lanzar"
+      ],
+      "sin_sandbox": null,
+      "cuota": "normal"
+    },
+    {
+      "ref": "codex/gpt-6-luna",
+      "clase": null,
+      "gama": "ligero",
+      "media": 0.5,
+      "lcb": 0.025,
+      "n_eff": 0.0,
+      "tareas": 0,
+      "fiabilidad": null,
+      "fallos_operativos": 0,
+      "excluido": "sin evidencia suficiente y gama inferior a la mínima para criticidad media",
+      "limitaciones": [
+        "ID no comprobado en esta sesión: verificar antes de lanzar"
+      ],
+      "sin_sandbox": null,
+      "cuota": "normal"
+    },
+    {
+      "ref": "kimi/kimi-code/k3.1-pro",
+      "clase": 0,
+      "gama": "premium",
+      "media": 0.884,
+      "lcb": 0.741,
+      "n_eff": 10.74,
+      "tareas": 12,
+      "fiabilidad": 0.92,
+      "fallos_operativos": 0,
+      "excluido": null,
+      "limitaciones": [
+        "ID no comprobado en esta sesión: verificar antes de lanzar"
+      ],
+      "sin_sandbox": null,
+      "cuota": "normal"
+    },
+    {
+      "ref": "kimi/kimi-code/k3",
+      "clase": null,
+      "gama": null,
+      "media": 0.5,
+      "lcb": 0.025,
+      "n_eff": 0.0,
+      "tareas": 0,
+      "fiabilidad": null,
+      "fallos_operativos": 0,
+      "excluido": "prohibido: decisión del usuario: versión antigua de Kimi",
+      "limitaciones": [],
+      "sin_sandbox": null,
+      "cuota": null
+    },
+    {
+      "ref": "antigravity/gemini-4-neon",
+      "clase": 1,
+      "gama": "premium",
+      "media": 0.5,
+      "lcb": 0.025,
+      "n_eff": 0.0,
+      "tareas": 0,
+      "fiabilidad": null,
+      "fallos_operativos": 0,
+      "excluido": null,
+      "limitaciones": [
+        "ID no comprobado en esta sesión: verificar antes de lanzar",
+        "cuota desconocido: refrescar antes de lanzar y una sola tarea"
+      ],
+      "sin_sandbox": null,
+      "cuota": "desconocido"
+    },
+    {
+      "ref": "antigravity/gemini-4-argon",
+      "clase": 1,
+      "gama": "premium",
+      "media": 0.5,
+      "lcb": 0.025,
+      "n_eff": 0.0,
+      "tareas": 0,
+      "fiabilidad": null,
+      "fallos_operativos": 0,
+      "excluido": null,
+      "limitaciones": [
+        "ID no comprobado en esta sesión: verificar antes de lanzar",
+        "cuota desconocido: refrescar antes de lanzar y una sola tarea"
+      ],
+      "sin_sandbox": null,
+      "cuota": "desconocido"
+    },
+    {
+      "ref": "antigravity/gemini-4-hydrogen",
+      "clase": null,
+      "gama": "estandar",
+      "media": 0.5,
+      "lcb": 0.025,
+      "n_eff": 0.0,
+      "tareas": 0,
+      "fiabilidad": null,
+      "fallos_operativos": 0,
+      "excluido": "sin evidencia suficiente y gama inferior a la mínima para criticidad media",
+      "limitaciones": [
+        "ID no comprobado en esta sesión: verificar antes de lanzar",
+        "cuota desconocido: refrescar antes de lanzar y una sola tarea"
+      ],
+      "sin_sandbox": null,
+      "cuota": "desconocido"
+    },
+    {
+      "ref": "antigravity/gemini-3.8-flash",
+      "clase": null,
+      "gama": "ligero",
+      "media": 0.5,
+      "lcb": 0.025,
+      "n_eff": 0.0,
+      "tareas": 0,
+      "fiabilidad": null,
+      "fallos_operativos": 0,
+      "excluido": "sin evidencia suficiente y gama inferior a la mínima para criticidad media",
+      "limitaciones": [
+        "ID no comprobado en esta sesión: verificar antes de lanzar",
+        "cuota desconocido: refrescar antes de lanzar y una sola tarea"
+      ],
+      "sin_sandbox": null,
+      "cuota": "desconocido"
+    },
+    {
+      "ref": "antigravity/claude-opus-5-5",
+      "clase": null,
+      "gama": "premium",
+      "media": 0.5,
+      "lcb": 0.025,
+      "n_eff": 0.0,
+      "tareas": 0,
+      "fiabilidad": null,
+      "fallos_operativos": 0,
+      "excluido": "antigravity-3p: presupuesto de perfil breve: solo tareas de complejidad baja (<=2), revisión/exploración o duracion='corta' (no implementacion de complejidad 3)",
+      "limitaciones": [
+        "ID no comprobado en esta sesión: verificar antes de lanzar"
+      ],
+      "sin_sandbox": null,
+      "cuota": "desconocido"
+    },
+    {
+      "ref": "antigravity/claude-sonnet-5-5",
+      "clase": null,
+      "gama": "estandar",
+      "media": 0.5,
+      "lcb": 0.025,
+      "n_eff": 0.0,
+      "tareas": 0,
+      "fiabilidad": null,
+      "fallos_operativos": 0,
+      "excluido": "antigravity-3p: presupuesto de perfil breve: solo tareas de complejidad baja (<=2), revisión/exploración o duracion='corta' (no implementacion de complejidad 3)",
+      "limitaciones": [
+        "ID no comprobado en esta sesión: verificar antes de lanzar"
+      ],
+      "sin_sandbox": null,
+      "cuota": "desconocido"
+    },
+    {
+      "ref": "antigravity/gemini-pro-orchestrator-neon",
+      "clase": null,
+      "gama": null,
+      "media": 0.5,
+      "lcb": 0.025,
+      "n_eff": 0.0,
+      "tareas": 0,
+      "fiabilidad": null,
+      "fallos_operativos": 0,
+      "excluido": "modelo deshabilitado",
+      "limitaciones": [],
+      "sin_sandbox": null,
+      "cuota": null
+    }
+  ],
+  "explicacion": "Tarea: T (implementacion, complejidad 3, criticidad media).\nSeleccionado: claude/claude-opus-5-5 con esfuerzo high.\nMotivo: calidad demostrada en implementacion (media 0.867, cota inferior 0.716); equivalente a codex/gpt-6.1-sol, kimi/kimi-code/k3.1-pro: desempate por independencia, fiabilidad, cuota y coste.\nConfianza: alta, basada en 12 tareas evaluadas (peso efectivo 10.74)."
+}

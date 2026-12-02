@@ -170,7 +170,7 @@ pub enum SelectionError {
     InvalidValue(&'static str),
     #[error("causa desconocida: {cause}; usa una de {known}")]
     UnknownFailureCause { cause: String, known: String },
-    #[error("el desempate de candidatos equivalentes contiene preferencias cíclicas")]
+    #[error("el desempate admite hasta 63 candidatos equivalentes")]
     CyclicRanking,
 }
 
