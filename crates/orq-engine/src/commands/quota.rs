@@ -1,0 +1,279 @@
+use std::path::Path;
+
+use chrono::{SecondsFormat, Utc};
+use orq_core::config::{Provider, find_provider, parse_document};
+use orq_core::provider::IntegrationKind;
+use serde_json::{Map, Value, json};
+
+use super::CommandError;
+use super::capacity::{self, CapacityDocument};
+use super::context::CommandContext;
+use crate::providers::{ProviderIo, QuotaSnapshot};
+
+const WINDOW_KEYS: [&str; 4] = ["id", "duracion_min", "restante_pct", "reset"];
+
+pub struct QuotaRequest<'a> {
+    pub provider: Option<&'a str>,
+    pub budget: Option<&'a str>,
+    pub remaining: Option<f64>,
+    pub source: Option<&'a str>,
+    pub time: Option<&'a str>,
+    pub capacity: Option<&'a Path>,
+}
+
+struct Reading {
+    observation: Value,
+    observations: Vec<(String, Value)>,
+    warnings: Option<Vec<String>>,
+}
+
+pub fn quota(
+    context: &CommandContext,
+    io: &ProviderIo,
+    request: QuotaRequest<'_>,
+) -> Result<Value, CommandError> {
+    let mut capacity = capacity::read(request.capacity)?;
+    let reading = match request.budget.filter(|budget| !budget.is_empty()) {
+        Some(budget) => manual(context, &request, budget)?,
+        None => automatic(context, io, request.provider)?,
+    };
+    let budgets = capacity::object(&mut capacity, "presupuestos")?;
+    budgets.extend(reading.observations.iter().cloned());
+    if let Some(warnings) = &reading.warnings {
+        let known = capacity::list(&mut capacity, "avisos")?;
+        let mut merged: Vec<Value> = Vec::new();
+        for warning in known
+            .drain(..)
+            .chain(warnings.iter().map(|text| text.as_str().into()))
+        {
+            if !merged.contains(&warning) {
+                merged.push(warning);
+            }
+        }
+        *known = merged;
+    }
+    if let Some(path) = request.capacity {
+        capacity::write(path, &capacity)?;
+    }
+    if context.uses_default_config() {
+        update_cache(context, &reading.observations)?;
+    }
+    Ok(json!({
+        "lectura": reading.observation,
+        "presupuestos": capacity["presupuestos"],
+        "avisos": capacity.get("avisos").cloned().unwrap_or_else(|| json!([])),
+    }))
+}
+
+fn manual(
+    context: &CommandContext,
+    request: &QuotaRequest<'_>,
+    budget: &str,
+) -> Result<Reading, CommandError> {
+    if !context.config.budgets.contains_key(budget) {
+        return Err(CommandError::Exit(format!(
+            "presupuesto desconocido: {budget}"
+        )));
+    }
+    let remaining = request.remaining.ok_or_else(|| {
+        CommandError::Exit("--restante es obligatorio en una lectura manual".into())
+    })?;
+    let source = request
+        .source
+        .filter(|source| !source.is_empty())
+        .unwrap_or("usuario");
+    let time = request
+        .time
+        .filter(|time| !time.is_empty())
+        .map_or_else(now, str::to_owned);
+    let observation = json!({
+        "restante_pct": remaining,
+        "bloqueado": remaining <= 0.0,
+        "fuente": format!("manual: {source}"),
+        "hora": time,
+        "ventanas": [],
+    });
+    Ok(Reading {
+        observations: vec![(budget.to_owned(), observation.clone())],
+        observation,
+        warnings: None,
+    })
+}
+
+fn automatic(
+    context: &CommandContext,
+    io: &ProviderIo,
+    provider_id: Option<&str>,
+) -> Result<Reading, CommandError> {
+    let provider = find_provider(&context.config, provider_id.unwrap_or("None"))?;
+    let snapshot = read_snapshot(context, io, provider)?.ok_or_else(|| {
+        CommandError::Exit(format!(
+            "{}: sin consulta automática verificada; usa --presupuesto/--restante con la lectura del panel",
+            provider.id
+        ))
+    })?;
+    assign(context, &snapshot)
+}
+
+fn read_snapshot(
+    context: &CommandContext,
+    io: &ProviderIo,
+    provider: &Provider,
+) -> Result<Option<QuotaSnapshot>, CommandError> {
+    let Some(integration) = provider.integrations.iter().find(|integration| {
+        context
+            .registry
+            .find(&integration.adaptador)
+            .and_then(|adapter| {
+                adapter
+                    .descriptor()
+                    .integrations
+                    .iter()
+                    .find(|descriptor| descriptor.id == integration.adaptador)
+            })
+            .is_some_and(|descriptor| {
+                descriptor.quota_source.is_some() || descriptor.kind == IntegrationKind::Simulado
+            })
+    }) else {
+        return Ok(None);
+    };
+    Ok(context
+        .registry
+        .find_or_generic(&integration.adaptador)
+        .quota(integration, io)?)
+}
+
+fn assign(context: &CommandContext, snapshot: &QuotaSnapshot) -> Result<Reading, CommandError> {
+    let document = parse_document(&context.document.providers, "proveedores.json")
+        .map_err(|error| CommandError::Invalid(error.to_string()))?;
+    let mut used = vec![false; snapshot.meters.len()];
+    let mut observations = Vec::new();
+    for id in document["presupuestos"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(id, _)| id)
+    {
+        let Some(budget) = context.config.budgets.get(id) else {
+            continue;
+        };
+        if budget.provider != snapshot.provider || budget.quota_source != snapshot.source {
+            continue;
+        }
+        let key = ["limit_id", "scope"]
+            .into_iter()
+            .find(|key| budget.meter.contains_key(*key));
+        let matched: Vec<usize> = key
+            .map(|key| {
+                (0..snapshot.meters.len())
+                    .filter(|&index| field(&snapshot.meters[index], key) == &budget.meter[key])
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut remaining: Option<&Value> = None;
+        for &index in &matched {
+            used[index] = true;
+            let candidate = field(&snapshot.meters[index], "restante_pct");
+            if remaining.is_none_or(|current| number(candidate) < number(current)) {
+                remaining = Some(candidate);
+            }
+        }
+        let windows: Vec<Value> = matched
+            .iter()
+            .map(|&index| {
+                let meter = &snapshot.meters[index];
+                WINDOW_KEYS
+                    .iter()
+                    .map(|key| ((*key).to_owned(), field(meter, key).clone()))
+                    .collect::<Map<_, _>>()
+                    .into()
+            })
+            .collect();
+        observations.push((
+            id.clone(),
+            json!({
+                "restante_pct": remaining.cloned().unwrap_or(Value::Null),
+                "bloqueado": matched
+                    .iter()
+                    .any(|&index| field(&snapshot.meters[index], "bloqueado") == &Value::Bool(true)),
+                "fuente": snapshot.source,
+                "hora": snapshot.observed_at,
+                "ventanas": windows,
+            }),
+        ));
+    }
+    let mut warnings: Vec<String> = snapshot
+        .meters
+        .iter()
+        .zip(&used)
+        .filter(|(_, used)| !**used)
+        .map(|(meter, _)| {
+            let scope = Some(field(meter, "scope"))
+                .filter(|scope| truthy(scope))
+                .unwrap_or_else(|| field(meter, "limit_id"));
+            format!(
+                "{}: medidor {} (scope/limit {}) sin presupuesto en proveedores.json: {} % restante",
+                snapshot.provider,
+                text(field(meter, "id")),
+                text(scope),
+                text(field(meter, "restante_pct")),
+            )
+        })
+        .collect();
+    warnings.extend(snapshot.warnings.iter().cloned());
+    Ok(Reading {
+        observation: serde_json::to_value(snapshot)?,
+        observations,
+        warnings: Some(warnings),
+    })
+}
+
+fn update_cache(
+    context: &CommandContext,
+    observations: &[(String, Value)],
+) -> Result<(), CommandError> {
+    let path = context.root.capacity();
+    let mut budgets = match capacity::read(Some(&path))
+        .ok()
+        .and_then(|mut cache| cache.remove("presupuestos"))
+    {
+        Some(Value::Object(budgets)) => budgets,
+        _ => Map::new(),
+    };
+    budgets.extend(observations.iter().cloned());
+    let cache = CapacityDocument::from_iter([("presupuestos".into(), budgets.into())]);
+    capacity::write(&path, &cache)
+}
+
+fn field<'a>(meter: &'a Map<String, Value>, key: &str) -> &'a Value {
+    meter.get(key).unwrap_or(&Value::Null)
+}
+
+fn number(value: &Value) -> f64 {
+    value.as_f64().unwrap_or(f64::INFINITY)
+}
+
+fn truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(flag) => *flag,
+        Value::Number(number) => number.as_f64() != Some(0.0),
+        Value::String(text) => !text.is_empty(),
+        Value::Array(items) => !items.is_empty(),
+        Value::Object(fields) => !fields.is_empty(),
+    }
+}
+
+fn text(value: &Value) -> String {
+    match value {
+        Value::Null => "None".into(),
+        Value::Bool(true) => "True".into(),
+        Value::Bool(false) => "False".into(),
+        Value::String(text) => text.clone(),
+        value => value.to_string(),
+    }
+}
+
+fn now() -> String {
+    Utc::now().to_rfc3339_opts(SecondsFormat::Secs, false)
+}

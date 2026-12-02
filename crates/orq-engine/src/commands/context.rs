@@ -1,17 +1,21 @@
+use std::cell::Cell;
+
 use orq_core::config::{Config, Policy, load};
 use orq_core::provider::ProviderDescriptor;
 
 use crate::providers::Registry;
-use crate::store::config::{ConfigStoreError, read};
+use crate::store::config::{ConfigDocument, ConfigStoreError, read};
 use crate::store::legacy::{History, HistoryError};
 use crate::store::paths::{DataFiles, DataRoot, Overrides, SharedLock};
 
 pub struct CommandContext {
+    pub root: DataRoot,
     pub files: DataFiles,
+    pub document: ConfigDocument,
     pub config: Config,
     pub policy: Policy,
     pub registry: Registry<'static>,
-    _lock: Option<SharedLock>,
+    lock: Cell<Option<SharedLock>>,
 }
 
 impl CommandContext {
@@ -37,12 +41,18 @@ impl CommandContext {
             &registry.validation(),
         )?;
         Ok(Self {
+            root: root.clone(),
             files,
+            document,
             config,
             policy,
             registry: *registry,
-            _lock: lock,
+            lock: Cell::new(lock),
         })
+    }
+
+    pub fn release_lock(&self) {
+        drop(self.lock.take());
     }
 
     pub fn read_history(&self) -> Result<Option<History>, HistoryError> {
@@ -55,5 +65,18 @@ impl CommandContext {
 
     pub fn descriptors(&self) -> Vec<ProviderDescriptor> {
         self.registry.descriptors().copied().collect()
+    }
+
+    pub fn escalation_causes(&self) -> Vec<&str> {
+        self.policy
+            .escalation
+            .causes
+            .keys()
+            .map(String::as_str)
+            .collect()
+    }
+
+    pub fn uses_default_config(&self) -> bool {
+        self.files.providers == self.root.providers()
     }
 }
