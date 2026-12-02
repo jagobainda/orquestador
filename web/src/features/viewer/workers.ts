@@ -1,0 +1,168 @@
+import type { Event, Worker, WorkerRole, WorkerState } from "../../api/types";
+import type { WorkerNode } from "../../app/runState";
+
+export type AgentState = Extract<Event, { kind: "status" }>["content"]["state"];
+
+export type Outcome = Extract<Event, { kind: "result" }>["content"]["outcome"];
+
+export const STATE_LABELS: Record<AgentState, string> = {
+  starting: "Iniciando",
+  running: "En curso",
+  idle: "Inactivo",
+  awaiting_input: "Esperando respuesta",
+  completed: "Completado",
+  failed: "Fallido",
+  timed_out: "Tiempo agotado",
+  canceled: "Cancelado",
+  interrupted: "Interrumpido",
+  unknown: "Desconocido",
+};
+
+const ROLE_LABELS: Record<WorkerRole, string> = {
+  orchestrator: "Orquestador",
+  exploration: "Exploración",
+  implementation: "Implementación",
+  integration: "Integración",
+  review: "Revisión",
+};
+
+const LIVE_WORKER_STATES: ReadonlySet<WorkerState> = new Set([
+  "starting",
+  "running",
+]);
+
+export interface TreeRow {
+  worker: Worker;
+  level: number;
+  posInSet: number;
+  setSize: number;
+  parentId: string | null;
+  expanded: boolean | null;
+}
+
+export interface TreeAction {
+  type: "select" | "toggle";
+  id: string;
+}
+
+export function outcomeLabel(outcome: Outcome): string {
+  return outcome === "succeeded"
+    ? STATE_LABELS.completed
+    : STATE_LABELS[outcome];
+}
+
+export function roleLabel(role: WorkerRole | null): string {
+  return role === null ? "Sin rol" : ROLE_LABELS[role];
+}
+
+export function isWorkerLive(state: WorkerState): boolean {
+  return LIVE_WORKER_STATES.has(state);
+}
+
+export function modelLine(worker: Worker): string {
+  return [worker.provider, worker.model, worker.effort]
+    .filter((part): part is string => part !== null)
+    .join(" · ");
+}
+
+const twoDigits = (value: number) => String(value).padStart(2, "0");
+
+export function formatDuration(ms: number): string {
+  const seconds = Math.floor(ms / 1000);
+  if (seconds < 60) {
+    return `${seconds} s`;
+  }
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) {
+    return `${minutes} min ${twoDigits(seconds % 60)} s`;
+  }
+  return `${Math.floor(minutes / 60)} h ${twoDigits(minutes % 60)} min`;
+}
+
+export function workerDuration(worker: Worker, now: number): number | null {
+  if (worker.durationMs !== null) {
+    return worker.durationMs;
+  }
+  if (worker.startedAt === null || !isWorkerLive(worker.state)) {
+    return null;
+  }
+  return Math.max(0, now - Date.parse(worker.startedAt));
+}
+
+function compareStart(a: Worker, b: Worker): number {
+  if (a.startedAt === b.startedAt) {
+    return 0;
+  }
+  if (a.startedAt === null) {
+    return 1;
+  }
+  if (b.startedAt === null) {
+    return -1;
+  }
+  return Date.parse(a.startedAt) - Date.parse(b.startedAt);
+}
+
+export function visibleRows(
+  roots: WorkerNode[],
+  collapsed: ReadonlySet<string>,
+): TreeRow[] {
+  const rows: TreeRow[] = [];
+  const visit = (
+    nodes: WorkerNode[],
+    level: number,
+    parentId: string | null,
+  ) => {
+    const sorted = [...nodes].sort((a, b) => compareStart(a.worker, b.worker));
+    sorted.forEach((node, index) => {
+      const expanded =
+        node.children.length === 0 ? null : !collapsed.has(node.worker.id);
+      rows.push({
+        worker: node.worker,
+        level,
+        posInSet: index + 1,
+        setSize: sorted.length,
+        parentId,
+        expanded,
+      });
+      if (expanded) {
+        visit(node.children, level + 1, node.worker.id);
+      }
+    });
+  };
+  visit(roots, 1, null);
+  return rows;
+}
+
+export function treeKeyAction(
+  rows: TreeRow[],
+  selectedId: string,
+  key: string,
+): TreeAction | null {
+  const index = rows.findIndex((row) => row.worker.id === selectedId);
+  const row = rows[index];
+  const select = (target: TreeRow | undefined): TreeAction | null =>
+    target === undefined ? null : { type: "select", id: target.worker.id };
+  const toggle: TreeAction = { type: "toggle", id: selectedId };
+  switch (key) {
+    case "ArrowDown":
+      return select(rows[index + 1]);
+    case "ArrowUp":
+      return select(rows[index - 1]);
+    case "Home":
+      return select(rows[0]);
+    case "End":
+      return select(rows[rows.length - 1]);
+    case "ArrowRight":
+      if (row?.expanded === false) {
+        return toggle;
+      }
+      return row?.expanded ? select(rows[index + 1]) : null;
+    case "ArrowLeft":
+      if (row?.expanded) {
+        return toggle;
+      }
+      return select(rows.find((parent) => parent.worker.id === row?.parentId));
+    default:
+      return null;
+  }
+}
