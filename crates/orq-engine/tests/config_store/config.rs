@@ -1,0 +1,281 @@
+use std::fs;
+use std::path::Path;
+use std::thread;
+
+use orq_core::config::load;
+use orq_engine::providers::REGISTRY;
+use orq_engine::store::config::{
+    ConfigStoreError, DEFAULT_POLICY, DEFAULT_PROVIDERS, install_defaults, read,
+    set_provider_enabled,
+};
+use orq_engine::store::paths::{DataFiles, DataRoot, Overrides, PathEnv};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+struct Store {
+    dir: TempDir,
+    root: DataRoot,
+    files: DataFiles,
+}
+
+impl Store {
+    fn new(providers: &str) -> Self {
+        let dir = TempDir::new().unwrap();
+        let root = DataRoot::resolve(&PathEnv {
+            data_dir: Some(dir.path().join("datos").into()),
+            legacy_history: None,
+            local_data: Some(dir.path().to_path_buf()),
+        })
+        .unwrap();
+        let files = root.files(&Overrides::default());
+        fs::create_dir_all(root.path()).unwrap();
+        fs::write(&files.providers, providers).unwrap();
+        fs::write(&files.policy, DEFAULT_POLICY).unwrap();
+        Self { dir, root, files }
+    }
+
+    fn toggle(&self, provider: &str, enabled: bool) -> Result<Value, ConfigStoreError> {
+        let revision = read(&self.files)?.revision;
+        let lock = self.root.lock_exclusive().unwrap();
+        let outcome = set_provider_enabled(
+            &lock,
+            &self.files,
+            &revision,
+            provider,
+            enabled,
+            &REGISTRY.validation(),
+        )?;
+        assert_eq!(outcome.revision, read(&self.files).unwrap().revision);
+        Ok(serde_json::to_value(outcome).unwrap())
+    }
+
+    fn providers(&self) -> String {
+        fs::read_to_string(&self.files.providers).unwrap()
+    }
+}
+
+fn parsed(text: &str) -> Value {
+    serde_json::from_str(text).unwrap()
+}
+
+fn with_provider(id: &str, change: impl FnOnce(&mut Value)) -> String {
+    let mut providers = parsed(DEFAULT_PROVIDERS);
+    let provider = providers["proveedores"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|provider| provider["id"] == id)
+        .unwrap();
+    change(provider);
+    serde_json::to_string_pretty(&providers).unwrap()
+}
+
+fn entries(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn defaults_pass_configuration_validation() {
+    load(DEFAULT_PROVIDERS, DEFAULT_POLICY, &REGISTRY.validation()).unwrap();
+    assert!(!DEFAULT_PROVIDERS.contains("petición del usuario"));
+    assert!(!DEFAULT_PROVIDERS.contains("python"));
+}
+
+#[test]
+fn revision_is_a_strong_etag_over_both_documents() {
+    let store = Store::new(DEFAULT_PROVIDERS);
+    let first = read(&store.files).unwrap();
+    assert_eq!(first, read(&store.files).unwrap());
+    let etag = first.revision.etag();
+    assert_eq!(etag.len(), 66);
+    assert!(etag.starts_with('"') && etag.ends_with('"'));
+    assert!(
+        etag[1..65]
+            .chars()
+            .all(|character| character.is_ascii_hexdigit())
+    );
+    fs::write(&store.files.policy, format!("{DEFAULT_POLICY} ")).unwrap();
+    let policy_changed = read(&store.files).unwrap().revision;
+    assert_ne!(policy_changed, first.revision);
+    fs::write(&store.files.policy, DEFAULT_POLICY).unwrap();
+    fs::write(&store.files.providers, format!("{DEFAULT_PROVIDERS} ")).unwrap();
+    assert_ne!(read(&store.files).unwrap().revision, first.revision);
+    assert_ne!(read(&store.files).unwrap().revision, policy_changed);
+}
+
+#[test]
+fn missing_document_is_an_io_error() {
+    let store = Store::new(DEFAULT_PROVIDERS);
+    fs::remove_file(&store.files.policy).unwrap();
+    assert!(matches!(
+        read(&store.files),
+        Err(ConfigStoreError::Io { .. })
+    ));
+}
+
+#[test]
+fn toggle_changes_only_the_enabled_flag_and_keeps_layout() {
+    let original = DEFAULT_PROVIDERS.replace('\n', "\r\n");
+    let store = Store::new(&original);
+    let outcome = store.toggle("codex", false).unwrap();
+    assert_eq!(
+        outcome,
+        json!({"proveedor": "codex", "habilitado": false, "estado_verificacion": "verificado"})
+    );
+    let written = store.providers();
+    assert!(written.ends_with("}\r\n"));
+    assert!(!written.replace("\r\n", "").contains('\n'));
+    let mut expected = parsed(&original);
+    expected["proveedores"][1]["habilitado"] = json!(false);
+    let written = parsed(&written);
+    assert_eq!(written, expected);
+    assert_eq!(
+        serde_json::to_string(&written).unwrap(),
+        serde_json::to_string(&expected).unwrap()
+    );
+    assert_eq!(
+        entries(store.root.path()),
+        ["data.lock", "politica.json", "proveedores.json"]
+    );
+    assert_eq!(store.toggle("codex", true).unwrap()["habilitado"], true);
+}
+
+#[test]
+fn unchanged_toggle_keeps_file_and_revision() {
+    let store = Store::new(DEFAULT_PROVIDERS);
+    let before = read(&store.files).unwrap();
+    store.toggle("claude", true).unwrap();
+    assert_eq!(read(&store.files).unwrap(), before);
+}
+
+#[test]
+fn stale_revision_is_a_conflict_and_leaves_the_file() {
+    let store = Store::new(DEFAULT_PROVIDERS);
+    let stale = read(&store.files).unwrap().revision;
+    let edited = with_provider("kimi", |provider| provider["concurrencia_max"] = json!(2));
+    fs::write(&store.files.providers, &edited).unwrap();
+    let lock = store.root.lock_exclusive().unwrap();
+    let result = set_provider_enabled(
+        &lock,
+        &store.files,
+        &stale,
+        "kimi",
+        false,
+        &REGISTRY.validation(),
+    );
+    assert!(matches!(result, Err(ConfigStoreError::Conflict)));
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "La configuración ha cambiado."
+    );
+    assert_eq!(store.providers(), edited);
+}
+
+#[test]
+fn concurrent_toggles_with_one_revision_let_a_single_writer_win() {
+    let store = Store::new(DEFAULT_PROVIDERS);
+    let revision = read(&store.files).unwrap().revision;
+    let results: Vec<_> = thread::scope(|scope| {
+        let writers: Vec<_> = ["codex", "kimi", "antigravity"]
+            .into_iter()
+            .map(|provider| {
+                let (store, revision) = (&store, &revision);
+                scope.spawn(move || {
+                    let lock = store.root.lock_exclusive().unwrap();
+                    set_provider_enabled(
+                        &lock,
+                        &store.files,
+                        revision,
+                        provider,
+                        false,
+                        &REGISTRY.validation(),
+                    )
+                })
+            })
+            .collect();
+        writers
+            .into_iter()
+            .map(|writer| writer.join().unwrap())
+            .collect()
+    });
+    let winners = results.iter().filter(|result| result.is_ok()).count();
+    let conflicts = results
+        .iter()
+        .filter(|result| matches!(result, Err(ConfigStoreError::Conflict)))
+        .count();
+    assert_eq!((winners, conflicts), (1, 2));
+    let disabled = parsed(&store.providers())["proveedores"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|provider| provider["habilitado"] == false)
+        .count();
+    assert_eq!(disabled, 1);
+}
+
+#[test]
+fn unknown_provider_keeps_legacy_lookup_wording() {
+    let store = Store::new(DEFAULT_PROVIDERS);
+    let error = store.toggle("nope", false).unwrap_err();
+    assert!(matches!(error, ConfigStoreError::UnknownProvider(_)));
+    assert_eq!(error.to_string(), "'proveedor desconocido: nope'");
+}
+
+#[test]
+fn enabling_an_unverified_provider_is_refused_before_writing() {
+    let providers = with_provider("kimi", |provider| {
+        provider["estado_verificacion"] = json!("parcial");
+        provider["habilitado"] = json!(false);
+    });
+    let store = Store::new(&providers);
+    let error = store.toggle("kimi", true).unwrap_err();
+    assert!(matches!(error, ConfigStoreError::Unverified(_)));
+    assert_eq!(
+        error.to_string(),
+        "proveedores[kimi]: no se puede habilitar un proveedor con estado_verificacion 'parcial'"
+    );
+    assert_eq!(store.providers(), providers);
+    assert_eq!(
+        store.toggle("kimi", false).unwrap()["estado_verificacion"],
+        "parcial"
+    );
+}
+
+#[test]
+fn invalid_candidate_configuration_is_not_written() {
+    let providers = with_provider("codex", |provider| provider["concurencia_max"] = json!(2));
+    let store = Store::new(&providers);
+    let error = store.toggle("codex", false).unwrap_err();
+    assert!(matches!(error, ConfigStoreError::Invalid(_)));
+    assert!(
+        error
+            .to_string()
+            .starts_with("Configuración no válida:\n  - ")
+    );
+    assert_eq!(store.providers(), providers);
+}
+
+#[test]
+fn defaults_initialize_only_an_empty_data_root() {
+    let store = Store::new(DEFAULT_PROVIDERS);
+    fs::remove_file(&store.files.providers).unwrap();
+    fs::remove_file(&store.files.policy).unwrap();
+    assert!(install_defaults(&store.files).unwrap());
+    assert_eq!(store.providers(), DEFAULT_PROVIDERS);
+    assert_eq!(
+        fs::read_to_string(&store.files.policy).unwrap(),
+        DEFAULT_POLICY
+    );
+    fs::write(&store.files.providers, "{}").unwrap();
+    assert!(!install_defaults(&store.files).unwrap());
+    assert_eq!(store.providers(), "{}");
+    fs::remove_file(&store.files.providers).unwrap();
+    assert!(!install_defaults(&store.files).unwrap());
+    assert!(!store.files.providers.exists());
+    assert!(store.dir.path().join("datos").is_dir());
+}
