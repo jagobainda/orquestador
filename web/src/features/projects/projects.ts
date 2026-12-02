@@ -1,0 +1,23 @@
+import type { Project, RunState } from "../../api/types";
+
+export const RUN_STATE_LABELS: Record<RunState, string> = {
+  starting: "Iniciando",
+  running: "En curso",
+  idle: "Esperando tu mensaje",
+  awaiting_input: "Esperando tu respuesta",
+  stopping: "Deteniendo",
+  completed: "Completada",
+  failed: "Fallida",
+  canceled: "Cancelada",
+  interrupted: "Interrumpida",
+};
+
+export function withRecent(projects: Project[], project: Project): Project[] {
+  return [project, ...projects.filter((known) => known.id !== project.id)];
+}
+
+export function pendingLabel(count: number): string {
+  return count === 1
+    ? "1 solicitud pendiente"
+    : `${count} solicitudes pendientes`;
+}
