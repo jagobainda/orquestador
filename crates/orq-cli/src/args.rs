@@ -1,0 +1,622 @@
+use std::ffi::OsString;
+use std::path::PathBuf;
+
+use clap::{
+    Arg, ArgAction, Args, Command, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum,
+};
+
+const HELP_TEMPLATE: &str =
+    "{before-help}{about-with-newline}\nUso: {usage}\n\n{all-args}{after-help}";
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "orq",
+    version,
+    about = "CLI del orquestador: configuración, capacidad, lanzamiento supervisado, selección e histórico.",
+    after_help = "Ejemplos:\n  orq validar\n  orq capacidad --orquestador claude/claude-opus-5-5 --capacidad <scratch>/capacidad.json\n  orq cuota --proveedor codex --capacidad <scratch>/capacidad.json\n  orq seleccionar --tarea <scratch>/tareas/T1.json --capacidad ... --ejecucion E1 --registrar\n  orq stats [--proveedor p] [--modelo m] [--categoria c]"
+)]
+pub struct Cli {
+    #[arg(long, help = "proveedores.json alternativo")]
+    pub config: Option<PathBuf>,
+    #[arg(long = "politica", help = "politica.json alternativo")]
+    pub policy: Option<PathBuf>,
+    #[arg(long, help = "histórico SQLite alternativo")]
+    pub db: Option<PathBuf>,
+    #[command(subcommand)]
+    pub command: CliCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CliCommand {
+    #[command(name = "validar", about = "valida proveedores.json y politica.json")]
+    Validate,
+    #[command(
+        name = "comprobar",
+        about = "disponibilidad de CLI e integraciones habilitadas"
+    )]
+    Check(CheckArgs),
+    #[command(name = "capacidad", about = "inicia capacidad.json de la ejecución")]
+    Capacity(CapacityArgs),
+    #[command(
+        name = "cuota",
+        about = "lee cuota (automática o manual) y la aplica a capacidad.json"
+    )]
+    Quota(QuotaArgs),
+    #[command(
+        name = "modelos",
+        about = "catálogo de modelos del proveedor, si lo expone"
+    )]
+    Models(ModelsArgs),
+    #[command(name = "comando", about = "argv del trabajador")]
+    Command(LaunchArgs),
+    #[command(name = "lanzar", about = "lanza y supervisa")]
+    Launch(LaunchWorkerArgs),
+    #[command(
+        name = "cancelar",
+        about = "pide al supervisor que termine su árbol de procesos"
+    )]
+    Cancel(CancelArgs),
+    #[command(name = "seleccionar", about = "selección por etapas para una tarea")]
+    Select(SelectArgs),
+    #[command(
+        name = "registrar",
+        about = "escribe en el histórico (solo el orquestador)"
+    )]
+    Record(RecordArgs),
+    #[command(
+        name = "stats",
+        about = "estadísticas por proveedor, modelo y categoría"
+    )]
+    Stats(StatsArgs),
+    #[command(
+        name = "historial",
+        about = "últimas asignaciones con motivo de selección"
+    )]
+    History(HistoryArgs),
+    #[command(
+        name = "validar-plan",
+        about = "propiedad de archivos, integración serial y revisión independiente"
+    )]
+    ValidatePlan(ValidatePlanArgs),
+    #[command(
+        name = "modelo",
+        about = "autorizar, banear, desbanear, listar o ver modelos pendientes"
+    )]
+    Model(ModelArgs),
+    #[command(
+        name = "proveedor",
+        about = "activa o desactiva un proveedor configurado"
+    )]
+    Provider(ProviderArgs),
+    #[command(
+        name = "migrar",
+        about = "importa la configuración y el histórico de la skill anterior"
+    )]
+    Migrate(MigrateArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct CheckArgs {
+    #[arg(
+        long = "orquestador",
+        help = "proveedor del orquestador (claude, codex, kimi, antigravity…)"
+    )]
+    pub orchestrator: Option<String>,
+    #[arg(long = "capacidad")]
+    pub capacity: Option<PathBuf>,
+    #[arg(
+        long = "catalogo",
+        help = "consulta catálogos de modelos sin generar turnos"
+    )]
+    pub catalog: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct CapacityArgs {
+    #[arg(long = "orquestador", help = "proveedor/modelo efectivo")]
+    pub orchestrator_model: String,
+    #[arg(long = "capacidad")]
+    pub capacity: PathBuf,
+}
+
+#[derive(Debug, Args)]
+pub struct QuotaArgs {
+    #[arg(long = "proveedor")]
+    pub provider: Option<String>,
+    #[arg(long = "presupuesto")]
+    pub budget: Option<String>,
+    #[arg(long = "restante")]
+    pub remaining: Option<f64>,
+    #[arg(long = "fuente")]
+    pub source: Option<String>,
+    #[arg(long = "hora", help = "ISO 8601 de la observación manual")]
+    pub time: Option<String>,
+    #[arg(long = "capacidad")]
+    pub capacity: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct ModelsArgs {
+    #[arg(long = "proveedor")]
+    pub provider: String,
+}
+
+#[derive(Debug, Args)]
+pub struct LaunchArgs {
+    #[arg(long = "proveedor")]
+    pub provider: String,
+    #[arg(long = "modelo")]
+    pub model: String,
+    #[arg(long = "rol", value_enum)]
+    pub role: Role,
+    #[arg(long = "orquestador", help = "proveedor del orquestador")]
+    pub orchestrator: Option<String>,
+    #[arg(long = "repo")]
+    pub repo: PathBuf,
+    #[arg(long = "scratch")]
+    pub scratch: Option<PathBuf>,
+    #[arg(long = "salida", help = "informe del trabajador (Codex -o)")]
+    pub output: Option<PathBuf>,
+    #[arg(long = "brief-ref")]
+    pub brief_ref: Option<PathBuf>,
+    #[arg(
+        long = "add-dir",
+        help = "directorio adicional legible por el trabajador"
+    )]
+    pub add_dirs: Vec<PathBuf>,
+    #[arg(long = "solo-lectura")]
+    pub read_only: bool,
+    #[arg(
+        long = "sin-sandbox-autorizado",
+        help = "solo si ese es el modo autorizado del entorno"
+    )]
+    pub unsandboxed_authorized: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct LaunchWorkerArgs {
+    #[command(flatten)]
+    pub launch: LaunchArgs,
+    #[arg(
+        long = "brief",
+        required = true,
+        help = "bloque común y de pista, en orden"
+    )]
+    pub briefs: Vec<PathBuf>,
+    #[arg(long = "meta", help = "ruta de meta.json en el scratchpad")]
+    pub meta: PathBuf,
+    #[arg(long = "timeout")]
+    pub timeout: Option<i64>,
+    #[arg(
+        long = "asignacion",
+        help = "ID de asignación en histórico: guarda PID y cierra al terminar"
+    )]
+    pub assignment: Option<i64>,
+}
+
+#[derive(Debug, Args)]
+pub struct CancelArgs {
+    #[arg(long = "meta")]
+    pub meta: PathBuf,
+}
+
+#[derive(Debug, Args)]
+pub struct SelectArgs {
+    #[arg(long = "tarea")]
+    pub task: String,
+    #[arg(long = "capacidad")]
+    pub capacity: Option<PathBuf>,
+    #[arg(long = "ejecucion")]
+    pub execution: Option<String>,
+    #[arg(
+        long = "autores",
+        help = "refs proveedor/modelo que produjeron lo que se revisa"
+    )]
+    pub authors: Option<String>,
+    #[arg(
+        long = "excluir",
+        help = "refs proveedor/modelo descartados solo para esta tarea (repetible o separado por comas)"
+    )]
+    pub exclude: Vec<String>,
+    #[arg(long = "fallo", help = "proveedor/modelo:causa del intento anterior")]
+    pub failure: Option<String>,
+    #[arg(long = "sin-exploracion")]
+    pub no_exploration: bool,
+    #[arg(
+        long = "sin-sandbox-autorizado",
+        help = "el usuario autorizó lanzar sin sandbox: no excluye adaptadores por su sandbox"
+    )]
+    pub unsandboxed_authorized: bool,
+    #[arg(long = "registrar")]
+    pub record: bool,
+    #[arg(long = "detalle")]
+    pub detail: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct RecordArgs {
+    #[arg(value_enum)]
+    pub kind: RecordKind,
+    #[arg(long = "datos", help = "ruta JSON, '-' para stdin o JSON en línea")]
+    pub data: String,
+}
+
+#[derive(Debug, Args)]
+pub struct StatsArgs {
+    #[arg(long = "proveedor")]
+    pub provider: Option<String>,
+    #[arg(long = "modelo")]
+    pub model: Option<String>,
+    #[arg(long = "categoria")]
+    pub category: Option<String>,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct HistoryArgs {
+    #[arg(long = "ultimos", default_value_t = 20)]
+    pub last: i64,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ValidatePlanArgs {
+    pub plan: String,
+}
+
+#[derive(Debug, Args)]
+pub struct ModelArgs {
+    #[arg(value_enum)]
+    pub action: ModelAction,
+    #[arg(long = "proveedor")]
+    pub provider: Option<String>,
+    #[arg(long = "modelo")]
+    pub model: Option<String>,
+    #[arg(long = "motivo")]
+    pub reason: Option<String>,
+    #[arg(
+        long = "capacidad",
+        help = "capacidad.json para filtrar modelos pendientes"
+    )]
+    pub capacity: Option<PathBuf>,
+    #[arg(
+        long = "criticidad",
+        value_enum,
+        default_value_t = Criticality::Medium,
+        help = "gama mínima según criticidad para pendientes (por defecto media)"
+    )]
+    pub criticality: Criticality,
+    #[arg(
+        long = "solo-version",
+        help = "al banear, limita el bloqueo a la versión actual en proveedores.json"
+    )]
+    pub version_only: bool,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ProviderArgs {
+    #[command(subcommand)]
+    pub action: ProviderAction,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ProviderAction {
+    #[command(name = "activar", about = "habilita un proveedor verificado")]
+    Enable(ProviderIdArgs),
+    #[command(name = "desactivar", about = "deshabilita un proveedor")]
+    Disable(ProviderIdArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ProviderIdArgs {
+    pub id: String,
+}
+
+#[derive(Debug, Args)]
+pub struct MigrateArgs {
+    #[arg(long = "desde", help = "carpeta de la skill de origen")]
+    pub from: PathBuf,
+    #[arg(long = "historico", help = "histórico SQLite de origen")]
+    pub history: Option<PathBuf>,
+    #[arg(
+        long = "sobrescribir",
+        help = "reemplaza datos distintos tras guardar una copia"
+    )]
+    pub overwrite: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Role {
+    #[value(name = "exploracion")]
+    Exploration,
+    #[value(name = "implementacion")]
+    Implementation,
+    #[value(name = "integracion")]
+    Integration,
+    #[value(name = "revision")]
+    Review,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Criticality {
+    #[value(name = "baja")]
+    Low,
+    #[value(name = "media")]
+    Medium,
+    #[value(name = "alta")]
+    High,
+    #[value(name = "critica")]
+    Critical,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum RecordKind {
+    #[value(name = "ejecucion")]
+    Execution,
+    #[value(name = "fin-ejecucion")]
+    ExecutionEnd,
+    #[value(name = "tarea")]
+    Task,
+    #[value(name = "asignacion")]
+    Assignment,
+    #[value(name = "cierre")]
+    Close,
+    #[value(name = "evaluacion")]
+    Evaluation,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ModelAction {
+    #[value(name = "autorizar")]
+    Authorize,
+    #[value(name = "banear")]
+    Ban,
+    #[value(name = "desbanear")]
+    Unban,
+    #[value(name = "listar")]
+    List,
+    #[value(name = "pendientes")]
+    Pending,
+}
+
+pub fn command() -> Command {
+    let mut command = localize(
+        Cli::command().disable_version_flag(true).arg(
+            Arg::new("version")
+                .short('V')
+                .long("version")
+                .action(ArgAction::Version)
+                .help("Muestra la versión"),
+        ),
+    );
+    command.build();
+    localize_usage(&mut command);
+    command
+}
+
+pub fn parse_from<I, T>(args: I) -> Result<Cli, clap::Error>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    let mut command = command();
+    let matches = command.try_get_matches_from_mut(args)?;
+    Cli::from_arg_matches(&matches).map_err(|error| error.format(&mut command))
+}
+
+fn localize(command: Command) -> Command {
+    command
+        .help_template(HELP_TEMPLATE)
+        .subcommand_help_heading("Comandos")
+        .subcommand_value_name("COMANDO")
+        .disable_help_subcommand(true)
+        .disable_help_flag(true)
+        .arg(
+            Arg::new("help")
+                .short('h')
+                .long("help")
+                .action(ArgAction::Help)
+                .help("Muestra esta ayuda"),
+        )
+        .mut_args(localize_arg)
+        .mut_subcommands(localize)
+}
+
+fn localize_arg(arg: Arg) -> Arg {
+    let heading = if arg.is_positional() {
+        "Argumentos"
+    } else {
+        "Opciones"
+    };
+    let arg = arg.help_heading(heading);
+    if !arg.get_action().takes_values() {
+        return arg;
+    }
+    let arg = arg.hide_default_value(true);
+    let choices: Vec<String> = arg
+        .get_possible_values()
+        .iter()
+        .map(|value| value.get_name().to_owned())
+        .collect();
+    if !choices.is_empty() {
+        let value_name = format!("{{{}}}", choices.join(","));
+        return arg.hide_possible_values(true).value_name(value_name);
+    }
+    match arg.get_long() {
+        Some(long) => {
+            let value_name = long.to_uppercase().replace('-', "_");
+            arg.value_name(value_name)
+        }
+        None => arg,
+    }
+}
+
+fn localize_usage(command: &mut Command) {
+    let usage = command.render_usage().to_string();
+    let usage = usage
+        .strip_prefix("Usage: ")
+        .unwrap_or(&usage)
+        .replace("[OPTIONS]", "[OPCIONES]");
+    *command = std::mem::take(command).override_usage(usage);
+    for subcommand in command.get_subcommands_mut() {
+        localize_usage(subcommand);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::error::ErrorKind;
+
+    use super::{CliCommand, ModelAction, ProviderAction, RecordKind, Role, command, parse_from};
+
+    #[test]
+    fn command_definition_is_consistent() {
+        command().debug_assert();
+    }
+
+    #[test]
+    fn parses_global_options_before_the_command() {
+        let cli = parse_from([
+            "orq",
+            "--config",
+            "p.json",
+            "--politica",
+            "q.json",
+            "--db",
+            "h.sqlite3",
+            "validar",
+        ])
+        .unwrap();
+        assert!(cli.config.is_some() && cli.policy.is_some() && cli.db.is_some());
+        assert!(matches!(cli.command, CliCommand::Validate));
+        assert!(parse_from(["orq", "validar", "--config", "p.json"]).is_err());
+    }
+
+    #[test]
+    fn parses_launch_with_repeated_briefs() {
+        let cli = parse_from([
+            "orq",
+            "lanzar",
+            "--proveedor",
+            "codex",
+            "--modelo",
+            "m",
+            "--rol",
+            "revision",
+            "--repo",
+            "C:\\r",
+            "--add-dir",
+            "C:\\a",
+            "--add-dir",
+            "C:\\b",
+            "--brief",
+            "1.md",
+            "--brief",
+            "2.md",
+            "--meta",
+            "m.json",
+            "--timeout",
+            "60",
+            "--asignacion",
+            "7",
+            "--solo-lectura",
+        ])
+        .unwrap();
+        let CliCommand::Launch(args) = cli.command else {
+            panic!("lanzar expected");
+        };
+        assert_eq!(args.launch.role, Role::Review);
+        assert_eq!(args.launch.add_dirs.len(), 2);
+        assert_eq!(args.briefs.len(), 2);
+        assert_eq!(args.assignment, Some(7));
+        assert!(args.launch.read_only);
+        assert!(
+            parse_from([
+                "orq",
+                "lanzar",
+                "--proveedor",
+                "c",
+                "--modelo",
+                "m",
+                "--rol",
+                "revision",
+                "--repo",
+                "r",
+                "--meta",
+                "m"
+            ])
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn parses_spanish_choices_and_subcommands() {
+        let cli = parse_from(["orq", "registrar", "fin-ejecucion", "--datos", "{}"]).unwrap();
+        assert!(
+            matches!(cli.command, CliCommand::Record(ref args) if args.kind == RecordKind::ExecutionEnd)
+        );
+        let cli = parse_from(["orq", "modelo", "pendientes"]).unwrap();
+        assert!(
+            matches!(cli.command, CliCommand::Model(ref args) if args.action == ModelAction::Pending)
+        );
+        let cli = parse_from(["orq", "proveedor", "desactivar", "example"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            CliCommand::Provider(ref args) if matches!(args.action, ProviderAction::Disable(ref id) if id.id == "example")
+        ));
+        let cli = parse_from(["orq", "historial"]).unwrap();
+        assert!(matches!(cli.command, CliCommand::History(ref args) if args.last == 20));
+        let cli = parse_from(["orq", "validar-plan", "{\"tareas\":[]}"]).unwrap();
+        assert!(matches!(cli.command, CliCommand::ValidatePlan(_)));
+        let cli = parse_from(["orq", "migrar", "--desde", "C:\\skill", "--sobrescribir"]).unwrap();
+        assert!(matches!(cli.command, CliCommand::Migrate(ref args) if args.overwrite));
+    }
+
+    #[test]
+    fn help_and_version_are_spanish_and_exit_zero() {
+        let help = parse_from(["orq", "--help"]).unwrap_err();
+        assert_eq!(help.kind(), ErrorKind::DisplayHelp);
+        assert_eq!(help.exit_code(), 0);
+        let text = help.to_string();
+        assert!(text.contains("Uso: orq [OPCIONES] <COMANDO>"), "{text}");
+        assert!(
+            text.contains("Comandos:") && text.contains("Opciones:"),
+            "{text}"
+        );
+        let sub = parse_from(["orq", "registrar", "-h"])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            sub.contains("Uso: orq registrar") && sub.contains("Argumentos:"),
+            "{sub}"
+        );
+        let version = parse_from(["orq", "--version"]).unwrap_err();
+        assert_eq!(version.kind(), ErrorKind::DisplayVersion);
+        assert_eq!(version.exit_code(), 0);
+    }
+
+    #[test]
+    fn usage_errors_exit_with_code_two() {
+        let error = parse_from(["orq", "seleccionar"]).unwrap_err();
+        assert_eq!(error.exit_code(), 2);
+        assert!(
+            parse_from([
+                "orq",
+                "comando",
+                "--proveedor",
+                "p",
+                "--modelo",
+                "m",
+                "--rol",
+                "otro",
+                "--repo",
+                "r"
+            ])
+            .is_err()
+        );
+    }
+}
