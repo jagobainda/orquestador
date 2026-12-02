@@ -5,14 +5,14 @@ import {
   expectLinkedShell,
   startServer,
   stopProcessTree,
-  temporaryDirectory,
 } from "../../fixtures/app";
+import { createSandbox } from "../../fixtures/hosted";
 
 test("the web UI authenticates, connects its socket and renders provider markers under the CSP", async ({
   page,
 }) => {
-  const data = temporaryDirectory("orq-e2e-web-");
-  const server = await startServer(data.path);
+  const sandbox = createSandbox();
+  const server = await startServer(sandbox.environment);
   try {
     const violations: string[] = [];
     page.on("console", (message) => {
@@ -37,6 +37,6 @@ test("the web UI authenticates, connects its socket and renders provider markers
     expect(reused.status()).toBe(401);
   } finally {
     stopProcessTree(server.process);
-    data.remove();
+    sandbox.remove();
   }
 });

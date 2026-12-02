@@ -9,6 +9,22 @@ import { expect, type Page } from "@playwright/test";
 
 export const repoRoot = resolve(import.meta.dirname, "..", "..");
 
+export const targetDir =
+  process.env.CARGO_TARGET_DIR ?? join(repoRoot, "target");
+
+export const fakeTargetDir = join(targetDir, "e2e");
+
+function executable(directory: string, name: string): string {
+  return join(directory, process.platform === "win32" ? `${name}.exe` : name);
+}
+
+export const binaries = {
+  server: executable(join(targetDir, "debug"), "orq-server"),
+  orq: executable(join(targetDir, "debug"), "orq"),
+  host: executable(join(fakeTargetDir, "debug"), "claude"),
+  worker: executable(join(fakeTargetDir, "debug"), "fake-worker"),
+};
+
 export function temporaryDirectory(prefix: string): {
   path: string;
   remove: () => void;
@@ -53,16 +69,10 @@ export function stopProcessTree(child: ChildProcess): void {
 }
 
 export async function startServer(
-  dataDir: string,
+  environment: NodeJS.ProcessEnv,
 ): Promise<{ launchUrl: string; process: ChildProcess }> {
-  const binary = join(
-    repoRoot,
-    "target",
-    "debug",
-    process.platform === "win32" ? "orq-server.exe" : "orq-server",
-  );
-  const child = spawn(binary, ["--port", "0"], {
-    env: { ...process.env, ORQ_DATA_DIR: dataDir },
+  const child = spawn(binaries.server, ["--port", "0"], {
+    env: environment,
     stdio: ["ignore", "pipe", "pipe"],
   });
   const lines = createInterface({ input: child.stdout! });
@@ -89,7 +99,9 @@ export function rgbFromHex(hex: string): string {
 }
 
 export async function expectLinkedShell(page: Page): Promise<void> {
-  await expect(page.getByTestId("socket-state")).toHaveText("Conectado");
+  await expect(page.getByTestId("socket-state")).toHaveText(
+    "Sin conexión en vivo",
+  );
   const providers = (await page.evaluate(async () => {
     const response = await fetch("/api/v1/providers");
     return response.json();

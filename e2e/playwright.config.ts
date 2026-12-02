@@ -6,7 +6,13 @@ export default defineConfig({
   reporter: "list",
   outputDir: "test-results",
   projects: [
-    { name: "web", testDir: "tests/web", use: { browserName: "chromium" } },
+    { name: "build", testDir: "fixtures", testMatch: "build.setup.ts" },
+    {
+      name: "web",
+      testDir: "tests/web",
+      dependencies: ["build"],
+      use: { browserName: "chromium", trace: "retain-on-failure" },
+    },
     { name: "desktop", testDir: "tests/desktop" },
     { name: "installer", testDir: "tests/installer" },
     { name: "skill", testDir: "tests/skill" },
