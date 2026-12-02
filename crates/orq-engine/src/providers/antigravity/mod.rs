@@ -507,9 +507,11 @@ impl ProviderAdapter for Adapter {
     fn transcript_sources(
         &self,
         run: &ObservedRun,
-        _io: &ProviderIo,
+        io: &ProviderIo,
     ) -> Result<Vec<TranscriptSource>, AdapterError> {
-        Ok(transcript::sources(run))
+        let mut sources = transcript::sources(run);
+        sources.extend(transcript::conversation_source(run, io));
+        Ok(sources)
     }
 
     fn normalize(
