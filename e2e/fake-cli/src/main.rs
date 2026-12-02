@@ -34,6 +34,9 @@ fn main() {
             .id();
         fs::write(format!("{report}.hijo"), grandchild.to_string()).unwrap();
     }
+    if let Some(text) = directives.get("ECO") {
+        println!("{text}");
+    }
     if let Some(seconds) = directives.get("DORMIR") {
         thread::sleep(Duration::from_secs_f64(seconds.trim().parse().unwrap()));
     }
