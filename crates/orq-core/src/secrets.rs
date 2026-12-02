@@ -1,0 +1,97 @@
+use std::borrow::Cow;
+use std::sync::LazyLock;
+
+use regex::Regex;
+
+pub const REDACTED: &str = "[redactado]";
+
+static SECRET_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_\w{20,}|AKIA[0-9A-Z]{16}|xox[bp]-[\w-]{10,}",
+        r"|-----BEGIN [A-Z ]*PRIVATE KEY-----|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,})",
+    ))
+    .expect("valid secret pattern")
+});
+
+pub fn contains_secret(text: &str) -> bool {
+    SECRET_PATTERN.is_match(text)
+}
+
+pub fn redact_secrets(text: &str) -> Cow<'_, str> {
+    SECRET_PATTERN.replace_all(text, REDACTED)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{contains_secret, redact_secrets};
+
+    fn case(text: String, secret: bool, redacted: &str) {
+        assert_eq!(contains_secret(&text), secret, "{text}");
+        assert_eq!(redact_secrets(&text), redacted, "{text}");
+    }
+
+    #[test]
+    fn matches_python_pattern_boundaries() {
+        let a = |n| "a".repeat(n);
+        let upper = |n| "A".repeat(n);
+        case(format!("sk-{}", a(15)), false, &format!("sk-{}", a(15)));
+        case(format!("sk-{}", a(16)), true, "[redactado]");
+        case(
+            "clave sk-ABCDEFGHIJKLMNOP_-x fin".into(),
+            true,
+            "clave [redactado] fin",
+        );
+        case(
+            format!("ghp_{}", upper(19)),
+            false,
+            &format!("ghp_{}", upper(19)),
+        );
+        case(format!("ghp_{}", upper(20)), true, "[redactado]");
+        case(
+            format!("github_pat_{}", a(19)),
+            false,
+            &format!("github_pat_{}", a(19)),
+        );
+        case(
+            format!("github_pat_{}", "ñ".repeat(20)),
+            true,
+            "[redactado]",
+        );
+        case(
+            format!("AKIA{}", upper(15)),
+            false,
+            &format!("AKIA{}", upper(15)),
+        );
+        case("AKIAABCDEFGHIJ123456".into(), true, "[redactado]");
+        case(
+            format!("akia{}", upper(16)),
+            false,
+            &format!("akia{}", upper(16)),
+        );
+        case(format!("xoxb-{}", a(9)), false, &format!("xoxb-{}", a(9)));
+        case("xoxp-a-b_ca-b_c".into(), true, "[redactado]");
+        case(format!("xoxa-{}", a(10)), false, &format!("xoxa-{}", a(10)));
+        case(
+            "-----BEGIN RSA PRIVATE KEY-----".into(),
+            true,
+            "[redactado]",
+        );
+        case("-----BEGIN PRIVATE KEY-----".into(), true, "[redactado]");
+        case(
+            "-----BEGIN PUBLIC KEY-----".into(),
+            false,
+            "-----BEGIN PUBLIC KEY-----",
+        );
+        case(
+            format!("eyJ{}.{}", a(20), "b".repeat(20)),
+            true,
+            "[redactado]",
+        );
+        let short_header = format!("eyJ{}.{}", a(19), "b".repeat(20));
+        case(short_header.clone(), false, &short_header);
+        let short_payload = format!("eyJ{}.{}", a(20), "b".repeat(19));
+        case(short_payload.clone(), false, &short_payload);
+        case("texto normal".into(), false, "texto normal");
+        case(String::new(), false, "");
+    }
+}
