@@ -10,10 +10,15 @@ export default defineConfig({
     {
       name: "web",
       testDir: "tests/web",
+      outputDir: "test-results/web",
       dependencies: ["build"],
       use: { browserName: "chromium", trace: "retain-on-failure" },
     },
-    { name: "desktop", testDir: "tests/desktop" },
+    {
+      name: "desktop",
+      testDir: "tests/desktop",
+      outputDir: "test-results/desktop",
+    },
     { name: "installer", testDir: "tests/installer" },
     { name: "skill", testDir: "tests/skill" },
   ],
