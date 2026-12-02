@@ -23,6 +23,7 @@ code critically, so bugs that contradict a comment go unnoticed. Details in
 A Rust workspace isolates the pure domain in `orq-core`. The engine shares provider adapters, SQLite storage and process ownership between the `orq` CLI and axum. Axum serves one React + TypeScript + Vite frontend with Tailwind CSS 4 and `@tailwindcss/vite`. Tauri 2 opens that same UI over loopback. Playwright exercises the installed interfaces with synthetic fixtures and fake CLIs. Inno Setup packages the Windows executables.
 
 - [Architecture and allowed dependencies](.agents/architecture.md)
+- [Design: theme, tokens, color, accessibility and UI rules](DESIGN.md)
 - [Provider addition and removal](.agents/adding-a-provider.md)
 - [Architecture decisions](.agents/decisions/README.md)
 - [CLI contract](.agents/contracts/orq-cli.md) and [HTTP/WebSocket contract](.agents/contracts/http-ws-api.md)
