@@ -1,0 +1,287 @@
+mod python;
+mod query;
+mod record;
+
+use std::fs;
+use std::io;
+use std::path::Path;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use chrono::{SecondsFormat, Utc};
+use rusqlite::types::{Value as SqlValue, ValueRef};
+use rusqlite::{Connection, ErrorCode, OpenFlags, Params, TransactionBehavior};
+use rusqlite_migration::{M, Migrations};
+use serde_json::{Map, Value};
+
+pub use query::{AssignmentTask, ModelKey, ModelStates, RegisteredModel};
+pub use record::ModelDecision;
+
+pub type Row = Map<String, Value>;
+
+pub const SCHEMA_VERSION: i64 = 3;
+const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
+pub const SOURCES: [&str; 4] = ["usuario", "objetiva", "revision", "orquestador"];
+pub const RESULTS: [&str; 3] = ["exito", "parcial", "fallo"];
+pub const ASSIGNMENT_STATES: [&str; 5] =
+    ["lanzado", "terminado", "fallido", "timeout", "cancelado"];
+
+pub const SCHEMA_V1: &str = "
+CREATE TABLE ejecuciones (
+  id TEXT PRIMARY KEY,
+  fecha TEXT NOT NULL,
+  orquestador_proveedor TEXT NOT NULL,
+  orquestador_modelo TEXT NOT NULL,
+  orquestador_version TEXT,
+  scratchpad TEXT,
+  estado TEXT NOT NULL DEFAULT 'en_curso'
+);
+CREATE TABLE tareas (
+  ejecucion_id TEXT NOT NULL REFERENCES ejecuciones(id),
+  id TEXT NOT NULL,
+  rol TEXT NOT NULL,
+  categorias TEXT NOT NULL,
+  subcategoria TEXT,
+  complejidad INTEGER NOT NULL CHECK (complejidad BETWEEN 1 AND 5),
+  criticidad TEXT NOT NULL,
+  descripcion TEXT,
+  PRIMARY KEY (ejecucion_id, id)
+);
+CREATE TABLE selecciones (
+  id INTEGER PRIMARY KEY,
+  ejecucion_id TEXT NOT NULL,
+  tarea_id TEXT NOT NULL,
+  fecha TEXT NOT NULL,
+  proveedor TEXT,
+  modelo TEXT,
+  accion TEXT,
+  exploracion INTEGER NOT NULL DEFAULT 0,
+  confianza TEXT,
+  motivo TEXT,
+  candidatos TEXT,
+  FOREIGN KEY (ejecucion_id, tarea_id) REFERENCES tareas(ejecucion_id, id)
+);
+CREATE TABLE asignaciones (
+  id INTEGER PRIMARY KEY,
+  ejecucion_id TEXT NOT NULL,
+  tarea_id TEXT NOT NULL,
+  intento INTEGER NOT NULL,
+  seleccion_id INTEGER REFERENCES selecciones(id),
+  proveedor TEXT NOT NULL,
+  modelo TEXT NOT NULL,
+  version_modelo TEXT,
+  familia TEXT,
+  esfuerzo TEXT,
+  adaptador TEXT NOT NULL,
+  exploracion INTEGER NOT NULL DEFAULT 0,
+  escalado_desde INTEGER REFERENCES asignaciones(id),
+  inicio TEXT NOT NULL,
+  fin TEXT,
+  duracion_s REAL,
+  estado TEXT NOT NULL,
+  causa_fallo TEXT,
+  codigo_salida INTEGER,
+  metricas TEXT,
+  evidencias TEXT,
+  FOREIGN KEY (ejecucion_id, tarea_id) REFERENCES tareas(ejecucion_id, id),
+  UNIQUE (ejecucion_id, tarea_id, intento)
+);
+CREATE TABLE evaluaciones (
+  id INTEGER PRIMARY KEY,
+  asignacion_id INTEGER NOT NULL REFERENCES asignaciones(id),
+  fecha TEXT NOT NULL,
+  fuente TEXT NOT NULL,
+  evaluador TEXT,
+  confianza REAL NOT NULL CHECK (confianza BETWEEN 0 AND 1),
+  resultado TEXT NOT NULL,
+  calidad REAL CHECK (calidad BETWEEN 0 AND 1),
+  cumplimiento_requisitos REAL CHECK (cumplimiento_requisitos BETWEEN 0 AND 1),
+  cumplimiento_instrucciones REAL CHECK (cumplimiento_instrucciones BETWEEN 0 AND 1),
+  pruebas_ok INTEGER,
+  pruebas_fallidas INTEGER,
+  iteraciones INTEGER NOT NULL DEFAULT 1,
+  correcciones INTEGER NOT NULL DEFAULT 0,
+  intervenciones_humanas INTEGER NOT NULL DEFAULT 0,
+  notas TEXT,
+  evidencias TEXT
+);
+CREATE INDEX ix_asig_modelo ON asignaciones(proveedor, modelo, version_modelo);
+CREATE INDEX ix_eval_asig ON evaluaciones(asignacion_id);
+";
+
+pub const SCHEMA_V2: &str = "
+CREATE TABLE IF NOT EXISTS autorizaciones_modelos (
+  proveedor TEXT NOT NULL,
+  modelo TEXT NOT NULL,
+  version_modelo TEXT NOT NULL DEFAULT '',
+  estado TEXT NOT NULL CHECK (estado IN ('autorizado', 'baneado')),
+  fecha TEXT NOT NULL,
+  motivo TEXT,
+  PRIMARY KEY (proveedor, modelo, version_modelo)
+);
+";
+
+pub const SCHEMA_V3: &str = "
+ALTER TABLE asignaciones ADD COLUMN pid INTEGER;
+";
+
+static STEPS: [M<'static>; 3] = [M::up(SCHEMA_V1), M::up(SCHEMA_V2), M::up(SCHEMA_V3)];
+static MIGRATIONS: Migrations<'static> = Migrations::from_slice(&STEPS);
+
+#[derive(Debug, thiserror::Error)]
+pub enum HistoryError {
+    #[error("{0}")]
+    Rejected(String),
+    #[error("'{0}'")]
+    MissingKey(&'static str),
+    #[error("error del histórico SQLite: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("error al migrar el histórico: {0}")]
+    Migration(#[from] rusqlite_migration::Error),
+    #[error("JSON no válido en el histórico: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("no se pudo preparar el histórico: {0}")]
+    Io(#[from] io::Error),
+}
+
+pub struct History {
+    conn: Connection,
+}
+
+impl History {
+    pub fn open(path: &Path) -> Result<Self, HistoryError> {
+        if let Some(parent) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+            fs::create_dir_all(parent)?;
+        }
+        let mut conn = Connection::open(path)?;
+        configure(&conn)?;
+        let version = user_version(&conn)?;
+        check_supported(version)?;
+        enable_wal(&conn)?;
+        conn.set_transaction_behavior(TransactionBehavior::Immediate);
+        if version < SCHEMA_VERSION {
+            migrate(&mut conn)?;
+        }
+        Ok(Self { conn })
+    }
+
+    pub fn open_read(path: &Path) -> Result<Option<Self>, HistoryError> {
+        if !path.exists() {
+            return Ok(None);
+        }
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        configure(&conn)?;
+        let version = user_version(&conn)?;
+        check_supported(version)?;
+        match version {
+            0 => Ok(None),
+            SCHEMA_VERSION => Ok(Some(Self { conn })),
+            _ => {
+                drop(conn);
+                Self::open(path).map(Some)
+            }
+        }
+    }
+
+    fn rows(&self, sql: &str, params: impl Params) -> Result<Vec<Row>, HistoryError> {
+        let mut statement = self.conn.prepare(sql)?;
+        let names: Vec<String> = statement.column_names().map(String::from).collect();
+        let rows = statement.query_map(params, |row| {
+            names
+                .iter()
+                .enumerate()
+                .map(|(index, name)| Ok((name.clone(), json_value(row.get_ref(index)?))))
+                .collect()
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+}
+
+fn configure(conn: &Connection) -> rusqlite::Result<()> {
+    conn.busy_timeout(BUSY_TIMEOUT)?;
+    conn.pragma_update(None, "foreign_keys", "ON")
+}
+
+fn enable_wal(conn: &Connection) -> rusqlite::Result<()> {
+    let deadline = Instant::now() + BUSY_TIMEOUT;
+    loop {
+        match conn
+            .pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))
+        {
+            Err(error)
+                if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy)
+                    && Instant::now() < deadline =>
+            {
+                thread::sleep(Duration::from_millis(20));
+            }
+            result => return result.map(drop),
+        }
+    }
+}
+
+fn user_version(conn: &Connection) -> rusqlite::Result<i64> {
+    conn.pragma_query_value(None, "user_version", |row| row.get(0))
+}
+
+fn check_supported(version: i64) -> Result<(), HistoryError> {
+    if version > SCHEMA_VERSION {
+        return Err(HistoryError::Rejected(format!(
+            "histórico con esquema {version}, más nuevo que este código ({SCHEMA_VERSION})"
+        )));
+    }
+    Ok(())
+}
+
+fn migrate(conn: &mut Connection) -> Result<(), HistoryError> {
+    match MIGRATIONS.to_latest(conn) {
+        Err(_) if user_version(conn)? == SCHEMA_VERSION => Ok(()),
+        result => Ok(result?),
+    }
+}
+
+fn now() -> String {
+    Utc::now().to_rfc3339_opts(SecondsFormat::Secs, false)
+}
+
+fn json_value(value: ValueRef<'_>) -> Value {
+    match value {
+        ValueRef::Null => Value::Null,
+        ValueRef::Integer(integer) => integer.into(),
+        ValueRef::Real(real) => real.into(),
+        ValueRef::Text(bytes) | ValueRef::Blob(bytes) => {
+            String::from_utf8_lossy(bytes).into_owned().into()
+        }
+    }
+}
+
+fn sql(value: &Value) -> rusqlite::Result<SqlValue> {
+    Ok(match value {
+        Value::Null => SqlValue::Null,
+        Value::Bool(boolean) => SqlValue::Integer(i64::from(*boolean)),
+        Value::Number(number) => match number.as_i64() {
+            Some(integer) => SqlValue::Integer(integer),
+            None => SqlValue::Real(number.as_f64().unwrap_or(f64::NAN)),
+        },
+        Value::String(text) => SqlValue::Text(text.clone()),
+        Value::Array(_) | Value::Object(_) => {
+            return Err(rusqlite::Error::ToSqlConversionFailure(
+                "valor JSON compuesto en un campo escalar del histórico".into(),
+            ));
+        }
+    })
+}
+
+fn field<'a>(data: &'a Row, key: &str) -> &'a Value {
+    data.get(key).unwrap_or(&Value::Null)
+}
+
+fn required<'a>(data: &'a Row, key: &'static str) -> Result<&'a Value, HistoryError> {
+    data.get(key).ok_or(HistoryError::MissingKey(key))
+}
+
+fn rejected(message: impl Into<String>) -> HistoryError {
+    HistoryError::Rejected(message.into())
+}

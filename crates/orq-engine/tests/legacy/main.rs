@@ -1,0 +1,1031 @@
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+
+use orq_core::config::{CRITICALITIES, Policy};
+use orq_engine::store::legacy::{
+    History, HistoryError, ModelKey, SCHEMA_V1, SCHEMA_V2, SCHEMA_VERSION,
+};
+use rusqlite::Connection;
+use serde_json::{Map, Value, json};
+use tempfile::TempDir;
+
+static COUNTER: AtomicUsize = AtomicUsize::new(1);
+const SEED_DATE: &str = "2026-11-04T12:00:00+00:00";
+
+struct Fixture {
+    dir: TempDir,
+    path: PathBuf,
+    history: History,
+    policy: Policy,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("h.sqlite3");
+        let history = History::open(&path).unwrap();
+        Self {
+            dir,
+            path,
+            history,
+            policy: policy(),
+        }
+    }
+
+    fn raw(&self) -> Connection {
+        Connection::open(&self.path).unwrap()
+    }
+
+    fn task(&mut self, value: Value) -> Result<(), HistoryError> {
+        self.history
+            .record_task(&data(value), &self.policy.taxonomy, CRITICALITIES)
+    }
+
+    fn close(&mut self, id: i64, value: Value) -> Result<(), HistoryError> {
+        let causes = causes(&self.policy);
+        self.history
+            .close_assignment(&id.into(), &data(value), &causes)
+    }
+
+    fn seed(&mut self, execution: &str, count: usize) -> Vec<i64> {
+        seed(&mut self.history, &self.policy, execution, count)
+    }
+}
+
+fn policy() -> Policy {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("defaults/politica.json");
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn causes(policy: &Policy) -> Vec<&str> {
+    policy
+        .escalation
+        .causes
+        .keys()
+        .map(String::as_str)
+        .collect()
+}
+
+fn data(value: Value) -> Map<String, Value> {
+    value.as_object().unwrap().clone()
+}
+
+fn rejected(result: Result<impl std::fmt::Debug, HistoryError>) -> String {
+    match result {
+        Err(HistoryError::Rejected(message)) => message,
+        other => panic!("se esperaba ErrorHistorico: {other:?}"),
+    }
+}
+
+fn seed(history: &mut History, policy: &Policy, execution: &str, count: usize) -> Vec<i64> {
+    history
+        .record_execution(&data(json!({
+            "id": execution, "orquestador_proveedor": "claude", "orquestador_modelo": "x"
+        })))
+        .unwrap();
+    (0..count)
+        .map(|_| {
+            let task = format!("H{}", COUNTER.fetch_add(1, Ordering::Relaxed));
+            history
+                .record_task(
+                    &data(json!({
+                        "ejecucion_id": execution, "id": task, "rol": "implementacion",
+                        "categorias": ["testing"], "complejidad": 3, "criticidad": "media"
+                    })),
+                    &policy.taxonomy,
+                    CRITICALITIES,
+                )
+                .unwrap();
+            let id = history
+                .record_assignment(&data(json!({
+                    "ejecucion_id": execution, "tarea_id": task, "proveedor": "codex",
+                    "modelo": "gpt-6.1-sol", "version_modelo": "6.1", "familia": "gpt-sol",
+                    "adaptador": "simulado", "inicio": SEED_DATE
+                })))
+                .unwrap();
+            history
+                .close_assignment(
+                    &id.into(),
+                    &data(json!({
+                        "estado": "terminado", "causa_fallo": null, "fin": SEED_DATE, "duracion_s": 600
+                    })),
+                    &causes(policy),
+                )
+                .unwrap();
+            history
+                .record_evaluation(&data(json!({
+                    "asignacion_id": id, "fuente": "objetiva", "confianza": 0.9, "resultado": "exito",
+                    "calidad": 0.9, "cumplimiento_requisitos": 0.9, "cumplimiento_instrucciones": 0.9,
+                    "correcciones": 0, "fecha": SEED_DATE
+                })))
+                .unwrap();
+            id
+        })
+        .collect()
+}
+
+fn launch(
+    fixture: &mut Fixture,
+    execution: &str,
+    provider: &str,
+    model: &str,
+) -> Result<i64, HistoryError> {
+    fixture.history.record_assignment(&data(json!({
+        "ejecucion_id": execution, "tarea_id": "T", "proveedor": provider, "modelo": model,
+        "adaptador": format!("{provider}-cli")
+    })))
+}
+
+fn execution(fixture: &mut Fixture, id: &str, provider: &str, model: &str) {
+    fixture
+        .history
+        .record_execution(&data(json!({
+            "id": id, "orquestador_proveedor": provider, "orquestador_modelo": model
+        })))
+        .unwrap();
+}
+
+fn legacy_database(path: &Path, schema: &str, version: i64, execution: &str) {
+    let raw = Connection::open(path).unwrap();
+    raw.execute_batch(schema).unwrap();
+    raw.pragma_update(None, "user_version", version).unwrap();
+    raw.execute(
+        "INSERT INTO ejecuciones (id, fecha, orquestador_proveedor, orquestador_modelo) \
+         VALUES (?, '2026-11-05T10:00:00+00:00', 'claude', 'claude-opus-5-5')",
+        [execution],
+    )
+    .unwrap();
+}
+
+#[test]
+fn test_version_de_esquema() {
+    let fixture = Fixture::new();
+    let version: i64 = fixture
+        .raw()
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, SCHEMA_VERSION);
+    fixture
+        .raw()
+        .pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+        .unwrap();
+    assert_eq!(
+        rejected(History::open(&fixture.path).map(drop)),
+        "histórico con esquema 4, más nuevo que este código (3)"
+    );
+}
+
+#[test]
+fn test_persistencia_concurrente() {
+    let fixture = Fixture::new();
+    let total: i64 = thread::scope(|scope| {
+        let writers: Vec<_> = (0..4)
+            .map(|writer| {
+                let path = &fixture.path;
+                let policy = &fixture.policy;
+                scope.spawn(move || {
+                    let mut history = History::open(path).unwrap();
+                    seed(&mut history, policy, &format!("E{writer}"), 15).len() as i64
+                })
+            })
+            .collect();
+        writers
+            .into_iter()
+            .map(|writer| writer.join().unwrap())
+            .sum()
+    });
+    let raw = fixture.raw();
+    let joined: i64 = raw
+        .query_row(
+            "SELECT COUNT(*) FROM asignaciones a JOIN evaluaciones e ON e.asignacion_id=a.id",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(joined, total);
+    let integrity: String = raw
+        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(integrity, "ok");
+}
+
+#[test]
+fn test_autoevaluacion_del_trabajador_rechazada() {
+    let mut fixture = Fixture::new();
+    let id = fixture.seed("E-hist", 1)[0];
+    let message = rejected(fixture.history.record_evaluation(&data(json!({
+        "asignacion_id": id, "fuente": "trabajador", "confianza": 1, "resultado": "exito"
+    }))));
+    assert_eq!(
+        message,
+        "la autoevaluación del trabajador no se registra como evaluación"
+    );
+}
+
+#[test]
+fn test_revision_del_mismo_modelo_no_es_independiente() {
+    let mut fixture = Fixture::new();
+    let id = fixture.seed("E-hist", 1)[0];
+    let message = rejected(fixture.history.record_evaluation(&data(json!({
+        "asignacion_id": id, "fuente": "revision", "confianza": 1, "resultado": "exito",
+        "evaluador": "codex/gpt-6.1-sol"
+    }))));
+    assert_eq!(
+        message,
+        "una revisión del mismo modelo que implementó no cuenta como independiente"
+    );
+}
+
+#[test]
+fn test_no_evalua_antes_del_cierre() {
+    let mut fixture = Fixture::new();
+    execution(&mut fixture, "E", "codex", "sol");
+    fixture
+        .task(json!({
+            "ejecucion_id": "E", "id": "T", "rol": "implementacion",
+            "categorias": ["testing"], "complejidad": 2, "criticidad": "baja"
+        }))
+        .unwrap();
+    let id = launch(&mut fixture, "E", "codex", "gpt-6.1-sol").unwrap();
+    let message = rejected(fixture.history.record_evaluation(&data(json!({
+        "asignacion_id": id, "fuente": "orquestador", "confianza": 1, "resultado": "exito"
+    }))));
+    assert_eq!(
+        message,
+        "evalúa tras cerrar la asignación, no cuando el trabajador dice haber terminado"
+    );
+    assert_eq!(
+        fixture.history.in_flight("E").unwrap(),
+        BTreeMap::from([("codex".to_owned(), 1)])
+    );
+}
+
+#[test]
+fn test_privacidad() {
+    let mut fixture = Fixture::new();
+    let id = fixture.seed("E-hist", 1)[0];
+    let secret = format!("clave sk-{}", "a".repeat(30));
+    for notes in [secret, "x".repeat(600)] {
+        rejected(fixture.history.record_evaluation(&data(json!({
+            "asignacion_id": id, "fuente": "usuario", "confianza": 1, "resultado": "exito", "notas": notes
+        }))));
+    }
+    rejected(fixture.task(json!({
+        "ejecucion_id": "E-hist", "id": "X", "rol": "implementacion",
+        "categorias": ["inexistente"], "complejidad": 2, "criticidad": "baja"
+    })));
+}
+
+#[test]
+fn test_ejecucion_interrumpida_y_reanudada() {
+    let mut fixture = Fixture::new();
+    execution(&mut fixture, "E", "claude", "opus");
+    fixture
+        .task(json!({
+            "ejecucion_id": "E", "id": "T", "rol": "implementacion",
+            "categorias": ["testing"], "complejidad": 2, "criticidad": "baja"
+        }))
+        .unwrap();
+    let first = launch(&mut fixture, "E", "claude", "claude-opus-5-5").unwrap();
+    assert!(
+        fixture
+            .history
+            .assignments_with_evaluations(None, None)
+            .unwrap()
+            .is_empty()
+    );
+    fixture
+        .close(
+            first,
+            json!({"estado": "cancelado", "causa_fallo": "infraestructura"}),
+        )
+        .unwrap();
+    let second = launch(&mut fixture, "E", "claude", "claude-opus-5-5").unwrap();
+    let attempts: Vec<Value> = fixture
+        .history
+        .attempts("E", &"T".into())
+        .unwrap()
+        .into_iter()
+        .map(|row| row["id"].clone())
+        .collect();
+    assert_eq!(attempts, [json!(first), json!(second)]);
+    fixture
+        .task(json!({
+            "ejecucion_id": "E", "id": "T", "rol": "implementacion",
+            "categorias": ["testing", "debugging"], "complejidad": 3, "criticidad": "media"
+        }))
+        .unwrap();
+    let raw = fixture.raw();
+    let complexity: i64 = raw
+        .query_row("SELECT complejidad FROM tareas WHERE id='T'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(complexity, 3);
+    let attempt: i64 = raw
+        .query_row(
+            "SELECT intento FROM asignaciones WHERE id=?",
+            [second],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(attempt, 2);
+}
+
+#[test]
+fn test_cuota_distingue_observado_de_estimado() {
+    let mut fixture = Fixture::new();
+    let id = fixture.seed("E-hist", 1)[0];
+    let message = rejected(fixture.close(
+        id,
+        json!({"estado": "terminado", "metricas": {"cuota": [{"delta_pct": 2}]}}),
+    ));
+    assert_eq!(
+        message,
+        "cierre.metricas.cuota[]: indica 'observado': true|false"
+    );
+}
+
+#[test]
+fn test_wal_activo() {
+    let fixture = Fixture::new();
+    let mode: String = fixture
+        .raw()
+        .pragma_query_value(None, "journal_mode", |row| row.get(0))
+        .unwrap();
+    assert_eq!(mode.to_lowercase(), "wal");
+}
+
+#[test]
+fn test_migracion_v1_a_v2() {
+    let fixture = Fixture::new();
+    let path = fixture.dir.path().join("v1.sqlite3");
+    legacy_database(&path, SCHEMA_V1, 1, "E1");
+    let mut history = History::open(&path).unwrap();
+    let raw = Connection::open(&path).unwrap();
+    let version: i64 = raw
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, SCHEMA_VERSION);
+    let executions: i64 = raw
+        .query_row("SELECT COUNT(*) FROM ejecuciones", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(executions, 1);
+    history
+        .ban_model("antigravity", "gemini-4-neon", "", Some("no usar"))
+        .unwrap();
+    assert_eq!(
+        history
+            .ban_reason("antigravity", "gemini-4-neon", "4")
+            .unwrap()
+            .as_deref(),
+        Some("no usar")
+    );
+}
+
+#[test]
+fn test_autorizacion_y_baneo_modelos() {
+    let mut fixture = Fixture::new();
+    let history = &mut fixture.history;
+    assert!(history.model_states().unwrap().authorized.is_empty());
+    history
+        .authorize_model(
+            "antigravity",
+            "gemini-4-neon",
+            "4",
+            Some("primera prueba"),
+            false,
+        )
+        .unwrap();
+    let key = ModelKey {
+        provider: "antigravity".into(),
+        model: "gemini-4-neon".into(),
+        version: "4".into(),
+    };
+    assert!(history.model_states().unwrap().authorized.contains(&key));
+    assert_eq!(
+        history
+            .ban_reason("antigravity", "gemini-4-neon", "4")
+            .unwrap(),
+        None
+    );
+
+    history
+        .ban_model(
+            "antigravity",
+            "gemini-4-neon",
+            "",
+            Some("no quiero usarlo nunca"),
+        )
+        .unwrap();
+    assert!(
+        history
+            .ban_reason("antigravity", "gemini-4-neon", "4")
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        history
+            .ban_reason("antigravity", "gemini-4-neon", "4.5")
+            .unwrap()
+            .is_some()
+    );
+    rejected(history.authorize_model("antigravity", "gemini-4-neon", "4", None, false));
+    execution(&mut fixture, "E-ban", "claude", "x");
+    fixture
+        .task(json!({
+            "ejecucion_id": "E-ban", "id": "T1", "rol": "implementacion",
+            "categorias": ["testing"], "complejidad": 2, "criticidad": "baja"
+        }))
+        .unwrap();
+    rejected(fixture.history.record_assignment(&data(json!({
+        "ejecucion_id": "E-ban", "tarea_id": "T1", "proveedor": "antigravity",
+        "modelo": "gemini-4-neon", "version_modelo": "4", "adaptador": "antigravity-cli"
+    }))));
+    let history = &mut fixture.history;
+    assert!(
+        history
+            .registered_models()
+            .unwrap()
+            .iter()
+            .any(|row| row.model == "gemini-4-neon" && row.state == "baneado")
+    );
+    assert_eq!(
+        history.unban_model("antigravity", "gemini-4-neon").unwrap(),
+        1
+    );
+    assert_eq!(
+        history
+            .ban_reason("antigravity", "gemini-4-neon", "4")
+            .unwrap(),
+        None
+    );
+}
+
+#[test]
+fn test_migracion_v2_a_v3_y_pid() {
+    let fixture = Fixture::new();
+    let path = fixture.dir.path().join("v2.sqlite3");
+    legacy_database(&path, &format!("{SCHEMA_V1}{SCHEMA_V2}"), 2, "E2");
+    let mut history = History::open(&path).unwrap();
+    let version: i64 = Connection::open(&path)
+        .unwrap()
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, SCHEMA_VERSION);
+    history
+        .record_task(
+            &data(json!({
+                "ejecucion_id": "E2", "id": "T1", "rol": "implementacion",
+                "categorias": ["testing"], "complejidad": 2, "criticidad": "baja"
+            })),
+            &fixture.policy.taxonomy,
+            CRITICALITIES,
+        )
+        .unwrap();
+    let id = history
+        .record_assignment(&data(json!({
+            "ejecucion_id": "E2", "tarea_id": "T1", "proveedor": "codex",
+            "modelo": "gpt-6.1-sol", "adaptador": "codex-cli"
+        })))
+        .unwrap();
+    history.update_assignment_pid(id, 12345).unwrap();
+    let detail = history.in_flight_detail(Some("E2")).unwrap();
+    assert_eq!(detail.len(), 1);
+    assert_eq!(detail[0]["pid"], 12345);
+}
+
+#[test]
+fn test_validacion_registrar_asignacion_sin_traza_sqlite() {
+    let mut fixture = Fixture::new();
+    execution(&mut fixture, "E-val", "claude", "x");
+    let assignment = |task: &str, escalated: Value| {
+        data(json!({
+            "ejecucion_id": "E-val", "tarea_id": task, "proveedor": "codex",
+            "modelo": "gpt-6.1-sol", "adaptador": "codex-cli", "escalado_desde": escalated
+        }))
+    };
+    let missing_task = rejected(
+        fixture
+            .history
+            .record_assignment(&assignment("NO-EXISTE", Value::Null)),
+    );
+    assert!(missing_task.contains("registra antes la tarea"));
+    fixture
+        .task(json!({
+            "ejecucion_id": "E-val", "id": "T1", "rol": "implementacion",
+            "categorias": ["testing"], "complejidad": 2, "criticidad": "baja"
+        }))
+        .unwrap();
+    for escalated in [json!("T0"), json!(999)] {
+        let message = rejected(
+            fixture
+                .history
+                .record_assignment(&assignment("T1", escalated)),
+        );
+        assert!(message.contains("escalado_desde es el ID de la asignación anterior"));
+    }
+}
+
+fn column(fixture: &Fixture, sql: &str, id: i64) -> Value {
+    fixture
+        .raw()
+        .query_row(sql, [id], |row| {
+            Ok(match row.get_ref(0)? {
+                rusqlite::types::ValueRef::Null => Value::Null,
+                rusqlite::types::ValueRef::Integer(value) => value.into(),
+                rusqlite::types::ValueRef::Real(value) => value.into(),
+                rusqlite::types::ValueRef::Text(value) | rusqlite::types::ValueRef::Blob(value) => {
+                    String::from_utf8_lossy(value).into_owned().into()
+                }
+            })
+        })
+        .unwrap()
+}
+
+#[test]
+fn literal_messages_match_python() {
+    let mut fixture = Fixture::new();
+    let id = fixture.seed("E-hist", 1)[0];
+    let task = |extra: Value| {
+        let mut task = json!({
+            "ejecucion_id": "E-hist", "id": "M", "rol": "implementacion",
+            "categorias": ["testing"], "complejidad": 2, "criticidad": "baja"
+        });
+        task.as_object_mut().unwrap().extend(data(extra));
+        task
+    };
+    let cases = [
+        (
+            task(json!({"categorias": []})),
+            "tarea.categorias: lista no vacía".to_owned(),
+        ),
+        (
+            task(json!({"categorias": ["testing", "inexistente", 5]})),
+            "tarea.categorias: ['inexistente', 5] no están en la taxonomía (['arquitectura', \
+             'bases-de-datos', 'debugging', 'devops', 'documentacion', 'implementacion', \
+             'integracion-apis', 'investigacion', 'refactorizacion', 'rendimiento', 'revision', \
+             'seguridad', 'testing'])"
+                .to_owned(),
+        ),
+        (
+            task(json!({"subcategoria": "visual"})),
+            "tarea.subcategoria: 'visual' no pertenece a ['testing']".to_owned(),
+        ),
+        (
+            task(json!({"criticidad": "urgente"})),
+            "tarea.criticidad: una de ('baja', 'media', 'alta', 'critica')".to_owned(),
+        ),
+        (
+            task(json!({"complejidad": true})),
+            "tarea.complejidad: entero 1-5".to_owned(),
+        ),
+        (
+            task(json!({"complejidad": 2.0})),
+            "tarea.complejidad: entero 1-5".to_owned(),
+        ),
+        (
+            task(json!({"complejidad": 6})),
+            "tarea.complejidad: entero 1-5".to_owned(),
+        ),
+        (
+            task(json!({"descripcion": "d".repeat(201)})),
+            "descripcion: máximo 200 caracteres; guarda el detalle en el scratchpad".to_owned(),
+        ),
+        (
+            task(json!({"descripcion": 7})),
+            "descripcion: debe ser texto".to_owned(),
+        ),
+    ];
+    for (value, expected) in cases {
+        assert_eq!(rejected(fixture.task(value)), expected);
+    }
+    let mut missing = task(json!({}));
+    missing.as_object_mut().unwrap().remove("ejecucion_id");
+    assert_eq!(
+        fixture.task(missing).unwrap_err().to_string(),
+        "'ejecucion_id'"
+    );
+
+    assert_eq!(
+        rejected(fixture.history.record_execution(&data(json!({
+            "id": "E", "orquestador_proveedor": "", "orquestador_modelo": "m"
+        })))),
+        "ejecucion.orquestador_proveedor es obligatorio"
+    );
+    assert_eq!(
+        rejected(fixture.history.record_execution(&data(json!({
+            "id": "E", "orquestador_proveedor": "p", "orquestador_modelo": "m",
+            "scratchpad": format!("ghp_{}", "A".repeat(20))
+        })))),
+        "scratchpad: parece contener un secreto; no se registra"
+    );
+
+    let assignment = |extra: Value| {
+        let mut assignment = json!({
+            "ejecucion_id": "E-hist", "tarea_id": "M", "proveedor": "codex",
+            "modelo": "gpt-6.1-sol", "adaptador": "codex-cli"
+        });
+        assignment.as_object_mut().unwrap().extend(data(extra));
+        data(assignment)
+    };
+    fixture.task(task(json!({}))).unwrap();
+    let cases = [
+        (
+            json!({"adaptador": null}),
+            "asignacion.adaptador es obligatorio",
+        ),
+        (
+            json!({"seleccion_id": "S1"}),
+            "asignacion.seleccion_id: debe ser un entero positivo (es el ID numérico de la selección)",
+        ),
+        (
+            json!({"pid": 0}),
+            "asignacion.pid: debe ser un entero positivo",
+        ),
+        (
+            json!({"ejecucion_id": "NO"}),
+            "ejecución 'NO' no registrada: registra antes la ejecución con 'registrar ejecucion'",
+        ),
+        (
+            json!({"tarea_id": "NO"}),
+            "tarea 'NO' no registrada en 'E-hist': registra antes la tarea con 'registrar tarea' o \
+             'seleccionar --registrar'",
+        ),
+        (
+            json!({"escalado_desde": 999}),
+            "asignacion.escalado_desde=999 no existe (escalado_desde es el ID de la asignación anterior)",
+        ),
+        (
+            json!({"seleccion_id": 5}),
+            "asignacion.seleccion_id=5 no existe",
+        ),
+    ];
+    for (extra, expected) in cases {
+        assert_eq!(
+            rejected(fixture.history.record_assignment(&assignment(extra))),
+            expected
+        );
+    }
+    fixture
+        .history
+        .ban_model("codex", "gpt-6.1-sol", "6.1", Some("versión retirada"))
+        .unwrap();
+    assert_eq!(
+        rejected(
+            fixture
+                .history
+                .record_assignment(&assignment(json!({"version_modelo": "6.1"})))
+        ),
+        "codex/gpt-6.1-sol está baneado por el usuario: versión retirada"
+    );
+    assert_eq!(
+        rejected(
+            fixture
+                .history
+                .authorize_model("codex", "gpt-6.1-sol", "6.1", None, false)
+        ),
+        "codex/gpt-6.1-sol está baneado por el usuario (versión retirada); usa 'modelo desbanear' si \
+         quieres levantarlo"
+    );
+
+    let cases = [
+        (
+            json!({"estado": "lanzado"}),
+            "cierre.estado: uno de ('terminado', 'fallido', 'timeout', 'cancelado')",
+        ),
+        (
+            json!({"estado": "fallido", "causa_fallo": "otra"}),
+            "cierre.causa_fallo: una de ['capacidad', 'comprension', 'cuota', 'implementacion', \
+             'infraestructura', 'integracion', 'permisos']",
+        ),
+        (
+            json!({"estado": "terminado", "metricas": []}),
+            "cierre.metricas: objeto",
+        ),
+        (
+            json!({"estado": "terminado", "evidencias": vec!["e"; 21]}),
+            "evidencias: lista de hasta 20 referencias",
+        ),
+        (
+            json!({"estado": "terminado", "evidencias": [3]}),
+            "evidencias[]: debe ser texto",
+        ),
+    ];
+    for (value, expected) in cases {
+        assert_eq!(rejected(fixture.close(id, value)), expected);
+    }
+    assert_eq!(
+        rejected(fixture.close(999, json!({"estado": "terminado"}))),
+        "asignación 999 inexistente"
+    );
+    assert_eq!(
+        rejected(fixture.history.update_assignment_pid(id, 0)),
+        "pid: debe ser un entero positivo"
+    );
+    assert_eq!(
+        rejected(fixture.history.update_assignment_pid(999, 1)),
+        "asignación 999 inexistente"
+    );
+
+    let evaluation = |extra: Value| {
+        let mut evaluation = json!({
+            "asignacion_id": id, "fuente": "usuario", "confianza": 1, "resultado": "exito"
+        });
+        evaluation.as_object_mut().unwrap().extend(data(extra));
+        data(evaluation)
+    };
+    let cases = [
+        (
+            json!({"fuente": "otra"}),
+            "evaluacion.fuente: una de ('usuario', 'objetiva', 'revision', 'orquestador')",
+        ),
+        (
+            json!({"resultado": "bien"}),
+            "evaluacion.resultado: uno de ('exito', 'parcial', 'fallo')",
+        ),
+        (
+            json!({"confianza": null}),
+            "evaluacion.confianza es obligatoria (0-1)",
+        ),
+        (json!({"confianza": 1.5}), "confianza: número entre 0 y 1"),
+        (json!({"calidad": true}), "calidad: número entre 0 y 1"),
+        (json!({"asignacion_id": 999}), "asignación 999 inexistente"),
+        (
+            json!({"notas": "n".repeat(501)}),
+            "notas: máximo 500 caracteres; guarda el detalle en el scratchpad",
+        ),
+    ];
+    for (extra, expected) in cases {
+        assert_eq!(
+            rejected(fixture.history.record_evaluation(&evaluation(extra))),
+            expected
+        );
+    }
+    let mut without_id = evaluation(json!({}));
+    without_id.remove("asignacion_id");
+    assert_eq!(
+        fixture
+            .history
+            .record_evaluation(&without_id)
+            .unwrap_err()
+            .to_string(),
+        "'asignacion_id'"
+    );
+}
+
+#[test]
+fn explicit_close_updates_only_present_fields() {
+    let mut fixture = Fixture::new();
+    execution(&mut fixture, "E", "codex", "sol");
+    fixture
+        .task(json!({
+            "ejecucion_id": "E", "id": "T", "rol": "implementacion",
+            "categorias": ["testing"], "complejidad": 2, "criticidad": "baja"
+        }))
+        .unwrap();
+    let id = launch(&mut fixture, "E", "codex", "gpt-6.1-sol").unwrap();
+    fixture
+        .close(
+            id,
+            json!({"estado": "timeout", "causa_fallo": "infraestructura", "codigo_salida": null,
+                   "duracion_s": 12.5, "fin": "2026-12-02T18:00:00+00:00"}),
+        )
+        .unwrap();
+    let select = "SELECT estado, fin, duracion_s, causa_fallo, codigo_salida, metricas, evidencias \
+                  FROM asignaciones WHERE id=?";
+    let snapshot = |fixture: &Fixture| {
+        fixture
+            .raw()
+            .query_row(select, [id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<f64>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<i64>>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                    row.get::<_, Option<String>>(6)?,
+                ))
+            })
+            .unwrap()
+    };
+    fixture
+        .close(
+            id,
+            json!({"estado": "timeout", "metricas": {"cuota": [{"observado": true, "nota": "ñ"}]},
+                   "evidencias": ["informe.md"]}),
+        )
+        .unwrap();
+    assert_eq!(
+        snapshot(&fixture),
+        (
+            "timeout".to_owned(),
+            Some("2026-12-02T18:00:00+00:00".to_owned()),
+            Some(12.5),
+            Some("infraestructura".to_owned()),
+            None,
+            Some(r#"{"cuota": [{"observado": true, "nota": "ñ"}]}"#.to_owned()),
+            Some(r#"["informe.md"]"#.to_owned()),
+        )
+    );
+    fixture
+        .close(
+            id,
+            json!({"estado": "fallido", "causa_fallo": null, "codigo_salida": 3, "evidencias": null}),
+        )
+        .unwrap();
+    let (state, finished, duration, cause, exit, metrics, evidences) = snapshot(&fixture);
+    assert_eq!(
+        (state.as_str(), cause, exit, evidences),
+        ("fallido", None, Some(3), None)
+    );
+    assert_eq!(finished.as_deref(), Some("2026-12-02T18:00:00+00:00"));
+    assert_eq!(duration, Some(12.5));
+    assert!(metrics.is_some());
+
+    let open = launch(&mut fixture, "E", "codex", "gpt-6.1-sol").unwrap();
+    fixture.close(open, json!({"estado": "cancelado"})).unwrap();
+    assert!(column(&fixture, "SELECT fin FROM asignaciones WHERE id=?", open).is_string());
+}
+
+#[test]
+fn stored_json_matches_python_encoding() {
+    let mut fixture = Fixture::new();
+    execution(&mut fixture, "E", "claude", "opus");
+    let taxonomy = BTreeMap::from([("diseño".to_owned(), vec![json!("ñandú")])]);
+    fixture
+        .history
+        .record_task(
+            &data(json!({
+                "ejecucion_id": "E", "id": "T", "rol": "implementacion",
+                "categorias": ["diseño"], "subcategoria": "ñandú", "complejidad": 2, "criticidad": "baja"
+            })),
+            &taxonomy,
+            CRITICALITIES,
+        )
+        .unwrap();
+    let raw = fixture.raw();
+    let categories: String = raw
+        .query_row("SELECT categorias FROM tareas WHERE id='T'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(categories, r#"["dise\u00f1o"]"#);
+
+    let reason = format!("{}ñ", "m".repeat(700));
+    let selection = fixture
+        .history
+        .record_selection(
+            "E",
+            &"T".into(),
+            &data(json!({
+                "accion": "delegar", "elegido": {"proveedor": "claude", "modelo": "claude-opus-5-5"},
+                "exploracion": true, "confianza": "alta", "motivo": reason,
+                "candidatos": [{"ref": "claude/ñ", "clase": 0, "media": 0.5, "lcb": 0.25,
+                                "n_eff": 1.0, "excluido": null, "extra": 1}]
+            })),
+        )
+        .unwrap();
+    let (candidates, stored_reason, exploration): (String, String, i64) = raw
+        .query_row(
+            "SELECT candidatos, motivo, exploracion FROM selecciones WHERE id=?",
+            [selection],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        candidates,
+        r#"[{"ref": "claude/ñ", "clase": 0, "media": 0.5, "lcb": 0.25, "n_eff": 1.0, "excluido": null}]"#
+    );
+    assert_eq!(stored_reason, "m".repeat(600));
+    assert_eq!(exploration, 1);
+    let selections = fixture.history.execution_selections("E").unwrap();
+    assert_eq!(selections[0]["id"], selection);
+}
+
+#[test]
+fn queries_keep_python_row_shapes() {
+    let mut fixture = Fixture::new();
+    let ids = fixture.seed("E-hist", 2);
+    let selection = fixture.history.record_selection(
+        "E-hist",
+        &"S".into(),
+        &data(json!({"motivo": "Calidad demostrada"})),
+    );
+    assert!(selection.is_err());
+    fixture
+        .task(json!({
+            "ejecucion_id": "E-hist", "id": "S", "rol": "revision",
+            "categorias": ["revision"], "complejidad": 1, "criticidad": "media"
+        }))
+        .unwrap();
+    let selection = fixture
+        .history
+        .record_selection(
+            "E-hist",
+            &"S".into(),
+            &data(json!({"motivo": "Calidad demostrada"})),
+        )
+        .unwrap();
+    let open = fixture
+        .history
+        .record_assignment(&data(json!({
+            "ejecucion_id": "E-hist", "tarea_id": "S", "proveedor": "kimi", "modelo": "k3.1-pro",
+            "adaptador": "kimi-cli", "seleccion_id": selection, "pid": 4242, "esfuerzo": "high"
+        })))
+        .unwrap();
+
+    let history = fixture.history.history(20).unwrap();
+    let keys: Vec<&str> = history[0].keys().map(String::as_str).collect();
+    assert_eq!(
+        keys,
+        [
+            "id",
+            "ejecucion_id",
+            "tarea_id",
+            "intento",
+            "proveedor",
+            "modelo",
+            "version_modelo",
+            "esfuerzo",
+            "estado",
+            "causa_fallo",
+            "exploracion",
+            "pid",
+            "motivo",
+            "confianza",
+            "evaluaciones"
+        ]
+    );
+    assert_eq!(history[0]["id"], open);
+    assert_eq!(history[0]["motivo"], "Calidad demostrada");
+    assert_eq!(history.last().unwrap()["evaluaciones"], "objetiva:exito");
+    assert_eq!(fixture.history.history(1).unwrap().len(), 1);
+
+    let detail = fixture.history.in_flight_detail(None).unwrap();
+    let keys: Vec<&str> = detail[0].keys().map(String::as_str).collect();
+    assert_eq!(
+        keys,
+        [
+            "id",
+            "ejecucion_id",
+            "tarea_id",
+            "proveedor",
+            "modelo",
+            "pid",
+            "inicio"
+        ]
+    );
+
+    let task = fixture.history.assignment_task(open).unwrap().unwrap();
+    assert_eq!(task.task_id, "S");
+    assert_eq!(task.selection_reason.as_deref(), Some("Calidad demostrada"));
+    assert!(fixture.history.assignment_exists(ids[0]).unwrap());
+    assert!(!fixture.history.assignment_exists(999).unwrap());
+
+    let samples = fixture
+        .history
+        .assignments_with_evaluations(Some("codex"), Some(""))
+        .unwrap();
+    assert_eq!(samples.len(), 2);
+    assert_eq!(samples[0]["categorias"], json!(["testing"]));
+    assert_eq!(samples[0]["metricas"], Value::Null);
+    assert_eq!(samples[0]["evaluaciones"][0]["fuente"], "objetiva");
+    assert_eq!(samples[0]["evaluaciones"][0]["confianza"], 0.9);
+    assert_eq!(samples[0]["duracion_s"], 600.0);
+    assert!(
+        fixture
+            .history
+            .assignments_with_evaluations(Some("kimi"), None)
+            .unwrap()
+            .is_empty()
+    );
+
+    fixture.history.ban_model("kimi", "k3", "", None).unwrap();
+    let registered = fixture.history.registered_models().unwrap();
+    let rows: Vec<Value> = registered
+        .iter()
+        .map(|row| serde_json::to_value(row).unwrap())
+        .collect();
+    assert_eq!(
+        rows[0],
+        json!({"proveedor": "kimi", "modelo": "k3", "version_modelo": "", "estado": "baneado",
+               "fecha": rows[0]["fecha"], "motivo": "baneado permanentemente por el usuario",
+               "origen": "autorizacion"})
+    );
+    assert_eq!(
+        rows[1],
+        json!({"proveedor": "codex", "modelo": "gpt-6.1-sol", "version_modelo": "6.1", "estado": "usado",
+               "fecha": SEED_DATE, "motivo": "2 asignación(es) en histórico", "origen": "asignaciones"})
+    );
+    assert_eq!(rows[2]["modelo"], "k3.1-pro");
+    let states = fixture.history.model_states().unwrap();
+    assert_eq!(states.authorized.len(), 2);
+    assert_eq!(
+        states.banned.values().collect::<Vec<_>>(),
+        ["baneado permanentemente por el usuario"]
+    );
+}
