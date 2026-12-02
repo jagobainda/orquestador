@@ -1,5 +1,5 @@
 import { isApiError } from "../../api/client";
-import type { Provider, ProviderQuota } from "../../api/types";
+import type { ProviderQuota } from "../../api/types";
 import { errorText } from "../chat/ui";
 import { formatNumber } from "../history/stats";
 
@@ -34,15 +34,6 @@ export function observationText(
   return quota.source === null
     ? `observada el ${date}`
     : `observada el ${date} (${quota.source})`;
-}
-
-export function replaceProvider(
-  providers: Provider[],
-  provider: Provider,
-): Provider[] {
-  return providers.map((known) =>
-    known.id === provider.id ? provider : known,
-  );
 }
 
 export function toggleFailure(error: unknown): {

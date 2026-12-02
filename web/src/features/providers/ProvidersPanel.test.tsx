@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Provider } from "../../api/types";
 import { AppContext } from "../../app/AppContext";
-import { initialAppState } from "../../app/runState";
+import { appContextStub } from "../../app/appContextStub";
 import { ProviderItem, ProvidersPanel } from "./ProvidersPanel";
 
 const provider = (overrides: Partial<Provider> = {}): Provider => ({
@@ -49,20 +49,30 @@ const referencedText = (html: string, attribute: string) => {
 describe("ProvidersPanel", () => {
   it("renders a loading state before the first response", () => {
     const html = renderToStaticMarkup(
-      <AppContext
-        value={{
-          state: initialAppState,
-          selectProject: () => undefined,
-          openRun: () => undefined,
-          notifyError: () => undefined,
-        }}
-      >
+      <AppContext value={appContextStub()}>
         <ProvidersPanel />
       </AppContext>,
     );
     expect(html).toContain("Proveedores");
     expect(html).toContain("Cargando proveedores…");
     expect(html).not.toContain("ejecución activa");
+  });
+
+  const panel = (providers: Provider[]) =>
+    renderToStaticMarkup(
+      <AppContext
+        value={appContextStub({ providers: { providers, etag: "" } })}
+      >
+        <ProvidersPanel />
+      </AppContext>,
+    );
+
+  it("renders the providers loaded in the app context", () => {
+    expect(panel([provider()]).match(/role="switch"/g)).toHaveLength(1);
+  });
+
+  it("renders an explicit empty state", () => {
+    expect(panel([])).toContain("No hay proveedores configurados.");
   });
 
   it("renders an enabled provider as a labelled switch with its quotas", () => {

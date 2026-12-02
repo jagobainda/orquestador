@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { AppContext } from "../../app/AppContext";
-import { initialAppState } from "../../app/runState";
+import { appContextStub } from "../../app/appContextStub";
 import { DataPanel, ImportStatus } from "./DataPanel";
 import type { ImportFlow } from "./importFlow";
 
@@ -25,14 +25,7 @@ const status = (flow: ImportFlow, blocked = false) =>
 describe("DataPanel", () => {
   it("renders export and a labelled ZIP picker", () => {
     const html = renderToStaticMarkup(
-      <AppContext
-        value={{
-          state: initialAppState,
-          selectProject: () => undefined,
-          openRun: () => undefined,
-          notifyError: () => undefined,
-        }}
-      >
+      <AppContext value={appContextStub()}>
         <DataPanel />
       </AppContext>,
     );

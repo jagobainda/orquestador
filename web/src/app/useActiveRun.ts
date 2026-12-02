@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 
-import { api } from "../../api/client";
-import type { ActiveRun } from "../../api/types";
-import { useApp } from "../../app/AppContext";
+import { api } from "../api/client";
+import type { ActiveRun } from "../api/types";
+import { useApp } from "./AppContext";
 
 export function useActiveRun() {
   const { state, notifyError } = useApp();

@@ -1,6 +1,8 @@
 import type { KeyboardEvent } from "react";
 
-import { focusRing } from "../chat/ui";
+import { useApp } from "../../app/AppContext";
+import { alertClass, focusRing } from "../chat/ui";
+import { ProviderMarker } from "../providers/ProviderMarker";
 import {
   formatDuration,
   modelLine,
@@ -22,6 +24,9 @@ interface TreeProps {
 }
 
 export function WorkerTree({ rows, selectedId, now, onAction }: TreeProps) {
+  const { providers } = useApp();
+  const colorOf = (providerId: string | null) =>
+    providers?.providers.find((provider) => provider.id === providerId)?.color;
   const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
     const action = treeKeyAction(rows, selectedId, event.key);
     if (action === null) {
@@ -50,6 +55,7 @@ export function WorkerTree({ rows, selectedId, now, onAction }: TreeProps) {
           key={row.worker.id}
           row={row}
           selected={row.worker.id === selectedId}
+          providerColor={colorOf(row.worker.provider)}
           now={now}
           onAction={onAction}
         />
@@ -61,11 +67,12 @@ export function WorkerTree({ rows, selectedId, now, onAction }: TreeProps) {
 interface ItemProps {
   row: TreeRow;
   selected: boolean;
+  providerColor: string | undefined;
   now: number;
   onAction(action: TreeAction): void;
 }
 
-function TreeItem({ row, selected, now, onAction }: ItemProps) {
+function TreeItem({ row, selected, providerColor, now, onAction }: ItemProps) {
   const { worker, expanded } = row;
   const duration = workerDuration(worker, now);
   const indent =
@@ -95,13 +102,14 @@ function TreeItem({ row, selected, now, onAction }: ItemProps) {
       </span>
       <span className="flex min-w-0 flex-col">
         <span className="font-semibold">{roleLabel(worker.role)}</span>
-        <span className="text-sm break-words text-muted">
-          {modelLine(worker)}
+        <span className="flex items-center gap-2 text-sm text-muted">
+          {providerColor !== undefined && (
+            <ProviderMarker color={providerColor} />
+          )}
+          <span className="min-w-0 break-words">{modelLine(worker)}</span>
         </span>
         <span className="text-sm">
-          <span className="font-medium text-accent-strong">
-            {STATE_LABELS[worker.state]}
-          </span>
+          <span className={alertClass}>{STATE_LABELS[worker.state]}</span>
           {duration !== null && (
             <span className="text-muted"> · {formatDuration(duration)}</span>
           )}

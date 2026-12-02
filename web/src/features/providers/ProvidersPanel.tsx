@@ -1,57 +1,41 @@
-import { useCallback, useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 
 import { api } from "../../api/client";
 import type { Provider, ProviderQuota } from "../../api/types";
 import { useApp } from "../../app/AppContext";
+import { useActiveRun } from "../../app/useActiveRun";
 import {
   alertClass,
   buttonClass,
   cardClass,
   focusRing,
+  rowClass,
   useFailure,
 } from "../chat/ui";
 import { ProviderMarker } from "./ProviderMarker";
 import {
   observationText,
   quotaText,
-  replaceProvider,
   TOGGLE_SCOPE,
   toggleFailure,
 } from "./providers";
-import { useActiveRun } from "./useActiveRun";
-
-interface ProviderList {
-  providers: Provider[];
-  etag: string;
-}
 
 export function ProvidersPanel() {
-  const { notifyError } = useApp();
+  const { providers: list, reloadProviders, notifyError } = useApp();
   const { activeRun } = useActiveRun();
-  const [list, setList] = useState<ProviderList | null>(null);
   const [saving, setSaving] = useState(false);
   const { message, setMessage, fail } = useFailure();
 
-  const load = useCallback(() => {
-    api.providers().then(setList).catch(fail);
-  }, [fail]);
-
-  useEffect(load, [load]);
+  const load = () => {
+    reloadProviders().catch(fail);
+  };
 
   const toggle = (provider: Provider, etag: string) => {
     setSaving(true);
     setMessage(null);
     api
       .setProviderEnabled(provider.id, etag, !provider.enabled)
-      .then((response) =>
-        setList((current) => ({
-          etag: response.etag,
-          providers: replaceProvider(
-            current?.providers ?? [],
-            response.provider,
-          ),
-        })),
-      )
+      .then(reloadProviders)
       .catch((error: unknown) => {
         notifyError(error);
         const failure = toggleFailure(error);
@@ -90,6 +74,8 @@ export function ProvidersPanel() {
       )}
       {list === null ? (
         <p className="mt-4 text-muted">Cargando proveedores…</p>
+      ) : list.providers.length === 0 ? (
+        <p className="mt-4 text-muted">No hay proveedores configurados.</p>
       ) : (
         <ul className="mt-4 flex flex-col gap-4">
           {list.providers.map((provider) => (
@@ -119,7 +105,7 @@ export function ProviderItem({
   const reasonId = useId();
   const locked = !provider.enabled && !provider.canEnable;
   return (
-    <li className="flex flex-col gap-3 rounded-control p-4 shadow-control contrast-more:border contrast-more:border-muted">
+    <li className={`flex flex-col gap-3 p-4 ${rowClass}`}>
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
           <ProviderMarker color={provider.color} />
@@ -151,7 +137,7 @@ export function ProviderItem({
             />
           </button>
           <span
-            className={`font-medium ${provider.enabled ? "text-accent-strong" : "text-muted"}`}
+            className={provider.enabled ? alertClass : "font-medium text-muted"}
           >
             {provider.enabled ? "Activado" : "Desactivado"}
           </span>
@@ -177,9 +163,7 @@ function QuotaList({ quotas }: { quotas: ProviderQuota[] }) {
         const observation = observationText(quota);
         return (
           <li key={quota.budgetId}>
-            <span
-              className={quota.blocked ? "font-medium text-accent-strong" : ""}
-            >
+            <span className={quota.blocked ? alertClass : ""}>
               {quotaText(quota)}
             </span>
             {observation !== null && (

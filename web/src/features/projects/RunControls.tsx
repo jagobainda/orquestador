@@ -1,22 +1,26 @@
-import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 
 import { api } from "../../api/client";
-import type { ActiveRun, Project, Run } from "../../api/types";
+import type { Project, Run } from "../../api/types";
 import { useApp } from "../../app/AppContext";
 import { isRunLive } from "../../app/runState";
+import { useActiveRun } from "../../app/useActiveRun";
 import { acceptsInput } from "../chat/conversation";
-import { alertClass, buttonClass, fieldClass, useFailure } from "../chat/ui";
+import {
+  alertClass,
+  buttonClass,
+  fieldClass,
+  noticeClass,
+  useFailure,
+} from "../chat/ui";
 import { pendingLabel, RUN_STATE_LABELS } from "./projects";
 
-const noticeClass =
-  "flex flex-col gap-3 rounded-control p-4 inset-shadow-control";
-
 export function RunControls({ project }: { project: Project }) {
-  const { state, selectProject, openRun } = useApp();
+  const { state, openRun, openActiveRun } = useApp();
   const promptId = useId();
   const [prompt, setPrompt] = useState("");
   const [starting, setStarting] = useState(false);
-  const [activeRun, setActiveRun] = useState<ActiveRun | null>(null);
+  const { activeRun, refresh } = useActiveRun();
   const { message, setMessage, fail } = useFailure();
   const run = state.activeRun?.run ?? null;
   const loading = state.activeRunId !== null && run === null;
@@ -25,30 +29,6 @@ export function RunControls({ project }: { project: Project }) {
     activeRun !== null && activeRun.runId !== state.activeRunId
       ? activeRun
       : null;
-
-  const refreshActiveRun = useCallback(
-    () =>
-      api
-        .activeRun()
-        .then((response) => setActiveRun(response.activeRun))
-        .catch(fail),
-    [fail],
-  );
-
-  useEffect(() => {
-    refreshActiveRun();
-  }, [refreshActiveRun, run?.state]);
-
-  const openActiveRun = (active: ActiveRun) =>
-    api
-      .projects()
-      .then(({ projects }) => {
-        selectProject(
-          projects.find((known) => known.id === active.projectId) ?? null,
-        );
-        openRun(active.runId);
-      })
-      .catch(fail);
 
   const start = (event: FormEvent) => {
     event.preventDefault();
@@ -62,7 +42,7 @@ export function RunControls({ project }: { project: Project }) {
       })
       .catch((error: unknown) => {
         fail(error);
-        refreshActiveRun();
+        refresh();
       })
       .finally(() => setStarting(false));
   };
@@ -80,7 +60,7 @@ export function RunControls({ project }: { project: Project }) {
             <button
               type="button"
               className={buttonClass}
-              onClick={() => openActiveRun(elsewhere)}
+              onClick={() => openActiveRun().catch(fail)}
             >
               Abrir la ejecución activa
             </button>

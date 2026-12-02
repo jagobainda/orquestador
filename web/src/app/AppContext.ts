@@ -1,12 +1,22 @@
 import { createContext, use } from "react";
 
-import type { Project } from "../api/types";
+import type { Project, Provider } from "../api/types";
 import type { AppState } from "./runState";
+
+export interface ProviderList {
+  providers: Provider[];
+  etag: string;
+}
 
 export interface AppContextValue {
   state: AppState;
+  providers: ProviderList | null;
+  dataRevision: number;
   selectProject(project: Project | null): void;
   openRun(runId: string | null): void;
+  openActiveRun(): Promise<void>;
+  reloadProviders(): Promise<void>;
+  dataChanged(): void;
   notifyError(error: unknown): void;
 }
 

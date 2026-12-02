@@ -1,8 +1,9 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import type { Event, EventBody, Worker } from "../../api/types";
+import type { Event, EventBody, Provider, Worker } from "../../api/types";
 import { AppContext } from "../../app/AppContext";
+import { appContextStub } from "../../app/appContextStub";
 import { initialAppState, type RunProjection } from "../../app/runState";
 import { ViewerPanel } from "./ViewerPanel";
 import { WorkerView } from "./WorkerView";
@@ -111,7 +112,10 @@ const transcript = [
   }),
 ];
 
-const renderPanel = (projectionWorkers: Worker[] | null) => {
+const renderPanel = (
+  projectionWorkers: Worker[] | null,
+  providers: Provider[] = [],
+) => {
   const projection: RunProjection | null =
     projectionWorkers === null
       ? null
@@ -128,21 +132,20 @@ const renderPanel = (projectionWorkers: Worker[] | null) => {
           workers: projectionWorkers,
           transcript,
           interactions: [],
+          closedInteractions: {},
           snapshotCursor: 0,
           lastSeq: 0,
         };
   return renderToStaticMarkup(
     <AppContext
-      value={{
+      value={appContextStub({
         state: {
           ...initialAppState,
           activeRunId: RUN_ID,
           activeRun: projection,
         },
-        selectProject: () => undefined,
-        openRun: () => undefined,
-        notifyError: () => undefined,
-      }}
+        providers: { providers, etag: "" },
+      })}
     >
       <ViewerPanel />
     </AppContext>,
@@ -166,6 +169,24 @@ describe("ViewerPanel", () => {
     expect(html).toContain("Hola <strong>raíz</strong>");
     expect(html).not.toContain("Reviso");
     expect(html).not.toMatch(INPUT_CONTROLS);
+  });
+
+  it("marks each worker with the color of its known provider", () => {
+    const example: Provider = {
+      id: "example",
+      name: "Example",
+      color: "#336699",
+      icon: "",
+      enabled: true,
+      verification: "verificado",
+      canEnable: true,
+      disabledReason: null,
+      quotas: [],
+    };
+    expect(
+      renderPanel(workers, [example]).match(/data-testid="provider-marker"/g),
+    ).toHaveLength(3);
+    expect(renderPanel(workers)).not.toContain("provider-marker");
   });
 
   it("shows empty states", () => {

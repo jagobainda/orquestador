@@ -2,14 +2,15 @@ import { useId, useReducer, useState, type ChangeEvent } from "react";
 
 import { api, isApiError } from "../../api/client";
 import { useApp } from "../../app/AppContext";
+import { useActiveRun } from "../../app/useActiveRun";
 import {
   alertClass,
   buttonClass,
   cardClass,
   fieldClass,
+  noticeClass,
   useFailure,
 } from "../chat/ui";
-import { useActiveRun } from "../providers/useActiveRun";
 import {
   exportFileName,
   importReducer,
@@ -27,7 +28,7 @@ function saveFile(blob: Blob, name: string) {
 }
 
 export function DataPanel() {
-  const { notifyError } = useApp();
+  const { notifyError, dataChanged } = useApp();
   const { activeRun, refresh } = useActiveRun();
   const [flow, dispatch] = useReducer(importReducer, initialImport);
   const [exporting, setExporting] = useState(false);
@@ -70,7 +71,10 @@ export function DataPanel() {
     dispatch({ type: "confirmed" });
     api
       .commitImport(importId)
-      .then(() => dispatch({ type: "committed" }))
+      .then(() => {
+        dispatch({ type: "committed" });
+        dataChanged();
+      })
       .catch(failed);
   };
 
@@ -169,7 +173,7 @@ export function ImportStatus({
       const { preview } = flow;
       const committing = flow.step === "committing";
       return (
-        <div className="mt-4 flex flex-col gap-3 rounded-control p-4 inset-shadow-control">
+        <div className={`mt-4 ${noticeClass}`}>
           <h4 className="font-semibold">Vista previa de «{flow.fileName}»</h4>
           <ul className="list-disc pl-5">
             <li>

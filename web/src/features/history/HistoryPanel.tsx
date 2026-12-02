@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from "react";
 
 import { api } from "../../api/client";
 import type { Stat, StatsFilter } from "../../api/types";
+import { useApp } from "../../app/AppContext";
 import {
   alertClass,
   buttonClass,
@@ -28,6 +29,7 @@ const FILTER_KEYS = Object.keys(FILTERS) as FilterKey[];
 const TABLE_NAME = "Estadísticas por proveedor, modelo y categoría";
 
 export function HistoryPanel() {
+  const { dataRevision } = useApp();
   const [filter, setFilter] = useState<StatsFilter>({});
   const [revision, setRevision] = useState(0);
   const [rows, setRows] = useState<Stat[] | null>(null);
@@ -54,7 +56,7 @@ export function HistoryPanel() {
     return () => {
       current = false;
     };
-  }, [filter, revision, setMessage, fail]);
+  }, [filter, revision, dataRevision, setMessage, fail]);
 
   return (
     <section aria-labelledby="history-title" className={cardClass}>

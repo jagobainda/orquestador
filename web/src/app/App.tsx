@@ -3,18 +3,24 @@ import {
   useEffect,
   useMemo,
   useReducer,
+  useState,
   type Dispatch,
 } from "react";
 
 import { api, isApiError } from "../api/client";
 import type { SocketStatus } from "../api/runSocket";
 import { ChatPanel } from "../features/chat/ChatPanel";
+import { alertClass, cardClass } from "../features/chat/ui";
 import { DataPanel } from "../features/data/DataPanel";
 import { HistoryPanel } from "../features/history/HistoryPanel";
 import { ProjectsPanel } from "../features/projects/ProjectsPanel";
 import { ProvidersPanel } from "../features/providers/ProvidersPanel";
 import { ViewerPanel } from "../features/viewer/ViewerPanel";
-import { AppContext, type AppContextValue } from "./AppContext";
+import {
+  AppContext,
+  type AppContextValue,
+  type ProviderList,
+} from "./AppContext";
 import { appReducer, initialAppState, type AppAction } from "./runState";
 import { useRunSync } from "./useRunSync";
 
@@ -41,6 +47,8 @@ async function restoreActiveRun(dispatch: Dispatch<AppAction>) {
 
 export function App() {
   const [state, dispatch] = useReducer(appReducer, initialAppState);
+  const [providers, setProviders] = useState<ProviderList | null>(null);
+  const [dataRevision, setDataRevision] = useState(0);
 
   const notifyError = useCallback((error: unknown) => {
     if (isApiError(error, "authentication_required")) {
@@ -54,15 +62,29 @@ export function App() {
     restoreActiveRun(dispatch).catch(notifyError);
   }, [notifyError]);
 
+  const reloadProviders = useCallback(
+    () => api.providers().then(setProviders),
+    [],
+  );
+
+  useEffect(() => {
+    reloadProviders().catch(notifyError);
+  }, [reloadProviders, notifyError, dataRevision]);
+
   const context = useMemo<AppContextValue>(
     () => ({
       state,
+      providers,
+      dataRevision,
       selectProject: (project) =>
         dispatch({ type: "project.selected", project }),
       openRun: (runId) => dispatch({ type: "run.opened", runId }),
+      openActiveRun: () => restoreActiveRun(dispatch),
+      reloadProviders,
+      dataChanged: () => setDataRevision((revision) => revision + 1),
       notifyError,
     }),
-    [state, notifyError],
+    [state, providers, dataRevision, reloadProviders, notifyError],
   );
 
   return (
@@ -75,10 +97,7 @@ export function App() {
           </p>
         </header>
         {state.authLost && (
-          <p
-            role="alert"
-            className="rounded-card bg-surface p-6 text-accent-strong shadow-raised"
-          >
+          <p role="alert" className={`${cardClass} ${alertClass}`}>
             La sesión ha caducado. Abre de nuevo el enlace de arranque.
           </p>
         )}

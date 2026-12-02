@@ -1,13 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { ApiError } from "../../api/client";
-import type { Provider, ProviderQuota } from "../../api/types";
-import {
-  observationText,
-  quotaText,
-  replaceProvider,
-  toggleFailure,
-} from "./providers";
+import type { ProviderQuota } from "../../api/types";
+import { observationText, quotaText, toggleFailure } from "./providers";
 
 const quota = (overrides: Partial<ProviderQuota> = {}): ProviderQuota => ({
   budgetId: "semana",
@@ -16,18 +11,6 @@ const quota = (overrides: Partial<ProviderQuota> = {}): ProviderQuota => ({
   observedAt: null,
   source: null,
   ...overrides,
-});
-
-const provider = (id: string, enabled: boolean): Provider => ({
-  id,
-  name: id,
-  color: "#336699",
-  icon: "",
-  enabled,
-  verification: "verificado",
-  canEnable: true,
-  disabledReason: null,
-  quotas: [],
 });
 
 describe("quotaText", () => {
@@ -54,14 +37,6 @@ describe("observationText", () => {
         "UTC",
       ),
     ).toBe("observada el 2/12/26, 18:05 (cli)");
-  });
-});
-
-describe("replaceProvider", () => {
-  it("replaces only the updated provider and keeps the order", () => {
-    const list = [provider("a", true), provider("b", true)];
-    const updated = provider("b", false);
-    expect(replaceProvider(list, updated)).toEqual([list[0], updated]);
   });
 });
 

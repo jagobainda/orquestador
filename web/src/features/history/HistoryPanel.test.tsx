@@ -2,20 +2,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { AppContext } from "../../app/AppContext";
-import { initialAppState } from "../../app/runState";
+import { appContextStub } from "../../app/appContextStub";
 import { HistoryPanel, StatsTable } from "./HistoryPanel";
 
 describe("HistoryPanel", () => {
   it("renders the filters and a loading state before the first response", () => {
     const html = renderToStaticMarkup(
-      <AppContext
-        value={{
-          state: initialAppState,
-          selectProject: () => undefined,
-          openRun: () => undefined,
-          notifyError: () => undefined,
-        }}
-      >
+      <AppContext value={appContextStub()}>
         <HistoryPanel />
       </AppContext>,
     );
