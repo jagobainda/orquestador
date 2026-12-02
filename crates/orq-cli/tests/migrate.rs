@@ -1,1 +1,441 @@
+use std::collections::BTreeMap;
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
 
+use orq_engine::store::config::{DEFAULT_POLICY, DEFAULT_PROVIDERS};
+use orq_engine::store::legacy::History;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+const PROVIDER: &str = "proveedor";
+const MODEL: &str = "modelo";
+const BACKUP_NOTICE: &str = "datos anteriores guardados en ";
+
+struct Sandbox {
+    dir: TempDir,
+}
+
+impl Sandbox {
+    fn new() -> Self {
+        let sandbox = Self {
+            dir: tempfile::tempdir().unwrap(),
+        };
+        write_config(&sandbox.skill(), DEFAULT_PROVIDERS, DEFAULT_POLICY);
+        sandbox
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+
+    fn skill(&self) -> PathBuf {
+        self.path("skill")
+    }
+
+    fn installed_clone(&self, home: &str) -> PathBuf {
+        self.path("perfil")
+            .join(home)
+            .join("skills")
+            .join("orquestador")
+    }
+
+    fn legacy(&self) -> PathBuf {
+        self.path("local")
+            .join("orquestador")
+            .join("historico.sqlite3")
+    }
+
+    fn root(&self) -> PathBuf {
+        self.path("datos")
+    }
+
+    fn command(&self) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_orq"));
+        command.env_clear();
+        for key in ["SYSTEMROOT", "TEMP", "TMP"] {
+            if let Some(value) = env::var_os(key) {
+                command.env(key, value);
+            }
+        }
+        command
+            .env("ORQ_DATA_DIR", self.root())
+            .env("USERPROFILE", self.path("perfil"))
+            .env("HOME", self.path("perfil"))
+            .env("LOCALAPPDATA", self.path("local"));
+        command
+    }
+
+    fn migrate_from(&self, skill: &Path) -> Command {
+        let mut command = self.command();
+        command.arg("migrar").arg("--desde").arg(skill);
+        command
+    }
+
+    fn migrate(&self) -> Command {
+        self.migrate_from(&self.skill())
+    }
+
+    fn installed(&self) -> BTreeMap<String, Vec<u8>> {
+        ["proveedores.json", "politica.json", "historico.sqlite3"]
+            .into_iter()
+            .filter_map(|name| Some((name.to_owned(), fs::read(self.root().join(name)).ok()?)))
+            .collect()
+    }
+
+    fn root_marker(&self) -> Option<String> {
+        marker(&self.root().join("historico.sqlite3"))
+    }
+
+    fn backups(&self) -> usize {
+        fs::read_dir(self.root().join("backups"))
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .filter(|entry| entry.path().is_dir())
+                    .count()
+            })
+            .unwrap_or(0)
+    }
+}
+
+fn expect(mut command: Command, code: i32) -> Output {
+    let output = command.output().unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(code),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
+}
+
+fn succeed(command: Command) -> Value {
+    serde_json::from_slice(&expect(command, 0).stdout).unwrap()
+}
+
+fn fail(command: Command, code: i32) -> String {
+    String::from_utf8(expect(command, code).stderr).unwrap()
+}
+
+fn write_config(dir: &Path, providers: &str, policy: &str) {
+    fs::create_dir_all(dir).unwrap();
+    fs::write(dir.join("proveedores.json"), providers).unwrap();
+    fs::write(dir.join("politica.json"), policy).unwrap();
+}
+
+fn seed(path: &Path, reason: &str) {
+    History::open(path)
+        .unwrap()
+        .ban_model(PROVIDER, MODEL, "", Some(reason))
+        .unwrap();
+}
+
+fn marker(path: &Path) -> Option<String> {
+    History::open_read(path)
+        .unwrap()?
+        .ban_reason(PROVIDER, MODEL, "")
+        .unwrap()
+}
+
+fn listing(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+    fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let bytes = if entry.path().is_file() {
+                fs::read(entry.path()).unwrap()
+            } else {
+                Vec::new()
+            };
+            (name, bytes)
+        })
+        .collect()
+}
+
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    PathBuf::from(format!("{}{suffix}", path.display()))
+}
+
+fn compact(text: &str) -> String {
+    serde_json::to_string(&serde_json::from_str::<Value>(text).unwrap()).unwrap()
+}
+
+fn renamed_provider() -> String {
+    let mut providers: Value = serde_json::from_str(DEFAULT_PROVIDERS).unwrap();
+    providers["proveedores"][0]["nombre"] = json!("Otro nombre");
+    serde_json::to_string_pretty(&providers).unwrap()
+}
+
+#[test]
+fn clean_migration_installs_the_skill_configuration_and_the_legacy_history() {
+    let sandbox = Sandbox::new();
+    seed(&sandbox.legacy(), "legado");
+
+    let output = expect(sandbox.migrate(), 0);
+
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "{\n  \"ok\": true,\n  \"cambiado\": true,\n  \"avisos\": []\n}\n"
+    );
+    let installed = sandbox.installed();
+    assert_eq!(installed["proveedores.json"], DEFAULT_PROVIDERS.as_bytes());
+    assert_eq!(installed["politica.json"], DEFAULT_POLICY.as_bytes());
+    assert_eq!(sandbox.root_marker().as_deref(), Some("legado"));
+}
+
+#[test]
+fn repeated_migration_of_logically_equal_data_changes_nothing() {
+    let sandbox = Sandbox::new();
+    seed(&sandbox.legacy(), "legado");
+    succeed(sandbox.migrate());
+    let installed = sandbox.installed();
+    let backups = sandbox.backups();
+    write_config(
+        &sandbox.skill(),
+        &compact(DEFAULT_PROVIDERS),
+        &DEFAULT_POLICY.replace('\n', "\r\n"),
+    );
+
+    let result = succeed(sandbox.migrate());
+
+    assert_eq!(result, json!({"ok": true, "cambiado": false, "avisos": []}));
+    assert_eq!(sandbox.installed(), installed);
+    assert_eq!(sandbox.backups(), backups);
+}
+
+#[test]
+fn divergent_installed_clones_stop_before_installing() {
+    let sandbox = Sandbox::new();
+    seed(&sandbox.legacy(), "legado");
+    let claude = sandbox.installed_clone(".claude");
+    let agents = sandbox.installed_clone(".agents");
+    write_config(&claude, DEFAULT_PROVIDERS, DEFAULT_POLICY);
+    write_config(&agents, &renamed_provider(), DEFAULT_POLICY);
+
+    let stderr = fail(sandbox.migrate_from(&claude), 1);
+
+    for path in [&claude, &agents] {
+        let file = path.join("proveedores.json").display().to_string();
+        assert!(stderr.contains(&file), "{stderr}");
+    }
+    assert!(sandbox.installed().is_empty());
+}
+
+#[test]
+fn a_source_that_differs_from_an_installed_clone_stops_before_installing() {
+    let sandbox = Sandbox::new();
+    seed(&sandbox.legacy(), "legado");
+    let agents = sandbox.installed_clone(".agents");
+    write_config(&agents, &renamed_provider(), DEFAULT_POLICY);
+
+    let stderr = fail(sandbox.migrate(), 1);
+
+    for path in [sandbox.skill(), agents] {
+        let file = path.join("proveedores.json").display().to_string();
+        assert!(stderr.contains(&file), "{stderr}");
+    }
+    assert!(sandbox.installed().is_empty());
+}
+
+#[test]
+fn clones_that_differ_only_in_formatting_are_accepted() {
+    let sandbox = Sandbox::new();
+    seed(&sandbox.legacy(), "legado");
+    let claude = sandbox.installed_clone(".claude");
+    let crlf = DEFAULT_PROVIDERS.replace('\n', "\r\n");
+    write_config(&claude, &crlf, DEFAULT_POLICY);
+    write_config(
+        &sandbox.installed_clone(".agents"),
+        &compact(DEFAULT_PROVIDERS),
+        &compact(DEFAULT_POLICY),
+    );
+
+    let result = succeed(sandbox.migrate_from(&claude));
+
+    assert_eq!(result["cambiado"], true);
+    assert_eq!(sandbox.installed()["proveedores.json"], crlf.as_bytes());
+}
+
+#[test]
+fn skill_local_sqlite_copies_are_ignored_and_reported() {
+    let sandbox = Sandbox::new();
+    let copy = sandbox.skill().join("historico.sqlite3");
+    seed(&copy, "copia de la skill");
+    seed(&sandbox.legacy(), "legado");
+    let skill = listing(&sandbox.skill());
+
+    let result = succeed(sandbox.migrate());
+
+    assert_eq!(
+        result["avisos"],
+        json!([format!(
+            "se ignora la copia SQLite de la skill {}; el histórico se toma de {}",
+            copy.display(),
+            sandbox.legacy().display()
+        )])
+    );
+    assert_eq!(sandbox.root_marker().as_deref(), Some("legado"));
+    assert_eq!(listing(&sandbox.skill()), skill);
+}
+
+#[test]
+fn history_source_precedence_is_flag_then_environment_then_local_data() {
+    let sandbox = Sandbox::new();
+    let flag = sandbox.path("bandera.sqlite3");
+    let environment = sandbox.path("entorno.sqlite3");
+    seed(&flag, "bandera");
+    seed(&environment, "entorno");
+    seed(&sandbox.legacy(), "legado");
+
+    let mut command = sandbox.migrate();
+    command
+        .arg("--historico")
+        .arg(&flag)
+        .env("ORQUESTADOR_HISTORICO", &environment);
+    succeed(command);
+    assert_eq!(sandbox.root_marker().as_deref(), Some("bandera"));
+
+    let mut command = sandbox.migrate();
+    command
+        .arg("--sobrescribir")
+        .env("ORQUESTADOR_HISTORICO", &environment);
+    succeed(command);
+    assert_eq!(sandbox.root_marker().as_deref(), Some("entorno"));
+
+    let mut command = sandbox.migrate();
+    command.arg("--sobrescribir");
+    succeed(command);
+    assert_eq!(sandbox.root_marker().as_deref(), Some("legado"));
+}
+
+#[test]
+fn a_wal_source_is_snapshotted_without_creating_files_beside_it() {
+    let sandbox = Sandbox::new();
+    let live = sandbox.path("vivo").join("historico.sqlite3");
+    let mut history = History::open(&live).unwrap();
+    history
+        .ban_model(PROVIDER, MODEL, "", Some("solo en el wal"))
+        .unwrap();
+    let legacy_dir = sandbox.legacy().parent().unwrap().to_path_buf();
+    fs::create_dir_all(&legacy_dir).unwrap();
+    for suffix in ["", "-wal"] {
+        fs::write(
+            with_suffix(&sandbox.legacy(), suffix),
+            fs::read(with_suffix(&live, suffix)).unwrap(),
+        )
+        .unwrap();
+    }
+    drop(history);
+    let before = listing(&legacy_dir);
+    assert_eq!(
+        before.keys().collect::<Vec<_>>(),
+        ["historico.sqlite3", "historico.sqlite3-wal"]
+    );
+    assert!(!before["historico.sqlite3-wal"].is_empty());
+
+    succeed(sandbox.migrate());
+
+    assert_eq!(listing(&legacy_dir), before);
+    assert_eq!(sandbox.root_marker().as_deref(), Some("solo en el wal"));
+}
+
+#[test]
+fn differing_existing_data_require_overwrite_and_keep_a_backup() {
+    let sandbox = Sandbox::new();
+    seed(&sandbox.legacy(), "primero");
+    succeed(sandbox.migrate());
+    fs::remove_file(sandbox.legacy()).unwrap();
+    seed(&sandbox.legacy(), "segundo");
+    let installed = sandbox.installed();
+
+    let stderr = fail(sandbox.migrate(), 1);
+
+    assert!(stderr.contains("--sobrescribir"), "{stderr}");
+    assert_eq!(sandbox.installed(), installed);
+
+    let mut command = sandbox.migrate();
+    command.arg("--sobrescribir");
+    let result = succeed(command);
+
+    assert_eq!(result["cambiado"], true);
+    let notice = result["avisos"][0].as_str().unwrap();
+    let backup = PathBuf::from(notice.strip_prefix(BACKUP_NOTICE).unwrap());
+    assert_eq!(
+        marker(&backup.join("historico.sqlite3")).as_deref(),
+        Some("primero")
+    );
+    assert_eq!(
+        fs::read(backup.join("proveedores.json")).unwrap(),
+        DEFAULT_PROVIDERS.as_bytes()
+    );
+    assert_eq!(sandbox.root_marker().as_deref(), Some("segundo"));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_source_held_open_by_a_writer_fails_visibly() {
+    let sandbox = Sandbox::new();
+    seed(&sandbox.legacy(), "legado");
+    let writer = History::open(&sandbox.legacy()).unwrap();
+
+    let stderr = fail(sandbox.migrate(), 1);
+
+    drop(writer);
+    assert!(
+        stderr.contains("no se puede copiar con seguridad el histórico"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(&sandbox.legacy().display().to_string()),
+        "{stderr}"
+    );
+    assert!(sandbox.installed().is_empty());
+}
+
+#[test]
+fn a_missing_history_source_fails_without_installing() {
+    let sandbox = Sandbox::new();
+
+    let stderr = fail(sandbox.migrate(), 1);
+
+    assert!(
+        stderr.contains(&sandbox.legacy().display().to_string()),
+        "{stderr}"
+    );
+    assert!(sandbox.installed().is_empty());
+}
+
+#[test]
+fn an_invalid_skill_configuration_is_rejected() {
+    let sandbox = Sandbox::new();
+    seed(&sandbox.legacy(), "legado");
+    write_config(&sandbox.skill(), "{}", DEFAULT_POLICY);
+
+    fail(sandbox.migrate(), 2);
+
+    assert!(sandbox.installed().is_empty());
+}
+
+#[test]
+fn path_overrides_are_incompatible_with_migration() {
+    let sandbox = Sandbox::new();
+    seed(&sandbox.legacy(), "legado");
+    for flag in ["--config", "--politica", "--db"] {
+        let mut command = sandbox.command();
+        command
+            .arg(flag)
+            .arg(sandbox.path("otro"))
+            .arg("migrar")
+            .arg("--desde")
+            .arg(sandbox.skill());
+
+        let stderr = fail(command, 2);
+
+        assert!(stderr.contains("migrar no admite"), "{stderr}");
+    }
+    assert!(sandbox.installed().is_empty());
+}

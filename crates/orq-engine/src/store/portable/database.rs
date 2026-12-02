@@ -31,7 +31,7 @@ SELECT 'key', i.name, k.seqno, k.cid, k.name, k.\"desc\", k.coll, k.key
 ORDER BY 1, 2, 3, 4, 5, 6, 7, 8
 ";
 
-pub(super) fn snapshot(source: &Path, destination: &Path) -> Result<(), PortableError> {
+pub(crate) fn snapshot(source: &Path, destination: &Path) -> Result<(), PortableError> {
     let target = destination
         .to_str()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "ruta no UTF-8"))?;
@@ -44,7 +44,7 @@ pub(super) fn snapshot(source: &Path, destination: &Path) -> Result<(), Portable
     Ok(())
 }
 
-pub(super) fn inspect(path: &Path) -> Result<i64, PortableError> {
+pub(crate) fn inspect(path: &Path) -> Result<i64, PortableError> {
     untrusted(path, |conn| {
         let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
         if !(1..=SCHEMA_VERSION).contains(&version) {

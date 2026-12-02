@@ -1,5 +1,5 @@
 mod archive;
-mod database;
+pub(crate) mod database;
 mod replace;
 
 use std::fs::{self, File};
@@ -153,7 +153,7 @@ pub fn commit_import(
     replace::replace_files(root, &staged.files(), Some(&staged.digests))
 }
 
-fn check_config(
+pub(crate) fn check_config(
     providers: &str,
     policy: &str,
     registry: &ValidationRegistry<'_>,
