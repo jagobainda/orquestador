@@ -137,10 +137,13 @@ fn read_snapshot(
     }) else {
         return Ok(None);
     };
-    Ok(context
-        .registry
-        .find_or_generic(&integration.adaptador)
-        .quota(integration, io)?)
+    let adapter = context.registry.find_or_generic(&integration.adaptador);
+    Ok(adapter.quota(integration, io)?.map(|mut snapshot| {
+        if snapshot.provider == adapter.descriptor().id {
+            snapshot.provider = provider.id.clone();
+        }
+        snapshot
+    }))
 }
 
 fn assign(context: &CommandContext, snapshot: &QuotaSnapshot) -> Result<Reading, CommandError> {
