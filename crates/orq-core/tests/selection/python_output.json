@@ -1,0 +1,131 @@
+[
+  {
+    "tarea": "T",
+    "accion": "delegar",
+    "elegido": {
+      "proveedor": "codex",
+      "modelo": "gpt-6.1-sol",
+      "alias": null,
+      "version": "6.1",
+      "esfuerzo": "high",
+      "adaptador": "codex-cli",
+      "gama": "premium",
+      "sin_sandbox": false
+    },
+    "exploracion": false,
+    "confianza": "baja",
+    "requiere_autorizacion_usuario": true,
+    "autorizacion_pendiente": {
+      "proveedor": "codex",
+      "modelo": "gpt-6.1-sol",
+      "version": "6.1",
+      "esfuerzo": "high",
+      "tarea_id": "T",
+      "proposito": "implementacion (implementacion): revisar módulo",
+      "pregunta_sugerida": "Voy a utilizar codex/gpt-6.1-sol (esfuerzo high) para implementacion (implementacion): revisar módulo. Este modelo aún no está registrado en la base de datos interna de la skill. ¿Me autorizas a empezar a probarlo? (Solo se pregunta esta primera vez.)",
+      "opciones": [
+        {
+          "id": "autorizar",
+          "etiqueta": "Autorizar y empezar a probarlo (solo esta primera vez)"
+        },
+        {
+          "id": "banear",
+          "etiqueta": "Banear este modelo permanentemente (no volver a usarlo para nada)"
+        },
+        {
+          "id": "rechazar_esta_vez",
+          "etiqueta": "No usarlo en esta tarea (elegir otra alternativa sin banear)"
+        }
+      ]
+    },
+    "motivo": "sin evidencia suficiente (0 tareas; mínimo 5 para criticidad media): política conservadora por gama configurada (premium)",
+    "limitaciones": [
+      "ID no comprobado en esta sesión: verificar antes de lanzar"
+    ],
+    "candidatos": [
+      {
+        "ref": "claude/claude-opus-5-5",
+        "clase": null,
+        "gama": "premium",
+        "media": 0.5,
+        "lcb": 0.025,
+        "n_eff": 0.0,
+        "tareas": 0,
+        "fiabilidad": null,
+        "fallos_operativos": 0,
+        "excluido": "cuota en reserva: claude-suscripcion: reserva (14 % restante, reserva 15 %)",
+        "limitaciones": [
+          "ID no comprobado en esta sesión: verificar antes de lanzar"
+        ],
+        "sin_sandbox": null,
+        "cuota": "reserva"
+      },
+      {
+        "ref": "codex/gpt-6.1-sol",
+        "clase": 1,
+        "gama": "premium",
+        "media": 0.5,
+        "lcb": 0.025,
+        "n_eff": 0.0,
+        "tareas": 0,
+        "fiabilidad": null,
+        "fallos_operativos": 0,
+        "excluido": null,
+        "limitaciones": [
+          "ID no comprobado en esta sesión: verificar antes de lanzar"
+        ],
+        "sin_sandbox": null,
+        "cuota": "normal"
+      }
+    ],
+    "explicacion": "Tarea: T (implementacion, complejidad 3, criticidad media).\nSeleccionado: codex/gpt-6.1-sol con esfuerzo high.\nMotivo: sin evidencia suficiente (0 tareas; mínimo 5 para criticidad media): política conservadora por gama configurada (premium).\nConfianza: baja: sin evidencia suficiente (0 tareas evaluadas).\nAutorización requerida: modelo no registrado aún en la BD interna; preguntar al usuario con AskUserQuestion/ask_question (o equivalente) antes de lanzar, ofreciendo autorizar, banear permanentemente o descartar solo esta vez."
+  },
+  {
+    "tarea": "T",
+    "accion": "esperar_o_resolver_directamente",
+    "elegido": null,
+    "exploracion": false,
+    "confianza": null,
+    "requiere_autorizacion_usuario": false,
+    "autorizacion_pendiente": null,
+    "motivo": "ningún candidato cumple capacidades, calidad mínima y cuota; secuenciar, esperar reset o resolver directamente",
+    "limitaciones": [],
+    "candidatos": [
+      {
+        "ref": "claude/claude-opus-5-5",
+        "clase": null,
+        "gama": "premium",
+        "media": 0.5,
+        "lcb": 0.025,
+        "n_eff": 0.0,
+        "tareas": 0,
+        "fiabilidad": null,
+        "fallos_operativos": 0,
+        "excluido": "cuota en reserva: claude-suscripcion: reserva (14 % restante, reserva 15 %)",
+        "limitaciones": [
+          "ID no comprobado en esta sesión: verificar antes de lanzar"
+        ],
+        "sin_sandbox": null,
+        "cuota": "reserva"
+      },
+      {
+        "ref": "codex/gpt-6.1-sol",
+        "clase": null,
+        "gama": "premium",
+        "media": 0.5,
+        "lcb": 0.025,
+        "n_eff": 0.0,
+        "tareas": 0,
+        "fiabilidad": null,
+        "fallos_operativos": 0,
+        "excluido": "cuota en reserva: codex-suscripcion: reserva (5 % restante, reserva 10 %)",
+        "limitaciones": [
+          "ID no comprobado en esta sesión: verificar antes de lanzar"
+        ],
+        "sin_sandbox": null,
+        "cuota": "reserva"
+      }
+    ],
+    "explicacion": "Tarea: T.\nSin selección: ningún candidato cumple capacidades, calidad mínima y cuota; secuenciar, esperar reset o resolver directamente."
+  }
+]
