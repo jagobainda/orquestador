@@ -1,0 +1,98 @@
+# Selección, exploración y escalado
+
+Implementación: `orq seleccionar`. Umbrales: `politica.json` de la carpeta de datos. Todo es determinista dado el histórico, la tarea y `capacidad.json`.
+
+## Descripción de la tarea
+
+```json
+{"id": "P2", "rol": "implementacion", "categorias": ["refactorizacion", "backend"],
+ "subcategoria": null, "complejidad": 3, "criticidad": "media", "verificable": true, "reversible": true}
+```
+
+- `rol`: `exploracion`, `implementacion`, `integracion` o `revision`.
+- `categorias`: una o varias de la taxonomía de `politica.json` (arquitectura, implementación, debugging, refactorización, testing, seguridad, rendimiento, integración de APIs, bases de datos, investigación, documentación, DevOps, revisión). Se amplía editando ese archivo.
+- `complejidad` 1-5: 1 búsqueda o cambio mecánico; 3 cambio con varias piezas; 5 diseño o depuración difícil con alto acoplamiento.
+- `criticidad`: impacto si sale mal. `alta`/`critica` para autenticación, datos, seguridad, migraciones, integraciones complejas o revisión final de piezas delicadas.
+- `verificable` y `reversible` habilitan la exploración.
+- Atributos opcionales de requisitos/duración:
+  - `requiere_build` (`bool`): exige `escritura_comandos` en el adaptador (igual que `rol: integracion`).
+  - `requiere_escritura_comandos` (`bool`): exige `escritura_comandos` en el adaptador (p. ej. scripts que escriben evidencias).
+  - `requiere_red` (`bool`): exige `red: true` en el adaptador (excluye sandboxes sin red como Codex `workspace-write` o Antigravity).
+  - `sin_sandbox_autorizado` (`bool`, o `seleccionar --sin-sandbox-autorizado`): el usuario autorizó lanzar sin sandbox; los requisitos anteriores dejan de excluir por el sandbox, el candidato sale con `sin_sandbox: true` y se lanza con `orq lanzar --sin-sandbox-autorizado` (nunca en solo lectura).
+  - `duracion` (`corta` | `media` | `larga`): interactúa con presupuestos `perfil: "breve"` (`corta` permite incluso tareas complejas/difíciles en presupuesto breve; `larga` las excluye).
+
+## Puntuación de una muestra
+
+Cada asignación evaluada produce una puntuación 0-1 con la evaluación de **mayor autoridad**: `usuario` > `objetiva` (pruebas, build, audit, comparación de capturas) > `revision` (hallazgos de un revisor independiente) > `orquestador`. La autoevaluación del trabajador no se registra. La puntuación combina resultado (éxito 1, parcial 0,5, fallo 0), calidad, cumplimiento de requisitos e instrucciones y proporción de pruebas superadas, y resta correcciones e intervenciones humanas. Un fallo queda limitado a 0,2.
+
+Si las fuentes se contradicen (una dice éxito y otra fallo, o el usuario discrepa), gana la de mayor autoridad y la muestra pesa la mitad (`factor_contradiccion`).
+
+Los reintentos de una misma tarea con el mismo modelo forman **una sola muestra**: cuenta el último resultado evaluado menos 0,1 por intento adicional. Los fallos de infraestructura, permisos, cuota o integración (`penaliza: false`) no entran en la calidad; se cuentan aparte como `fallos_operativos`.
+
+## Perfil por modelo
+
+Beta(1,1) actualizada con puntuaciones fraccionarias. Peso de cada muestra = solape de categorías × peso de la fuente × confianza × recencia (semivida `semivida_dias`) × contradicción.
+
+Complejidad: un éxito en una tarea más simple que la pedida pesa `descuento_complejidad`^diferencia; un fallo en una más difícil, también. Diez tareas triviales no equivalen a diez complejas.
+
+Se informa: tareas, peso efectivo `n_eff`, media, cota inferior unilateral al 95 % (`lcb`), fiabilidad (cumplimiento de instrucciones), duración mediana y consumo de cuota observado por presupuesto.
+
+**Versiones:** las estadísticas se separan por `(proveedor, modelo, versión)`. Los datos de otras versiones de la misma `familia` aparecen solo como «referencia provisional» en el motivo y nunca cuentan como evidencia de la versión nueva.
+
+## Etapas
+
+1. **Filtros duros.** Modelo no baneado por el usuario en `historico.sqlite3` (`autorizaciones_modelos`); no descartado con `--excluir` (repetible o separado por comas) para esta tarea; no prohibido por `modelos_prohibidos` (decisión del usuario: nunca highspeed ni versiones antiguas); proveedor y modelo habilitados; adaptador verificado; integración usable desde el orquestador (`solo_desde`); rol admitido; escritura para implementar o integrar; `escritura_comandos` si es `integracion`, `requiere_build` o `requiere_escritura_comandos`; `red` si `requiere_red`; solo lectura `forzada` o `parcial` para revisar o explorar; esfuerzo resoluble sin rebaja; modelo no marcado `no_disponible`; cuota no agotada ni en reserva; perfil de presupuesto (`perfil: "breve"` solo acepta tareas `duracion: "corta"`, `revision`/`exploracion` o `implementacion` de complejidad ≤ 2, nunca `duracion: "larga"` ni pistas largas); concurrencia de presupuesto (`max_en_vuelo`, 1 para `breve`) y de proveedor libre. Con cuota en presión o desconocida, una sola tarea en vuelo en ese proveedor.
+2. **Clases de calidad** con `min_muestras` y `calidad_minima` de la criticidad:
+   - 0, *demostrada*: `n_eff ≥ min_muestras` y `lcb ≥ calidad_minima`.
+   - 2, *demostrada insuficiente*: `n_eff ≥ min_muestras` y media < `calidad_minima`. Se excluye aunque tenga mucha cuota.
+   - 1, *sin evidencia suficiente o no concluyente*: solo es elegible si su gama alcanza `gama_minima_sin_evidencia` de la criticidad (premium salvo en criticidad baja).
+3. **Referencia y equivalencia.** Si hay clase 0, la referencia es la de mayor `lcb` y son equivalentes las de clase 0 cuya media y `lcb` quedan dentro de `margen_equivalencia` (0 en críticas: solo empates). Sin clase 0, la referencia es la clase 1 de mayor gama (y después hipótesis favorables) y son equivalentes las de la misma gama: equivale a la política anterior de usar modelos equivalentes al orquestador.
+4. **Desempate entre equivalentes**, en orden: independencia respecto a `--autores` (en revisión, preferir otro modelo y otro proveedor); estado de cuota (`normal` > `presión` > `desconocido`); garantía de solo lectura en revisión; fiabilidad si difiere más que el margen; etiqueta de confianza; consumo observado en el mismo presupuesto; gama más eficiente (estimación, no medida); holgura sobre la reserva; duración observada; orden de configuración.
+
+Una lectura de cuota abundante no puede rescatar a un modelo excluido en las etapas 1-2 ni a uno no equivalente en la 3.
+
+### Primera prueba de un modelo y baneos
+
+Si el candidato elegido no aparece aún en `historico.sqlite3` (ni en `autorizaciones_modelos` como `autorizado` ni en `asignaciones` para esa `(proveedor, modelo, versión)`), `seleccionar` devuelve `requiere_autorizacion_usuario: true` y `autorizacion_pendiente` con la pregunta sugerida y tres opciones (`autorizar`, `banear`, `rechazar_esta_vez`). El orquestador debe consultar al usuario con `AskUserQuestion`/`ask_question` (o equivalente) **antes de lanzar**:
+
+- `autorizar` → `orq modelo autorizar --proveedor <p> --modelo <m>` registra la versión y evita volver a pedir la autorización de primera prueba en usos posteriores.
+- `banear` → `orq modelo banear --proveedor <p> --modelo <m>` bloquea el modelo permanentemente en todas sus versiones (etapa 1, `orq comando`, `orq lanzar` y `registrar asignacion`).
+- `rechazar_esta_vez` → re-ejecuta `orq seleccionar --excluir <proveedor>/<modelo>` sin banearlo.
+
+Para autorizar en lote al principio de una ejecución con histórico vacío, `orq modelo pendientes --capacidad <capacidad.json> [--criticidad baja|media|alta|critica]` devuelve todos los candidatos plausibles aún sin autorizar ni banear.
+
+Fable, Astra y Carbon quedan fuera de esa consulta al usuario en lote. El orquestador aplica la [confirmación por lanzamiento](../SKILL.md#confirmación-por-lanzamiento-para-fable-astra-y-carbon) en cada uso, aunque `requiere_autorizacion_usuario` sea `false`.
+
+### Arranque sin histórico
+
+Sin muestras, todos son clase 1: se elige la gama más alta disponible y se desempata por cuota. No se inventan rankings ni especialidades. `hipotesis` en un modelo (`{"documentacion": "favorable"}`) solo desempata dentro de la misma gama, y la confianza sigue siendo «baja».
+
+### Confianza
+
+- `baja`: clase 1 (sin evidencia suficiente).
+- `media`: clase 0 con `n_eff` menor que el doble del mínimo.
+- `alta`: clase 0 con `n_eff` al menos el doble del mínimo.
+
+## Exploración controlada
+
+Solo si está habilitada, la tarea es de una criticidad listada en `exploracion.criticidades` (por defecto solo baja), es verificable y reversible, no viene de un fallo y la fracción de exploraciones de la ejecución no supera `fraccion_max` contando esta. Se elige el candidato de clase 1 con menos evidencia, cuota normal y fuera del conjunto equivalente. `--sin-exploracion` la desactiva; nunca es obligatoria.
+
+Comparar dos agentes sobre la misma tarea es una decisión explícita del orquestador, no automática: solo con cuota holgada, en worktrees o copias aisladas, sin que ambos escriban los mismos archivos, y registrando cada ejecución como asignación propia. Lo integrado es la versión elegida tras revisarlas.
+
+## Corrección y escalado
+
+| Causa | Penaliza | Acción por defecto |
+| --- | --- | --- |
+| `infraestructura` (CLI caído, red, proceso colgado, Chrome huérfano) | No | Corregir entorno y reintentar el mismo modelo |
+| `permisos` (herramienta denegada, sandbox) | No | Ajustar por mecanismos autorizados; nunca ampliar por cuenta propia |
+| `cuota` (rechazo o aviso de límite) | No | Otro presupuesto o esperar reset |
+| `integracion` (piezas incompatibles por contrato) | No | Revisar contratos y briefs |
+| `comprension` (malinterpretó el encargo) | Sí | Una vez más al mismo trabajador con contexto adicional |
+| `implementacion` (errores corregibles) | Sí | Una corrección acotada al mismo trabajador |
+| `capacidad` (no alcanza el nivel requerido) | Sí | Escalar a gama no inferior o calidad demostrada superior, también entre proveedores |
+
+Tras `max_reintentos_mismo_modelo` correcciones penalizables se escala. Con `max_intentos_tarea` intentos en total la acción es `detener`. Si el orquestador atribuye mal una causa (por ejemplo, el integrador falló por capacidad y no por contrato), corrige la causa en el cierre antes de evaluar.
+
+## Coste efectivo de delegación
+
+Solo se usa entre equivalentes. Métricas observadas: duración, delta de cuota medido en el mismo presupuesto antes y después (`observado: true`), correcciones y reintentos (ya penalizan la calidad). Estimaciones: gama como indicador de coste relativo dentro de un presupuesto. No se convierten porcentajes de cuota, tokens y dinero entre sí ni se comparan porcentajes de presupuestos distintos. El coste de preparar brief, supervisar, revisar e integrar justifica no delegar microtareas.
