@@ -160,12 +160,26 @@ fn remember(context: &mut TranscriptContext, key: String, value: &str) {
     }
 }
 
+fn link(context: &mut TranscriptContext, call: &str, task: &str) {
+    remember(context, key("task", call), task);
+    let spawning_call = key("agent", task);
+    if !context.correlation.contains_key(&spawning_call) {
+        remember(context, spawning_call, call);
+    }
+}
+
 fn child(task: Option<&str>, call: Option<&str>, context: &TranscriptContext) -> Option<Child> {
-    let linked = |kind| call.and_then(|call| context.correlation.get(&key(kind, call)).cloned());
+    let call = call
+        .map(str::to_owned)
+        .or_else(|| task.and_then(|task| context.correlation.get(&key("agent", task)).cloned()));
+    let linked = |kind| {
+        call.as_ref()
+            .and_then(|call| context.correlation.get(&key(kind, call)).cloned())
+    };
     let task = task
         .map(str::to_owned)
         .or_else(|| linked("task"))
-        .or_else(|| call.map(str::to_owned))?;
+        .or_else(|| call.clone())?;
     let agent_id = format!("task:{task}");
     (agent_id != context.agent_id).then(|| Child {
         agent_id,
@@ -224,7 +238,7 @@ fn tool_result(entry: &Value, block: &Value, context: &mut TranscriptContext) ->
         .into_iter()
         .find_map(|launch| launch["agentId"].as_str())
     {
-        remember(context, key("task", call_id), task);
+        link(context, call_id, task);
     }
     Some(EventBody::ToolResult(ToolResult {
         call_id: bounded_text(call_id, TEXT_LIMIT),
@@ -328,12 +342,16 @@ pub(super) fn normalize(
             (entry["task_id"].as_str(), entry["tool_use_id"].as_str())
         }
         _ => (
-            entry["agent_id"].as_str().or(entry["agentId"].as_str()),
+            record
+                .source
+                .strip_prefix("subagent:")
+                .or(entry["agent_id"].as_str())
+                .or(entry["agentId"].as_str()),
             entry["parent_tool_use_id"].as_str(),
         ),
     };
     if let (Some(task), Some(call)) = (task, call) {
-        remember(context, key("task", call), task);
+        link(context, call, task);
     }
     let child = child(task, call, context);
     let caller = child

@@ -1,8 +1,12 @@
+use std::path::{Path, PathBuf};
+
 use orq_core::event::{
     EventBody, INPUT_SUMMARY_LIMIT, Message, ResultOutcome, ResultScope, Speaker, Status,
     StatusState, TEXT_LIMIT, ToolResult, ToolUse, TurnResult,
 };
+use rusqlite::{Connection, OpenFlags};
 use serde_json::{Map, Value, json};
+use uuid::Uuid;
 
 use super::truthy;
 use crate::providers::{
@@ -12,6 +16,8 @@ use crate::providers::{
 
 const STDOUT_LIMIT: u64 = 64 << 20;
 const CORRELATION_LIMIT: usize = 4096;
+const UNREDACTED_TEXT_LIMIT: usize = 2 * TEXT_LIMIT;
+const CONVERSATIONS_DIR: [&str; 3] = [".gemini", "antigravity-cli", "conversations"];
 const TOKEN_KEYS: [(&str, &str); 5] = [
     ("entrada", "input_tokens"),
     ("salida", "output_tokens"),
@@ -110,6 +116,50 @@ pub(super) fn sources(run: &ObservedRun) -> Vec<TranscriptSource> {
     }]
 }
 
+pub fn conversation_source(run: &ObservedRun, io: &ProviderIo) -> Option<TranscriptSource> {
+    let conversation = Uuid::parse_str(run.session_id.as_deref()?).ok()?;
+    let path = io
+        .environment
+        .home()
+        .filter(|home| home.is_absolute())?
+        .join(CONVERSATIONS_DIR.iter().collect::<PathBuf>())
+        .join(format!("{conversation}.db"));
+    records_conversation(&path, conversation).then(|| TranscriptSource {
+        identity: "conversation".into(),
+        priority: 1,
+        location: TranscriptLocation::VendorLookup(path),
+    })
+}
+
+fn immutable_read_only_uri(path: &Path) -> Option<String> {
+    let path = path
+        .to_str()?
+        .replace('\\', "/")
+        .replace('%', "%25")
+        .replace('?', "%3f")
+        .replace('#', "%23");
+    let root = if path.starts_with('/') { "" } else { "/" };
+    Some(format!("file:{root}{path}?mode=ro&immutable=1"))
+}
+
+fn records_conversation(path: &Path, conversation: Uuid) -> bool {
+    let Some(uri) = immutable_read_only_uri(path) else {
+        return false;
+    };
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
+        | OpenFlags::SQLITE_OPEN_URI
+        | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    Connection::open_with_flags(uri, flags)
+        .and_then(|database| {
+            database.query_row(
+                "SELECT count(*) FROM trajectory_meta WHERE cascade_id = ?1",
+                [conversation.to_string()],
+                |row| row.get::<_, i64>(0),
+            )
+        })
+        .is_ok_and(|matches| matches == 1)
+}
+
 fn text(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
@@ -188,7 +238,7 @@ fn step_text(
     }
     let mut text = context.correlation.remove(&id).unwrap_or_default();
     text.push_str(delta.unwrap_or_default());
-    text.truncate(text.floor_char_boundary(TEXT_LIMIT));
+    text.truncate(text.floor_char_boundary(UNREDACTED_TEXT_LIMIT));
     let body = message(&text, !done);
     if !done && context.correlation.len() < CORRELATION_LIMIT {
         context.correlation.insert(id.clone(), text);

@@ -17,6 +17,7 @@ const STDOUT_LIMIT: u64 = 64 << 20;
 const LINE_LIMIT: u64 = 16 << 20;
 const ROLLOUTS_PER_DAY: usize = 2;
 const THREAD: &str = "thread";
+const LIVE_SOURCE: &str = "live_source";
 
 type Bodies = Vec<(String, EventBody)>;
 
@@ -303,6 +304,23 @@ fn remember_thread(context: &mut TranscriptContext, thread: Option<Uuid>) {
     }
 }
 
+fn shadowed_by_live_source(record: &TranscriptRecord, context: &TranscriptContext) -> bool {
+    context
+        .correlation
+        .get(LIVE_SOURCE)
+        .is_some_and(|live| *live != record.source)
+}
+
+fn provisional(body: &EventBody) -> bool {
+    matches!(
+        body,
+        EventBody::Message(Message {
+            provisional: true,
+            ..
+        })
+    )
+}
+
 fn key(record: &TranscriptRecord, context: &TranscriptContext, native: Option<String>) -> String {
     match (context.correlation.get(THREAD), native) {
         (Some(thread), Some(native)) => format!("{thread}:{native}"),
@@ -321,7 +339,13 @@ pub(super) fn normalize(
     let ordinal = entry["ordinal"].as_u64().map(|ordinal| ordinal.to_string());
     let bodies: Bodies = match entry["type"].as_str() {
         Some("thread.started") => {
-            remember_thread(context, thread_started(entry));
+            let thread = thread_started(entry);
+            if thread.is_some() {
+                context
+                    .correlation
+                    .insert(LIVE_SOURCE.into(), record.source.clone());
+            }
+            remember_thread(context, thread);
             let key = key(record, context, Some("thread.started".into()));
             vec![(key, status(StatusState::Running))]
         }
@@ -350,6 +374,9 @@ pub(super) fn normalize(
             );
             Vec::new()
         }
+        Some("response_item" | "event_msg") if shadowed_by_live_source(record, context) => {
+            Vec::new()
+        }
         Some("response_item") => response_item(payload, key(record, context, ordinal))
             .into_iter()
             .collect(),
@@ -366,7 +393,11 @@ pub(super) fn normalize(
     bodies
         .into_iter()
         .map(|(id, body)| ObservedEvent {
-            dedup_key: id.clone(),
+            dedup_key: if provisional(&body) {
+                format!("{}:{}", record.source, record.offset)
+            } else {
+                id.clone()
+            },
             event: context.event(id, timestamp, body),
         })
         .collect()

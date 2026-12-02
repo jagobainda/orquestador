@@ -1,0 +1,11 @@
+{"type":"metadata","protocol_version":"1.5","created_at":1767348000000,"min_protocol_version":"1.5"}
+{"type":"profile.bind","agentId":"main","modelAlias":"kimi-demo","profileName":"default","thinkingEffort":"high","agentsMdPaths":[],"activeToolNames":["Read"],"disallowedTools":[],"time":1767348000000}
+{"type":"turn.prompt","agentId":"main","input":[{"type":"text","text":"Lee src/main.rs"}],"origin":{"kind":"user"},"promptId":"prompt-demo-kimi","turnId":1,"time":1767348001000}
+{"type":"context.append_message","agentId":"main","message":{"role":"user","content":[{"type":"text","text":"Lee src/main.rs"}],"toolCalls":[]},"time":1767348001000}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"event-demo-2","turnId":"turn-demo-kimi","step":0},"time":1767348002000}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"tool.call","uuid":"event-demo-3","turnId":"turn-demo-kimi","step":0,"toolCallId":"call_demo_kimi","name":"Read","args":{"path":"src/main.rs"}},"time":1767348003000}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"tool.result","parentUuid":"event-demo-3","toolCallId":"call_demo_kimi","result":{"output":"fn main() {}","isError":false,"durationMs":40}},"time":1767348004000}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"content.part","uuid":"event-demo-7","turnId":"turn-demo-kimi","step":1,"part":{"type":"text","text":"Lectura terminada."}},"time":1767348007000}
+{"type":"usage.record","agentId":"main","model":"kimi-demo","usage":{"inputOther":12,"output":5,"inputCacheRead":0,"inputCacheCreation":0},"usageScope":"turn","time":1767348008000}
+{"type":"turn.ended","agentId":"main","turnId":1,"reason":"completed","durationMs":8000,"time":1767348009000}
+{"type":"prompt.completed","agentId":"main","promptId":"prompt-demo-kimi","reason":"completed","time":1767348010000}
