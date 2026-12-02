@@ -1,0 +1,12 @@
+[package]
+name = "orq-fake-cli"
+version = "0.1.0"
+edition = "2024"
+license = "UNLICENSED"
+publish = false
+
+[[bin]]
+name = "fake-worker"
+path = "src/main.rs"
+
+[workspace]

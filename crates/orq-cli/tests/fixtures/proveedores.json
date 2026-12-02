@@ -1,0 +1,60 @@
+{
+  "version_esquema": 1,
+  "presupuestos": {
+    "sim-plan": {
+      "proveedor": "sim",
+      "fuente_cuota": "manual",
+      "medidor": {},
+      "reserva_cierre_pct": 10,
+      "umbral_presion_pct": 30
+    }
+  },
+  "proveedores": [
+    {
+      "id": "sim",
+      "nombre": "Simulado",
+      "habilitado": true,
+      "estado_verificacion": "verificado",
+      "integraciones": [
+        {
+          "adaptador": "simulado",
+          "tipo": "simulado",
+          "ejecutable": "python",
+          "escritura": true,
+          "solo_lectura": "forzada"
+        }
+      ],
+      "orden_esfuerzos": ["bajo", "alto"],
+      "concurrencia_max": 2,
+      "timeouts_s": {
+        "exploracion": 60,
+        "implementacion": 60,
+        "integracion": 60,
+        "revision": 60
+      },
+      "modelo_predeterminado": "a",
+      "modelos": [
+        {
+          "id": "a",
+          "familia": "a",
+          "version": "1",
+          "gama": "premium",
+          "habilitado": true,
+          "esfuerzos": ["bajo", "alto"],
+          "esfuerzo": "alto",
+          "presupuestos": ["sim-plan"]
+        },
+        {
+          "id": "b",
+          "familia": "b",
+          "version": "1",
+          "gama": "premium",
+          "habilitado": true,
+          "esfuerzos": ["bajo", "alto"],
+          "esfuerzo": "alto",
+          "presupuestos": ["sim-plan"]
+        }
+      ]
+    }
+  ]
+}

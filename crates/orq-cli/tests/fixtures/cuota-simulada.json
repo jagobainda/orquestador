@@ -1,0 +1,14 @@
+{
+  "proveedor": "sim",
+  "fuente": "manual",
+  "hora": "2026-11-05T12:00:00+00:00",
+  "medidores": [
+    {
+      "id": "sim:5h",
+      "scope": "sim",
+      "restante_pct": 42,
+      "bloqueado": false
+    }
+  ],
+  "avisos": ["lectura simulada"]
+}
