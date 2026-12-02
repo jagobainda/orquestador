@@ -1,18 +1,20 @@
 use std::sync::{Arc, Mutex};
 
+use axum::Router;
 use axum::extract::{Query, Request, State};
 use axum::http::header::{
     CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN,
     REFERRER_POLICY, SET_COOKIE, UPGRADE, X_CONTENT_TYPE_OPTIONS,
 };
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
-use axum::middleware::Next;
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use cookie::{Cookie, SameSite};
 use serde::Deserialize;
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
+use crate::assets;
 use crate::error::ApiError;
 
 const UNAUTHENTICATED_PAGE: &str = "<!doctype html><html lang=\"es\"><head><meta charset=\"utf-8\"><title>Orquestador Desktop</title></head><body><p>Abre de nuevo el enlace de arranque.</p></body></html>";
@@ -117,6 +119,13 @@ impl Auth {
                 cookie.name() == self.cookie_name && secrets_equal(&self.credential, cookie.value())
             })
     }
+}
+
+pub fn router(api: Router, auth: Arc<Auth>) -> Router {
+    Router::new()
+        .nest("/api/v1", api)
+        .fallback(assets::serve)
+        .layer(middleware::from_fn_with_state(auth, guard))
 }
 
 pub async fn guard(State(auth): State<Arc<Auth>>, request: Request, next: Next) -> Response {

@@ -10,7 +10,7 @@ struct Assets;
 pub async fn serve(uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
     let path = if path.is_empty() { "index.html" } else { path };
-    match Assets::get(path).or_else(|| Assets::get("index.html")) {
+    match Assets::get(path) {
         Some(file) => (
             [(CONTENT_TYPE, file.metadata.mimetype().to_owned())],
             file.data,
