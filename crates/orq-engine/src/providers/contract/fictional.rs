@@ -119,6 +119,7 @@ impl ProviderAdapter for Fictional {
             env: Vec::new(),
             stdin: StdinKind::Brief,
             brief_by_file: false,
+            resources: Vec::new(),
         }))
     }
 

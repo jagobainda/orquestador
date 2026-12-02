@@ -1,26 +1,14 @@
 use std::fs;
 use std::io;
-use std::path::{Component, PathBuf};
 
+use crate::providers::ProviderResource;
 use crate::store::config::write_atomic;
 use crate::store::paths::DataRoot;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProviderResource {
-    pub path: PathBuf,
-    pub bytes: &'static [u8],
-}
 
 pub(super) fn materialize(root: &DataRoot, resources: &[ProviderResource]) -> io::Result<()> {
     let base = root.resources();
     for resource in resources {
-        let inside = resource.path.strip_prefix(&base).is_ok_and(|relative| {
-            relative.components().next().is_some()
-                && relative
-                    .components()
-                    .all(|component| matches!(component, Component::Normal(_)))
-        });
-        if !inside {
+        if !resource.is_inside(&base) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!(

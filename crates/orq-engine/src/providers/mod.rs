@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -365,6 +365,7 @@ pub struct LaunchRequest {
     pub report: Option<PathBuf>,
     pub brief_ref: Option<PathBuf>,
     pub briefs: Vec<PathBuf>,
+    pub resources_dir: PathBuf,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -391,6 +392,24 @@ pub struct ProcessSpec {
     pub env: Vec<(String, String)>,
     pub stdin: StdinKind,
     pub brief_by_file: bool,
+    pub resources: Vec<ProviderResource>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderResource {
+    pub path: PathBuf,
+    pub bytes: &'static [u8],
+}
+
+impl ProviderResource {
+    pub fn is_inside(&self, dir: &Path) -> bool {
+        self.path.strip_prefix(dir).is_ok_and(|relative| {
+            relative.components().next().is_some()
+                && relative
+                    .components()
+                    .all(|component| matches!(component, Component::Normal(_)))
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

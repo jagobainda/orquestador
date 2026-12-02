@@ -19,15 +19,14 @@ use orq_core::provider::{
 use orq_engine::providers::{
     AdapterError, Availability, CommandOutput, CommandRequest, CommandRunner, LaunchRequest,
     LaunchSpec, NativeSpec, ObservedEvent, ObservedRun, ProbeRequest, ProcessSession, ProcessSpec,
-    ProviderAdapter, ProviderIo, Registry, SessionMetadata, SessionRequest, StdinKind,
-    TranscriptContext, TranscriptRecord, WorkerExit, WorkerOutcome,
+    ProviderAdapter, ProviderIo, ProviderResource, Registry, SessionMetadata, SessionRequest,
+    StdinKind, TranscriptContext, TranscriptRecord, WorkerExit, WorkerOutcome,
 };
 use orq_engine::store::legacy::History;
 use orq_engine::store::paths::{DataRoot, PathEnv};
 use orq_engine::supervisor::process::pid_is_alive;
 use orq_engine::supervisor::worker::{
-    Assignment, HostedRun, LaunchError, LaunchOutcome, ProviderResource, WorkerLaunch, cancel,
-    launch,
+    Assignment, HostedRun, LaunchError, LaunchOutcome, WorkerLaunch, cancel, launch,
 };
 use regex::Regex;
 use serde_json::{Map, Value, json};
@@ -36,8 +35,11 @@ use uuid::Uuid;
 
 const WAIT: Duration = Duration::from_secs(15);
 const VOLATILE: [&str; 4] = ["inicio", "fin", "pid", "duracion_s"];
+const RESOURCE: &[u8] = "---\r\ntools: [Read, Glob]\r\n---\r\nñ\n".as_bytes();
 
-struct TestAdapter;
+struct TestAdapter {
+    resource: Option<PathBuf>,
+}
 
 const CLI: IntegrationDescriptor = IntegrationDescriptor {
     id: "prueba-cli",
@@ -74,7 +76,7 @@ static DESCRIPTOR: ProviderDescriptor = ProviderDescriptor {
     ],
 };
 
-static ADAPTERS: [&dyn ProviderAdapter; 1] = [&TestAdapter];
+static ADAPTERS: [&dyn ProviderAdapter; 1] = [&TestAdapter { resource: None }];
 static REGISTRY: Registry<'static> = Registry::new(&ADAPTERS);
 
 impl ProviderAdapter for TestAdapter {
@@ -137,6 +139,14 @@ impl ProviderAdapter for TestAdapter {
                 StdinKind::Brief
             },
             brief_by_file,
+            resources: self
+                .resource
+                .iter()
+                .map(|relative| ProviderResource {
+                    path: request.resources_dir.join(relative),
+                    bytes: RESOURCE,
+                })
+                .collect(),
         }))
     }
 
@@ -300,13 +310,13 @@ impl Case {
                 report: Some(self.report()),
                 brief_ref: None,
                 briefs: vec![self.brief("brief.md", brief)],
+                resources_dir: self.root.resources(),
             },
             meta: self.meta(),
             timeout_s: 30,
             assignment: None,
             data_root: &self.root,
             hosted: None,
-            resources: Vec::new(),
         }
     }
 
@@ -983,43 +993,35 @@ fn handoff_write_failure_warns_once_without_changing_meta() {
 #[test]
 fn provider_resources_are_materialized_byte_identical() {
     let case = Case::new();
-    let bytes: &'static [u8] = "---\r\ntools: [Read, Glob]\r\n---\r\nñ\n".as_bytes();
-    let path = case
-        .root
-        .resources()
-        .join("0.1.0")
-        .join("kimi")
-        .join("kimi-revisor.md");
+    let relative = Path::new("0.1.0").join("kimi").join("kimi-revisor.md");
+    let path = case.root.resources().join(&relative);
+    let adapter = TestAdapter {
+        resource: Some(relative),
+    };
     let integration = integration("prueba-cli");
-    for previous in [
-        None,
-        Some("antiguo"),
-        Some("---\r\ntools: [Read, Glob]\r\n---\r\nñ\n"),
-    ] {
+    for previous in [None, Some("antiguo".as_bytes()), Some(RESOURCE)] {
         if let Some(previous) = previous {
             fs::write(&path, previous).unwrap();
         }
         let mut worker = case.worker(&integration, "SALIDA=0");
-        worker.resources = vec![ProviderResource {
-            path: path.clone(),
-            bytes,
-        }];
+        worker.adapter = &adapter;
         assert!(launch(worker).unwrap().completed());
-        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(fs::read(&path).unwrap(), RESOURCE);
         assert_eq!(files(path.parent().unwrap()), std::slice::from_ref(&path));
     }
     fs::remove_file(case.meta()).unwrap();
     fs::remove_file(case.scratch.join("meta.stdout.log")).unwrap();
-    for outside in [
-        case.root.path().join("fuera.md"),
-        case.root.resources().join("..").join("fuera.md"),
-        case.root.resources(),
+    for (resources_dir, relative) in [
+        (case.root.path().to_path_buf(), PathBuf::from("fuera.md")),
+        (case.root.resources(), Path::new("..").join("fuera.md")),
+        (case.root.resources(), PathBuf::new()),
     ] {
+        let adapter = TestAdapter {
+            resource: Some(relative),
+        };
         let mut worker = case.worker(&integration, "SALIDA=0");
-        worker.resources = vec![ProviderResource {
-            path: outside.clone(),
-            bytes,
-        }];
+        worker.adapter = &adapter;
+        worker.request.resources_dir = resources_dir;
         let error = launch(worker).unwrap_err();
         assert!(
             matches!(&error, LaunchError::Io(error) if error.kind() == std::io::ErrorKind::InvalidInput),

@@ -16,7 +16,6 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 pub use handoff::{HostedRun, RUN_DIR_ENV, RUN_ID_ENV};
-pub use resources::ProviderResource;
 
 use self::handoff::{Handoff, LaunchRecord, Terminal, report_text};
 use self::legacy::{iso, now, path_text, read_briefs, suffixed, text_file, write_meta};
@@ -42,7 +41,6 @@ pub struct WorkerLaunch<'a> {
     pub assignment: Option<Assignment<'a>>,
     pub data_root: &'a DataRoot,
     pub hosted: Option<HostedRun>,
-    pub resources: Vec<ProviderResource>,
 }
 
 pub struct Assignment<'a> {
@@ -94,7 +92,6 @@ pub fn launch(launch: WorkerLaunch<'_>) -> Result<LaunchOutcome, LaunchError> {
         assignment,
         data_root,
         hosted,
-        resources,
     } = launch;
     let mut history = None;
     if let Some(assignment) = &assignment {
@@ -131,7 +128,7 @@ pub fn launch(launch: WorkerLaunch<'_>) -> Result<LaunchOutcome, LaunchError> {
     };
     let input = adapter.input(&spec, &brief)?;
     validate_argv(&executable, &process.args).map_err(rejected)?;
-    resources::materialize(data_root, &resources)?;
+    resources::materialize(data_root, &process.resources)?;
 
     let started = Instant::now();
     let deadline = started + Duration::from_secs(timeout_s.try_into().unwrap_or(0));

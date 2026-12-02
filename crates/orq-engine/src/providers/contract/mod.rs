@@ -329,6 +329,7 @@ pub fn launch_request(read_only: bool) -> LaunchRequest {
         report: Some(root.join("scratch").join("informe.md")),
         brief_ref: None,
         briefs: vec![root.join("scratch").join("brief.md")],
+        resources_dir: root.join("resources"),
     }
 }
 
@@ -339,6 +340,7 @@ pub fn process_spec(executable: &str) -> ProcessSpec {
         env: Vec::new(),
         stdin: StdinKind::Brief,
         brief_by_file: false,
+        resources: Vec::new(),
     }
 }
 
@@ -686,6 +688,18 @@ pub fn assert_process_launch(
             .chain(expected.env.iter().flat_map(|(key, value)| [key, value]))
             .all(|value| !value.contains('\0'))
     );
+    for resource in &expected.resources {
+        assert!(
+            resource.is_inside(&request.resources_dir),
+            "{}",
+            resource.path.display()
+        );
+        assert!(
+            !resource.path.exists(),
+            "{}: command no debe escribir recursos",
+            resource.path.display()
+        );
+    }
     let input = adapter
         .input(&spec, brief)
         .unwrap_or_else(|error| panic!("{}: {error}", integration.adaptador));
