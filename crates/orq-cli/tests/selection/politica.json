@@ -1,0 +1,61 @@
+{
+  "version_esquema": 1,
+  "_nota": "Política de prueba fija para scripts/tests: desacoplada de politica.json real.",
+  "taxonomia": {
+    "arquitectura": ["diseno", "contratos", "migracion"],
+    "implementacion": ["frontend", "backend", "cli", "scripts", "estilos"],
+    "debugging": [],
+    "refactorizacion": [],
+    "testing": ["unitario", "integracion", "e2e"],
+    "seguridad": [],
+    "rendimiento": [],
+    "integracion-apis": [],
+    "bases-de-datos": [],
+    "investigacion": ["exploracion-codigo", "documentacion-externa"],
+    "documentacion": [],
+    "devops": ["ci", "despliegue"],
+    "revision": ["codigo", "visual"]
+  },
+  "modelos_prohibidos": [
+    { "patron": "*highspeed*", "motivo": "decisión del usuario: nunca usar variantes highspeed" },
+    { "patron": "kimi/kimi-code/k3", "motivo": "decisión del usuario: versión antigua de Kimi" },
+    { "patron": "kimi/kimi-code/k3-256k", "motivo": "decisión del usuario: versión antigua de Kimi" },
+    { "patron": "kimi/kimi-code/kimi-for-coding*", "motivo": "decisión del usuario: versión antigua de Kimi" },
+    { "patron": "antigravity/gemini-3.7-flash*", "motivo": "decisión del usuario: versión antigua de Gemini Flash" },
+    { "patron": "antigravity/gemini-3.6-flash*", "motivo": "decisión del usuario: versión antigua de Gemini Flash" },
+    { "patron": "antigravity/gemini-3.1-pro*", "motivo": "decisión del usuario: versión antigua de Gemini Pro" },
+    { "patron": "antigravity/claude-*-4-6*", "motivo": "decisión del usuario: versión antigua de Claude" }
+  ],
+  "reserva_orquestador_pct": 15,
+  "cuota_caducidad_min": 30,
+  "seleccion": {
+    "min_muestras": { "baja": 3, "media": 5, "alta": 8, "critica": 12 },
+    "calidad_minima": { "baja": 0.5, "media": 0.6, "alta": 0.65, "critica": 0.7 },
+    "margen_equivalencia": { "baja": 0.08, "media": 0.05, "alta": 0.03, "critica": 0.0 },
+    "gama_minima_sin_evidencia": { "baja": "ligero", "media": "premium", "alta": "premium", "critica": "premium" },
+    "semivida_dias": 120,
+    "descuento_complejidad": 0.5,
+    "factor_contradiccion": 0.5,
+    "peso_fuente": { "usuario": 1.0, "objetiva": 1.0, "revision": 0.8, "orquestador": 0.5 }
+  },
+  "exploracion": {
+    "habilitada": true,
+    "criticidades": ["baja"],
+    "fraccion_max": 0.2,
+    "requiere_verificable": true,
+    "requiere_reversible": true
+  },
+  "escalado": {
+    "max_intentos_tarea": 3,
+    "max_reintentos_mismo_modelo": 1,
+    "causas": {
+      "infraestructura": { "penaliza": false, "accion": "reintentar_tras_corregir_entorno" },
+      "permisos": { "penaliza": false, "accion": "ajustar_permisos_autorizados" },
+      "cuota": { "penaliza": false, "accion": "cambiar_presupuesto_o_esperar" },
+      "integracion": { "penaliza": false, "accion": "revisar_contratos" },
+      "comprension": { "penaliza": true, "accion": "reintentar_con_contexto" },
+      "implementacion": { "penaliza": true, "accion": "correccion_mismo_trabajador" },
+      "capacidad": { "penaliza": true, "accion": "escalar" }
+    }
+  }
+}

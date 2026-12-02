@@ -1,0 +1,260 @@
+[
+  {
+    "nombre": "seleccionar_con_ejecucion_y_huerfana",
+    "codigo": 0,
+    "stdout": "{\n  \"tarea\": \"N1\",\n  \"accion\": \"delegar\",\n  \"elegido\": {\n    \"proveedor\": \"sim\",\n    \"modelo\": \"b\",\n    \"alias\": null,\n    \"version\": \"1\",\n    \"esfuerzo\": \"alto\",\n    \"adaptador\": \"simulado\",\n    \"gama\": \"premium\",\n    \"sin_sandbox\": false\n  },\n  \"exploracion\": false,\n  \"confianza\": \"baja\",\n  \"requiere_autorizacion_usuario\": false,\n  \"autorizacion_pendiente\": null,\n  \"motivo\": \"sin evidencia suficiente (2 tareas; mínimo 5 para criticidad media): política conservadora por gama configurada (premium); misma gama que sim/a, sim/c: desempate por independencia, cuota y coste\",\n  \"limitaciones\": [\n    \"ID no comprobado en esta sesión: verificar antes de lanzar\"\n  ],\n  \"candidatos\": [\n    {\n      \"ref\": \"sim/a\",\n      \"clase\": 1,\n      \"gama\": \"premium\",\n      \"media\": 0.674,\n      \"lcb\": 0.354,\n      \"n_eff\": 2.81,\n      \"tareas\": 5,\n      \"fiabilidad\": 0.8,\n      \"fallos_operativos\": 0,\n      \"excluido\": null,\n      \"limitaciones\": [],\n      \"sin_sandbox\": null,\n      \"cuota\": \"normal\"\n    },\n    {\n      \"ref\": \"sim/b\",\n      \"clase\": 1,\n      \"gama\": \"premium\",\n      \"media\": 0.534,\n      \"lcb\": 0.137,\n      \"n_eff\": 1.25,\n      \"tareas\": 2,\n      \"fiabilidad\": null,\n      \"fallos_operativos\": 0,\n      \"excluido\": null,\n      \"limitaciones\": [\n        \"ID no comprobado en esta sesión: verificar antes de lanzar\"\n      ],\n      \"sin_sandbox\": null,\n      \"cuota\": \"normal\"\n    },\n    {\n      \"ref\": \"sim/c\",\n      \"clase\": 1,\n      \"gama\": \"premium\",\n      \"media\": 0.5,\n      \"lcb\": 0.025,\n      \"n_eff\": 0.0,\n      \"tareas\": 0,\n      \"fiabilidad\": null,\n      \"fallos_operativos\": 0,\n      \"excluido\": null,\n      \"limitaciones\": [\n        \"ID no comprobado en esta sesión: verificar antes de lanzar\"\n      ],\n      \"sin_sandbox\": null,\n      \"cuota\": \"normal\"\n    }\n  ],\n  \"explicacion\": \"Tarea: N1 (implementacion, complejidad 3, criticidad media).\\nSeleccionado: sim/b con esfuerzo alto.\\nMotivo: sin evidencia suficiente (2 tareas; mínimo 5 para criticidad media): política conservadora por gama configurada (premium); misma gama que sim/a, sim/c: desempate por independencia, cuota y coste.\\nConfianza: baja: sin evidencia suficiente (2 tareas evaluadas).\\nAviso: asignación #9 (E1/H9, sim/b, pid 999999999) sigue en estado 'lanzado' pero su proceso ya no existe; ciérrala con 'registrar cierre'\",\n  \"avisos\": [\n    \"asignación #9 (E1/H9, sim/b, pid 999999999) sigue en estado 'lanzado' pero su proceso ya no existe; ciérrala con 'registrar cierre'\"\n  ]\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "seleccionar_detalle",
+    "codigo": 0,
+    "stdout": "{\n  \"tarea\": \"N1\",\n  \"accion\": \"delegar\",\n  \"elegido\": {\n    \"proveedor\": \"sim\",\n    \"modelo\": \"b\",\n    \"alias\": null,\n    \"version\": \"1\",\n    \"esfuerzo\": \"alto\",\n    \"adaptador\": \"simulado\",\n    \"gama\": \"premium\",\n    \"sin_sandbox\": false\n  },\n  \"exploracion\": false,\n  \"confianza\": \"baja\",\n  \"requiere_autorizacion_usuario\": false,\n  \"autorizacion_pendiente\": null,\n  \"motivo\": \"sin evidencia suficiente (2 tareas; mínimo 5 para criticidad media): política conservadora por gama configurada (premium); misma gama que sim/a, sim/c: desempate por independencia, cuota y coste\",\n  \"limitaciones\": [\n    \"ID no comprobado en esta sesión: verificar antes de lanzar\"\n  ],\n  \"candidatos\": [\n    {\n      \"ref\": \"sim/a\",\n      \"clase\": 1,\n      \"gama\": \"premium\",\n      \"media\": 0.674,\n      \"lcb\": 0.354,\n      \"n_eff\": 2.81,\n      \"tareas\": 5,\n      \"fiabilidad\": 0.8,\n      \"fallos_operativos\": 0,\n      \"excluido\": null,\n      \"limitaciones\": [],\n      \"sin_sandbox\": null,\n      \"cuota\": \"normal\"\n    },\n    {\n      \"ref\": \"sim/b\",\n      \"clase\": 1,\n      \"gama\": \"premium\",\n      \"media\": 0.534,\n      \"lcb\": 0.137,\n      \"n_eff\": 1.25,\n      \"tareas\": 2,\n      \"fiabilidad\": null,\n      \"fallos_operativos\": 0,\n      \"excluido\": null,\n      \"limitaciones\": [\n        \"ID no comprobado en esta sesión: verificar antes de lanzar\"\n      ],\n      \"sin_sandbox\": null,\n      \"cuota\": \"normal\"\n    },\n    {\n      \"ref\": \"sim/c\",\n      \"clase\": 1,\n      \"gama\": \"premium\",\n      \"media\": 0.5,\n      \"lcb\": 0.025,\n      \"n_eff\": 0.0,\n      \"tareas\": 0,\n      \"fiabilidad\": null,\n      \"fallos_operativos\": 0,\n      \"excluido\": null,\n      \"limitaciones\": [\n        \"ID no comprobado en esta sesión: verificar antes de lanzar\"\n      ],\n      \"sin_sandbox\": null,\n      \"cuota\": \"normal\"\n    }\n  ],\n  \"explicacion\": \"Tarea: N1 (implementacion, complejidad 3, criticidad media).\\nSeleccionado: sim/b con esfuerzo alto.\\nMotivo: sin evidencia suficiente (2 tareas; mínimo 5 para criticidad media): política conservadora por gama configurada (premium); misma gama que sim/a, sim/c: desempate por independencia, cuota y coste.\\nConfianza: baja: sin evidencia suficiente (2 tareas evaluadas).\\nAviso: asignación #9 (E1/H9, sim/b, pid 999999999) sigue en estado 'lanzado' pero su proceso ya no existe; ciérrala con 'registrar cierre'\",\n  \"avisos\": [\n    \"asignación #9 (E1/H9, sim/b, pid 999999999) sigue en estado 'lanzado' pero su proceso ya no existe; ciérrala con 'registrar cierre'\"\n  ]\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "seleccionar_revision_independiente",
+    "codigo": 0,
+    "stdout": "{\n  \"tarea\": \"R1\",\n  \"accion\": \"delegar\",\n  \"elegido\": {\n    \"proveedor\": \"sim\",\n    \"modelo\": \"b\",\n    \"alias\": null,\n    \"version\": \"1\",\n    \"esfuerzo\": \"alto\",\n    \"adaptador\": \"simulado\",\n    \"gama\": \"premium\",\n    \"sin_sandbox\": false\n  },\n  \"exploracion\": false,\n  \"confianza\": \"baja\",\n  \"requiere_autorizacion_usuario\": false,\n  \"autorizacion_pendiente\": null,\n  \"motivo\": \"sin evidencia suficiente (0 tareas; mínimo 8 para criticidad alta): política conservadora por gama configurada (premium); misma gama que sim/c, sim/a: desempate por independencia, cuota y coste\",\n  \"limitaciones\": [\n    \"ID no comprobado en esta sesión: verificar antes de lanzar\"\n  ],\n  \"candidatos\": [\n    {\n      \"ref\": \"sim/a\",\n      \"clase\": 1,\n      \"gama\": \"premium\",\n      \"media\": 0.5,\n      \"lcb\": 0.025,\n      \"n_eff\": 0.0,\n      \"tareas\": 0,\n      \"fiabilidad\": null,\n      \"fallos_operativos\": 0,\n      \"excluido\": null,\n      \"limitaciones\": [],\n      \"sin_sandbox\": null,\n      \"cuota\": \"normal\"\n    },\n    {\n      \"ref\": \"sim/b\",\n      \"clase\": 1,\n      \"gama\": \"premium\",\n      \"media\": 0.5,\n      \"lcb\": 0.025,\n      \"n_eff\": 0.0,\n      \"tareas\": 0,\n      \"fiabilidad\": null,\n      \"fallos_operativos\": 0,\n      \"excluido\": null,\n      \"limitaciones\": [\n        \"ID no comprobado en esta sesión: verificar antes de lanzar\"\n      ],\n      \"sin_sandbox\": null,\n      \"cuota\": \"normal\"\n    },\n    {\n      \"ref\": \"sim/c\",\n      \"clase\": 1,\n      \"gama\": \"premium\",\n      \"media\": 0.5,\n      \"lcb\": 0.025,\n      \"n_eff\": 0.0,\n      \"tareas\": 0,\n      \"fiabilidad\": null,\n      \"fallos_operativos\": 0,\n      \"excluido\": null,\n      \"limitaciones\": [\n        \"ID no comprobado en esta sesión: verificar antes de lanzar\"\n      ],\n      \"sin_sandbox\": null,\n      \"cuota\": \"normal\"\n    }\n  ],\n  \"explicacion\": \"Tarea: R1 (revision, complejidad 2, criticidad alta).\\nSeleccionado: sim/b con esfuerzo alto.\\nMotivo: sin evidencia suficiente (0 tareas; mínimo 8 para criticidad alta): política conservadora por gama configurada (premium); misma gama que sim/c, sim/a: desempate por independencia, cuota y coste.\\nConfianza: baja: sin evidencia suficiente (0 tareas evaluadas).\\nAviso: asignación #9 (E1/H9, sim/b, pid 999999999) sigue en estado 'lanzado' pero su proceso ya no existe; ciérrala con 'registrar cierre'\",\n  \"avisos\": [\n    \"asignación #9 (E1/H9, sim/b, pid 999999999) sigue en estado 'lanzado' pero su proceso ya no existe; ciérrala con 'registrar cierre'\"\n  ]\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "seleccionar_excluir_repetible",
+    "codigo": 0,
+    "stdout": "{\n  \"tarea\": \"N2\",\n  \"accion\": \"esperar_o_resolver_directamente\",\n  \"elegido\": null,\n  \"exploracion\": false,\n  \"confianza\": null,\n  \"requiere_autorizacion_usuario\": false,\n  \"autorizacion_pendiente\": null,\n  \"motivo\": \"ningún candidato cumple capacidades, calidad mínima y cuota; secuenciar, esperar reset o resolver directamente\",\n  \"limitaciones\": [],\n  \"candidatos\": [\n    {\n      \"ref\": \"sim/a\",\n      \"excluido\": \"descartado por el usuario para esta tarea\"\n    },\n    {\n      \"ref\": \"sim/b\",\n      \"excluido\": \"descartado por el usuario para esta tarea\"\n    },\n    {\n      \"ref\": \"sim/c\",\n      \"excluido\": \"descartado por el usuario para esta tarea\"\n    }\n  ],\n  \"explicacion\": \"Tarea: N2.\\nSin selección: ningún candidato cumple capacidades, calidad mínima y cuota; secuenciar, esperar reset o resolver directamente.\\nAviso: asignación #9 (E1/H9, sim/b, pid 999999999) sigue en estado 'lanzado' pero su proceso ya no existe; ciérrala con 'registrar cierre'\",\n  \"avisos\": [\n    \"asignación #9 (E1/H9, sim/b, pid 999999999) sigue en estado 'lanzado' pero su proceso ya no existe; ciérrala con 'registrar cierre'\"\n  ]\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "seleccionar_sin_capacidad_desde_stdin",
+    "codigo": 0,
+    "stdout": "{\n  \"tarea\": \"N3\",\n  \"accion\": \"delegar\",\n  \"elegido\": {\n    \"proveedor\": \"sim\",\n    \"modelo\": \"a\",\n    \"alias\": null,\n    \"version\": \"1\",\n    \"esfuerzo\": \"alto\",\n    \"adaptador\": \"simulado\",\n    \"gama\": \"premium\",\n    \"sin_sandbox\": false\n  },\n  \"exploracion\": false,\n  \"confianza\": \"baja\",\n  \"requiere_autorizacion_usuario\": false,\n  \"autorizacion_pendiente\": null,\n  \"motivo\": \"sin evidencia suficiente (0 tareas; mínimo 3 para criticidad baja): política conservadora por gama configurada (premium); misma gama que sim/b, sim/c: desempate por independencia, cuota y coste\",\n  \"limitaciones\": [\n    \"ID no comprobado en esta sesión: verificar antes de lanzar\",\n    \"cuota desconocido: refrescar antes de lanzar y una sola tarea\"\n  ],\n  \"candidatos\": [\n    {\n      \"ref\": \"sim/a\",\n      \"clase\": 1,\n      \"gama\": \"premium\",\n      \"media\": 0.5,\n      \"lcb\": 0.025,\n      \"n_eff\": 0.0,\n      \"tareas\": 0,\n      \"fiabilidad\": null,\n      \"fallos_operativos\": 0,\n      \"excluido\": null,\n      \"limitaciones\": [\n        \"ID no comprobado en esta sesión: verificar antes de lanzar\",\n        \"cuota desconocido: refrescar antes de lanzar y una sola tarea\"\n      ],\n      \"sin_sandbox\": null,\n      \"cuota\": \"desconocido\"\n    },\n    {\n      \"ref\": \"sim/b\",\n      \"clase\": 1,\n      \"gama\": \"premium\",\n      \"media\": 0.5,\n      \"lcb\": 0.025,\n      \"n_eff\": 0.0,\n      \"tareas\": 0,\n      \"fiabilidad\": null,\n      \"fallos_operativos\": 0,\n      \"excluido\": null,\n      \"limitaciones\": [\n        \"ID no comprobado en esta sesión: verificar antes de lanzar\",\n        \"cuota desconocido: refrescar antes de lanzar y una sola tarea\"\n      ],\n      \"sin_sandbox\": null,\n      \"cuota\": \"desconocido\"\n    },\n    {\n      \"ref\": \"sim/c\",\n      \"clase\": 1,\n      \"gama\": \"premium\",\n      \"media\": 0.5,\n      \"lcb\": 0.025,\n      \"n_eff\": 0.0,\n      \"tareas\": 0,\n      \"fiabilidad\": null,\n      \"fallos_operativos\": 0,\n      \"excluido\": null,\n      \"limitaciones\": [\n        \"ID no comprobado en esta sesión: verificar antes de lanzar\",\n        \"cuota desconocido: refrescar antes de lanzar y una sola tarea\"\n      ],\n      \"sin_sandbox\": null,\n      \"cuota\": \"desconocido\"\n    }\n  ],\n  \"explicacion\": \"Tarea: N3 (investigacion, complejidad 2, criticidad baja).\\nSeleccionado: sim/a con esfuerzo alto.\\nMotivo: sin evidencia suficiente (0 tareas; mínimo 3 para criticidad baja): política conservadora por gama configurada (premium); misma gama que sim/b, sim/c: desempate por independencia, cuota y coste.\\nConfianza: baja: sin evidencia suficiente (0 tareas evaluadas).\\nAviso: asignación #9 (E1/H9, sim/b, pid 999999999) sigue en estado 'lanzado' pero su proceso ya no existe; ciérrala con 'registrar cierre'\",\n  \"avisos\": [\n    \"asignación #9 (E1/H9, sim/b, pid 999999999) sigue en estado 'lanzado' pero su proceso ya no existe; ciérrala con 'registrar cierre'\"\n  ]\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "seleccionar_registrar",
+    "codigo": 0,
+    "stdout": "{\n  \"tarea\": \"N1\",\n  \"accion\": \"delegar\",\n  \"elegido\": {\n    \"proveedor\": \"sim\",\n    \"modelo\": \"b\",\n    \"alias\": null,\n    \"version\": \"1\",\n    \"esfuerzo\": \"alto\",\n    \"adaptador\": \"simulado\",\n    \"gama\": \"premium\",\n    \"sin_sandbox\": false\n  },\n  \"exploracion\": false,\n  \"confianza\": \"baja\",\n  \"requiere_autorizacion_usuario\": false,\n  \"autorizacion_pendiente\": null,\n  \"motivo\": \"sin evidencia suficiente (2 tareas; mínimo 5 para criticidad media): política conservadora por gama configurada (premium); misma gama que sim/a, sim/c: desempate por independencia, cuota y coste\",\n  \"limitaciones\": [\n    \"ID no comprobado en esta sesión: verificar antes de lanzar\"\n  ],\n  \"candidatos\": [\n    {\n      \"ref\": \"sim/a\",\n      \"clase\": 1,\n      \"gama\": \"premium\",\n      \"media\": 0.665,\n      \"lcb\": 0.32,\n      \"n_eff\": 2.08,\n      \"tareas\": 6,\n      \"fiabilidad\": 0.767,\n      \"fallos_operativos\": 0,\n      \"excluido\": null,\n      \"limitaciones\": [],\n      \"sin_sandbox\": null,\n      \"cuota\": \"normal\"\n    },\n    {\n      \"ref\": \"sim/b\",\n      \"clase\": 1,\n      \"gama\": \"premium\",\n      \"media\": 0.521,\n      \"lcb\": 0.09,\n      \"n_eff\": 0.63,\n      \"tareas\": 2,\n      \"fiabilidad\": null,\n      \"fallos_operativos\": 0,\n      \"excluido\": null,\n      \"limitaciones\": [\n        \"ID no comprobado en esta sesión: verificar antes de lanzar\"\n      ],\n      \"sin_sandbox\": null,\n      \"cuota\": \"normal\"\n    },\n    {\n      \"ref\": \"sim/c\",\n      \"clase\": 1,\n      \"gama\": \"premium\",\n      \"media\": 0.5,\n      \"lcb\": 0.025,\n      \"n_eff\": 0.0,\n      \"tareas\": 0,\n      \"fiabilidad\": null,\n      \"fallos_operativos\": 0,\n      \"excluido\": null,\n      \"limitaciones\": [\n        \"ID no comprobado en esta sesión: verificar antes de lanzar\"\n      ],\n      \"sin_sandbox\": null,\n      \"cuota\": \"normal\"\n    }\n  ],\n  \"explicacion\": \"Tarea: N1 (implementacion/testing, complejidad 3, criticidad media).\\nSeleccionado: sim/b con esfuerzo alto.\\nMotivo: sin evidencia suficiente (2 tareas; mínimo 5 para criticidad media): política conservadora por gama configurada (premium); misma gama que sim/a, sim/c: desempate por independencia, cuota y coste.\\nConfianza: baja: sin evidencia suficiente (2 tareas evaluadas).\\nAviso: asignación #9 (E1/H9, sim/b, pid 999999999) sigue en estado 'lanzado' pero su proceso ya no existe; ciérrala con 'registrar cierre'\",\n  \"avisos\": [\n    \"asignación #9 (E1/H9, sim/b, pid 999999999) sigue en estado 'lanzado' pero su proceso ya no existe; ciérrala con 'registrar cierre'\"\n  ],\n  \"seleccion_id\": 1\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "seleccionar_fallo_capacidad_escala",
+    "codigo": 0,
+    "stdout": "{\n  \"tarea\": \"H8\",\n  \"accion\": \"escalar\",\n  \"elegido\": {\n    \"proveedor\": \"sim\",\n    \"modelo\": \"a\",\n    \"alias\": null,\n    \"version\": \"1\",\n    \"esfuerzo\": \"alto\",\n    \"adaptador\": \"simulado\",\n    \"gama\": \"premium\",\n    \"sin_sandbox\": false\n  },\n  \"exploracion\": false,\n  \"confianza\": \"baja\",\n  \"requiere_autorizacion_usuario\": false,\n  \"autorizacion_pendiente\": null,\n  \"motivo\": \"escalado tras fallo de sim/b (capacidad): sin evidencia suficiente (5 tareas; mínimo 5 para criticidad media): política conservadora por gama configurada (premium); misma gama que sim/c: desempate por independencia, cuota y coste\",\n  \"limitaciones\": [],\n  \"candidatos\": [\n    {\n      \"ref\": \"sim/a\",\n      \"clase\": 1,\n      \"gama\": \"premium\",\n      \"media\": 0.674,\n      \"lcb\": 0.354,\n      \"n_eff\": 2.81,\n      \"tareas\": 5,\n      \"fiabilidad\": 0.8,\n      \"fallos_operativos\": 0,\n      \"excluido\": null,\n      \"limitaciones\": [],\n      \"sin_sandbox\": null,\n      \"cuota\": \"normal\"\n    },\n    {\n      \"ref\": \"sim/c\",\n      \"clase\": 1,\n      \"gama\": \"premium\",\n      \"media\": 0.5,\n      \"lcb\": 0.025,\n      \"n_eff\": 0.0,\n      \"tareas\": 0,\n      \"fiabilidad\": null,\n      \"fallos_operativos\": 0,\n      \"excluido\": null,\n      \"limitaciones\": [\n        \"ID no comprobado en esta sesión: verificar antes de lanzar\"\n      ],\n      \"sin_sandbox\": null,\n      \"cuota\": \"normal\"\n    },\n    {\n      \"ref\": \"sim/b\",\n      \"excluido\": \"fallo previo (capacidad)\"\n    }\n  ],\n  \"explicacion\": \"Tarea: H8 (implementacion, complejidad 3, criticidad media).\\nSeleccionado: sim/a con esfuerzo alto.\\nMotivo: escalado tras fallo de sim/b (capacidad): sin evidencia suficiente (5 tareas; mínimo 5 para criticidad media): política conservadora por gama configurada (premium); misma gama que sim/c: desempate por independencia, cuota y coste.\\nConfianza: baja: sin evidencia suficiente (5 tareas evaluadas).\\nAviso: asignación #9 (E1/H9, sim/b, pid 999999999) sigue en estado 'lanzado' pero su proceso ya no existe; ciérrala con 'registrar cierre'\",\n  \"avisos\": [\n    \"asignación #9 (E1/H9, sim/b, pid 999999999) sigue en estado 'lanzado' pero su proceso ya no existe; ciérrala con 'registrar cierre'\"\n  ],\n  \"seleccion_id\": 2\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "seleccionar_fallo_implementacion_reintenta",
+    "codigo": 0,
+    "stdout": "{\n  \"tarea\": \"H7\",\n  \"accion\": \"correccion_mismo_trabajador\",\n  \"elegido\": {\n    \"proveedor\": \"sim\",\n    \"modelo\": \"b\",\n    \"alias\": null,\n    \"version\": \"1\",\n    \"esfuerzo\": \"alto\",\n    \"adaptador\": \"simulado\",\n    \"gama\": \"premium\",\n    \"sin_sandbox\": false\n  },\n  \"exploracion\": false,\n  \"confianza\": \"baja\",\n  \"requiere_autorizacion_usuario\": false,\n  \"autorizacion_pendiente\": null,\n  \"motivo\": \"implementacion: una corrección acotada al mismo trabajador antes de escalar\",\n  \"limitaciones\": [\n    \"ID no comprobado en esta sesión: verificar antes de lanzar\"\n  ],\n  \"candidatos\": [\n    {\n      \"ref\": \"sim/a\",\n      \"clase\": null,\n      \"gama\": \"premium\",\n      \"media\": 0.76,\n      \"lcb\": 0.485,\n      \"n_eff\": 3.47,\n      \"tareas\": 5,\n      \"fiabilidad\": 0.8,\n      \"fallos_operativos\": 0,\n      \"excluido\": null,\n      \"limitaciones\": [],\n      \"sin_sandbox\": null,\n      \"cuota\": \"normal\"\n    },\n    {\n      \"ref\": \"sim/b\",\n      \"clase\": 1,\n      \"gama\": \"premium\",\n      \"media\": 0.611,\n      \"lcb\": 0.225,\n      \"n_eff\": 1.32,\n      \"tareas\": 2,\n      \"fiabilidad\": null,\n      \"fallos_operativos\": 0,\n      \"excluido\": null,\n      \"limitaciones\": [\n        \"ID no comprobado en esta sesión: verificar antes de lanzar\"\n      ],\n      \"sin_sandbox\": null,\n      \"cuota\": \"normal\"\n    },\n    {\n      \"ref\": \"sim/c\",\n      \"clase\": null,\n      \"gama\": \"premium\",\n      \"media\": 0.5,\n      \"lcb\": 0.025,\n      \"n_eff\": 0.0,\n      \"tareas\": 0,\n      \"fiabilidad\": null,\n      \"fallos_operativos\": 0,\n      \"excluido\": null,\n      \"limitaciones\": [\n        \"ID no comprobado en esta sesión: verificar antes de lanzar\"\n      ],\n      \"sin_sandbox\": null,\n      \"cuota\": \"normal\"\n    }\n  ],\n  \"explicacion\": \"Tarea: H7 (implementacion, complejidad 2, criticidad media).\\nSeleccionado: sim/b con esfuerzo alto.\\nMotivo: implementacion: una corrección acotada al mismo trabajador antes de escalar.\\nConfianza: baja: sin evidencia suficiente (2 tareas evaluadas).\\nAviso: asignación #9 (E1/H9, sim/b, pid 999999999) sigue en estado 'lanzado' pero su proceso ya no existe; ciérrala con 'registrar cierre'\",\n  \"avisos\": [\n    \"asignación #9 (E1/H9, sim/b, pid 999999999) sigue en estado 'lanzado' pero su proceso ya no existe; ciérrala con 'registrar cierre'\"\n  ]\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "seleccionar_sin_exploracion_y_sandbox",
+    "codigo": 0,
+    "stdout": "{\n  \"tarea\": \"N4\",\n  \"accion\": \"delegar\",\n  \"elegido\": {\n    \"proveedor\": \"sim\",\n    \"modelo\": \"b\",\n    \"alias\": null,\n    \"version\": \"1\",\n    \"esfuerzo\": \"alto\",\n    \"adaptador\": \"simulado\",\n    \"gama\": \"premium\",\n    \"sin_sandbox\": false\n  },\n  \"exploracion\": false,\n  \"confianza\": \"baja\",\n  \"requiere_autorizacion_usuario\": false,\n  \"autorizacion_pendiente\": null,\n  \"motivo\": \"sin evidencia suficiente (2 tareas; mínimo 5 para criticidad media): política conservadora por gama configurada (premium); misma gama que sim/a, sim/c: desempate por independencia, cuota y coste\",\n  \"limitaciones\": [\n    \"ID no comprobado en esta sesión: verificar antes de lanzar\"\n  ],\n  \"candidatos\": [\n    {\n      \"ref\": \"sim/a\",\n      \"clase\": 1,\n      \"gama\": \"premium\",\n      \"media\": 0.76,\n      \"lcb\": 0.485,\n      \"n_eff\": 3.47,\n      \"tareas\": 5,\n      \"fiabilidad\": 0.8,\n      \"fallos_operativos\": 0,\n      \"excluido\": null,\n      \"limitaciones\": [],\n      \"sin_sandbox\": null,\n      \"cuota\": \"normal\"\n    },\n    {\n      \"ref\": \"sim/b\",\n      \"clase\": 1,\n      \"gama\": \"premium\",\n      \"media\": 0.611,\n      \"lcb\": 0.225,\n      \"n_eff\": 1.32,\n      \"tareas\": 2,\n      \"fiabilidad\": null,\n      \"fallos_operativos\": 0,\n      \"excluido\": null,\n      \"limitaciones\": [\n        \"ID no comprobado en esta sesión: verificar antes de lanzar\"\n      ],\n      \"sin_sandbox\": null,\n      \"cuota\": \"normal\"\n    },\n    {\n      \"ref\": \"sim/c\",\n      \"clase\": 1,\n      \"gama\": \"premium\",\n      \"media\": 0.5,\n      \"lcb\": 0.025,\n      \"n_eff\": 0.0,\n      \"tareas\": 0,\n      \"fiabilidad\": null,\n      \"fallos_operativos\": 0,\n      \"excluido\": null,\n      \"limitaciones\": [\n        \"ID no comprobado en esta sesión: verificar antes de lanzar\"\n      ],\n      \"sin_sandbox\": null,\n      \"cuota\": \"normal\"\n    }\n  ],\n  \"explicacion\": \"Tarea: N4 (implementacion, complejidad 2, criticidad media).\\nSeleccionado: sim/b con esfuerzo alto.\\nMotivo: sin evidencia suficiente (2 tareas; mínimo 5 para criticidad media): política conservadora por gama configurada (premium); misma gama que sim/a, sim/c: desempate por independencia, cuota y coste.\\nConfianza: baja: sin evidencia suficiente (2 tareas evaluadas).\\nAviso: asignación #9 (E1/H9, sim/b, pid 999999999) sigue en estado 'lanzado' pero su proceso ya no existe; ciérrala con 'registrar cierre'\",\n  \"avisos\": [\n    \"asignación #9 (E1/H9, sim/b, pid 999999999) sigue en estado 'lanzado' pero su proceso ya no existe; ciérrala con 'registrar cierre'\"\n  ]\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "seleccionar_causa_desconocida",
+    "codigo": 1,
+    "stdout": "",
+    "stderr": "causa desconocida: nope; usa una de ['capacidad', 'comprension', 'cuota', 'implementacion', 'infraestructura', 'integracion', 'permisos']\n"
+  },
+  {
+    "nombre": "seleccionar_registrar_sin_ejecucion",
+    "codigo": 1,
+    "stdout": "",
+    "stderr": "--registrar necesita --ejecucion\n"
+  },
+  {
+    "nombre": "seleccionar_falta_criticidad",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: 'criticidad'\n"
+  },
+  {
+    "nombre": "seleccionar_criticidad_desconocida",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: 'extrema'\n"
+  },
+  {
+    "nombre": "seleccionar_ejecucion_sin_id",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: 'id'\n"
+  },
+  {
+    "nombre": "seleccionar_registrar_categoria_desconocida",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: tarea.categorias: ['magia'] no están en la taxonomía (['arquitectura', 'bases-de-datos', 'debugging', 'devops', 'documentacion', 'implementacion', 'integracion-apis', 'investigacion', 'refactorizacion', 'rendimiento', 'revision', 'seguridad', 'testing'])\n"
+  },
+  {
+    "nombre": "stats_json",
+    "codigo": 0,
+    "stdout": "[\n  {\n    \"proveedor\": \"sim\",\n    \"modelo\": \"a\",\n    \"version\": \"1\",\n    \"categoria\": \"implementacion\",\n    \"tareas\": 5,\n    \"n_eff\": 3.74,\n    \"media\": 0.725,\n    \"lcb\": 0.442,\n    \"fiabilidad\": 0.8,\n    \"duracion_mediana_s\": 600.0,\n    \"cuota_mediana\": {\n      \"sim-plan\": 2.5\n    },\n    \"complejidad_media\": 2.8,\n    \"contradicciones\": 0,\n    \"fuentes\": [\n      \"objetiva\",\n      \"orquestador\",\n      \"revision\",\n      \"usuario\"\n    ],\n    \"fallos_operativos\": 0\n  },\n  {\n    \"proveedor\": \"sim\",\n    \"modelo\": \"a\",\n    \"version\": \"1\",\n    \"categoria\": \"testing\",\n    \"tareas\": 2,\n    \"n_eff\": 1.8,\n    \"media\": 0.691,\n    \"lcb\": 0.345,\n    \"fiabilidad\": 0.7,\n    \"duracion_mediana_s\": 810.25,\n    \"cuota_mediana\": {},\n    \"complejidad_media\": 2.5,\n    \"contradicciones\": 0,\n    \"fuentes\": [\n      \"objetiva\"\n    ],\n    \"fallos_operativos\": 0\n  },\n  {\n    \"proveedor\": \"sim\",\n    \"modelo\": \"b\",\n    \"version\": \"1\",\n    \"categoria\": \"implementacion\",\n    \"tareas\": 2,\n    \"n_eff\": 1.54,\n    \"media\": 0.572,\n    \"lcb\": 0.19,\n    \"fiabilidad\": null,\n    \"duracion_mediana_s\": 350.0,\n    \"cuota_mediana\": {},\n    \"complejidad_media\": 2.5,\n    \"contradicciones\": 0,\n    \"fuentes\": [\n      \"revision\",\n      \"usuario\"\n    ],\n    \"fallos_operativos\": 0\n  }\n]\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "stats_texto",
+    "codigo": 0,
+    "stdout": "proveedor  modelo  version  categoria       tareas  n_eff  media  lcb    fiabilidad  complejidad_media  contradicciones  fallos_operativos  duracion_mediana_s\nsim        a       1        implementacion  5       3.74   0.725  0.442  0.8         2.8                0                0                  600.0             \nsim        a       1        testing         2       1.8    0.691  0.345  0.7         2.5                0                0                  810.25            \nsim        b       1        implementacion  2       1.54   0.572  0.19               2.5                0                0                  350.0             \n\nmedia/lcb: puntuación 0-1 y cota inferior al 95 %. n_eff < min_muestras = evidencia insuficiente.\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "stats_categoria",
+    "codigo": 0,
+    "stdout": "[\n  {\n    \"proveedor\": \"sim\",\n    \"modelo\": \"a\",\n    \"version\": \"1\",\n    \"categoria\": \"testing\",\n    \"tareas\": 2,\n    \"n_eff\": 1.8,\n    \"media\": 0.691,\n    \"lcb\": 0.345,\n    \"fiabilidad\": 0.7,\n    \"duracion_mediana_s\": 810.25,\n    \"cuota_mediana\": {},\n    \"complejidad_media\": 2.5,\n    \"contradicciones\": 0,\n    \"fuentes\": [\n      \"objetiva\"\n    ],\n    \"fallos_operativos\": 0\n  }\n]\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "stats_modelo_texto",
+    "codigo": 0,
+    "stdout": "proveedor  modelo  version  categoria       tareas  n_eff  media  lcb   fiabilidad  complejidad_media  contradicciones  fallos_operativos  duracion_mediana_s\nsim        b       1        implementacion  2       1.54   0.572  0.19              2.5                0                0                  350.0             \n\nmedia/lcb: puntuación 0-1 y cota inferior al 95 %. n_eff < min_muestras = evidencia insuficiente.\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "stats_sin_datos",
+    "codigo": 0,
+    "stdout": "(sin datos)\n\nmedia/lcb: puntuación 0-1 y cota inferior al 95 %. n_eff < min_muestras = evidencia insuficiente.\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "historial_json",
+    "codigo": 0,
+    "stdout": "[\n  {\n    \"id\": 9,\n    \"ejecucion_id\": \"E1\",\n    \"tarea_id\": \"H9\",\n    \"intento\": 1,\n    \"proveedor\": \"sim\",\n    \"modelo\": \"b\",\n    \"version_modelo\": \"1\",\n    \"esfuerzo\": \"alto\",\n    \"estado\": \"lanzado\",\n    \"causa_fallo\": null,\n    \"exploracion\": 0,\n    \"pid\": 999999999,\n    \"motivo\": null,\n    \"confianza\": null,\n    \"evaluaciones\": null,\n    \"proceso_vivo\": false\n  },\n  {\n    \"id\": 8,\n    \"ejecucion_id\": \"E1\",\n    \"tarea_id\": \"H8\",\n    \"intento\": 1,\n    \"proveedor\": \"sim\",\n    \"modelo\": \"b\",\n    \"version_modelo\": \"1\",\n    \"esfuerzo\": \"alto\",\n    \"estado\": \"fallido\",\n    \"causa_fallo\": \"implementacion\",\n    \"exploracion\": 0,\n    \"pid\": null,\n    \"motivo\": null,\n    \"confianza\": null,\n    \"evaluaciones\": \"orquestador:fallo usuario:parcial\"\n  },\n  {\n    \"id\": 7,\n    \"ejecucion_id\": \"E1\",\n    \"tarea_id\": \"H7\",\n    \"intento\": 1,\n    \"proveedor\": \"sim\",\n    \"modelo\": \"b\",\n    \"version_modelo\": \"1\",\n    \"esfuerzo\": \"alto\",\n    \"estado\": \"terminado\",\n    \"causa_fallo\": null,\n    \"exploracion\": 0,\n    \"pid\": null,\n    \"motivo\": null,\n    \"confianza\": null,\n    \"evaluaciones\": \"revision:exito\"\n  },\n  {\n    \"id\": 6,\n    \"ejecucion_id\": \"E1\",\n    \"tarea_id\": \"H6\",\n    \"intento\": 1,\n    \"proveedor\": \"sim\",\n    \"modelo\": \"a\",\n    \"version_modelo\": \"1\",\n    \"esfuerzo\": \"alto\",\n    \"estado\": \"terminado\",\n    \"causa_fallo\": null,\n    \"exploracion\": 0,\n    \"pid\": null,\n    \"motivo\": null,\n    \"confianza\": null,\n    \"evaluaciones\": \"orquestador:exito\"\n  },\n  {\n    \"id\": 5,\n    \"ejecucion_id\": \"E1\",\n    \"tarea_id\": \"H5\",\n    \"intento\": 1,\n    \"proveedor\": \"sim\",\n    \"modelo\": \"a\",\n    \"version_modelo\": \"1\",\n    \"esfuerzo\": \"alto\",\n    \"estado\": \"terminado\",\n    \"causa_fallo\": null,\n    \"exploracion\": 0,\n    \"pid\": null,\n    \"motivo\": null,\n    \"confianza\": null,\n    \"evaluaciones\": \"objetiva:exito\"\n  },\n  {\n    \"id\": 4,\n    \"ejecucion_id\": \"E1\",\n    \"tarea_id\": \"H4\",\n    \"intento\": 1,\n    \"proveedor\": \"sim\",\n    \"modelo\": \"a\",\n    \"version_modelo\": \"1\",\n    \"esfuerzo\": \"alto\",\n    \"estado\": \"terminado\",\n    \"causa_fallo\": null,\n    \"exploracion\": 0,\n    \"pid\": null,\n    \"motivo\": null,\n    \"confianza\": null,\n    \"evaluaciones\": \"usuario:exito\"\n  },\n  {\n    \"id\": 3,\n    \"ejecucion_id\": \"E1\",\n    \"tarea_id\": \"H3\",\n    \"intento\": 1,\n    \"proveedor\": \"sim\",\n    \"modelo\": \"a\",\n    \"version_modelo\": \"1\",\n    \"esfuerzo\": \"alto\",\n    \"estado\": \"terminado\",\n    \"causa_fallo\": null,\n    \"exploracion\": 0,\n    \"pid\": null,\n    \"motivo\": null,\n    \"confianza\": null,\n    \"evaluaciones\": \"revision:parcial\"\n  },\n  {\n    \"id\": 2,\n    \"ejecucion_id\": \"E1\",\n    \"tarea_id\": \"H2\",\n    \"intento\": 1,\n    \"proveedor\": \"sim\",\n    \"modelo\": \"a\",\n    \"version_modelo\": \"1\",\n    \"esfuerzo\": \"alto\",\n    \"estado\": \"terminado\",\n    \"causa_fallo\": null,\n    \"exploracion\": 0,\n    \"pid\": null,\n    \"motivo\": null,\n    \"confianza\": null,\n    \"evaluaciones\": \"objetiva:exito\"\n  },\n  {\n    \"id\": 1,\n    \"ejecucion_id\": \"E1\",\n    \"tarea_id\": \"H1\",\n    \"intento\": 1,\n    \"proveedor\": \"sim\",\n    \"modelo\": \"a\",\n    \"version_modelo\": \"1\",\n    \"esfuerzo\": \"alto\",\n    \"estado\": \"terminado\",\n    \"causa_fallo\": null,\n    \"exploracion\": 0,\n    \"pid\": null,\n    \"motivo\": null,\n    \"confianza\": null,\n    \"evaluaciones\": \"objetiva:exito\"\n  }\n]\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "historial_texto",
+    "codigo": 0,
+    "stdout": "id  ejecucion_id  tarea_id  intento  proveedor  modelo  esfuerzo  estado     causa_fallo     exploracion  confianza  evaluaciones                       motivo\n9   E1            H9        1        sim        b       alto      lanzado                    0                                                                \n8   E1            H8        1        sim        b       alto      fallido    implementacion  0                       orquestador:fallo usuario:parcial        \n7   E1            H7        1        sim        b       alto      terminado                  0                       revision:exito                           \n6   E1            H6        1        sim        a       alto      terminado                  0                       orquestador:exito                        \n5   E1            H5        1        sim        a       alto      terminado                  0                       objetiva:exito                           \n4   E1            H4        1        sim        a       alto      terminado                  0                       usuario:exito                            \n3   E1            H3        1        sim        a       alto      terminado                  0                       revision:parcial                         \n2   E1            H2        1        sim        a       alto      terminado                  0                       objetiva:exito                           \n1   E1            H1        1        sim        a       alto      terminado                  0                       objetiva:exito                           \n\nAVISO: asignación #9 (E1/H9, sim/b, pid 999999999) sigue en estado 'lanzado' pero su proceso ya no existe; ciérrala con 'registrar cierre'\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "historial_ultimos",
+    "codigo": 0,
+    "stdout": "[\n  {\n    \"id\": 9,\n    \"ejecucion_id\": \"E1\",\n    \"tarea_id\": \"H9\",\n    \"intento\": 1,\n    \"proveedor\": \"sim\",\n    \"modelo\": \"b\",\n    \"version_modelo\": \"1\",\n    \"esfuerzo\": \"alto\",\n    \"estado\": \"lanzado\",\n    \"causa_fallo\": null,\n    \"exploracion\": 0,\n    \"pid\": 999999999,\n    \"motivo\": null,\n    \"confianza\": null,\n    \"evaluaciones\": null,\n    \"proceso_vivo\": false\n  },\n  {\n    \"id\": 8,\n    \"ejecucion_id\": \"E1\",\n    \"tarea_id\": \"H8\",\n    \"intento\": 1,\n    \"proveedor\": \"sim\",\n    \"modelo\": \"b\",\n    \"version_modelo\": \"1\",\n    \"esfuerzo\": \"alto\",\n    \"estado\": \"fallido\",\n    \"causa_fallo\": \"implementacion\",\n    \"exploracion\": 0,\n    \"pid\": null,\n    \"motivo\": null,\n    \"confianza\": null,\n    \"evaluaciones\": \"orquestador:fallo usuario:parcial\"\n  }\n]\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "pendientes_json",
+    "codigo": 0,
+    "stdout": "[\n  {\n    \"ref\": \"sim/c\",\n    \"proveedor\": \"sim\",\n    \"modelo\": \"c\",\n    \"version\": \"2\",\n    \"gama\": \"premium\",\n    \"esfuerzo\": \"alto\",\n    \"cuota\": \"normal\",\n    \"presupuestos\": [\n      \"sim-plan\"\n    ]\n  }\n]\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "pendientes_texto",
+    "codigo": 0,
+    "stdout": "ref    version  gama     esfuerzo  cuota \nsim/c  2        premium  alto      normal\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "listar_json",
+    "codigo": 0,
+    "stdout": "[\n  {\n    \"proveedor\": \"sim\",\n    \"modelo\": \"a\",\n    \"version_modelo\": \"1\",\n    \"estado\": \"usado\",\n    \"fecha\": \"<fecha>\",\n    \"motivo\": \"6 asignación(es) en histórico\",\n    \"origen\": \"asignaciones\"\n  },\n  {\n    \"proveedor\": \"sim\",\n    \"modelo\": \"b\",\n    \"version_modelo\": \"1\",\n    \"estado\": \"usado\",\n    \"fecha\": \"<fecha>\",\n    \"motivo\": \"3 asignación(es) en histórico\",\n    \"origen\": \"asignaciones\"\n  }\n]\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "listar_texto",
+    "codigo": 0,
+    "stdout": "proveedor  modelo  version_modelo  estado  fecha                      origen        motivo                       \nsim        a       1               usado   <fecha>  asignaciones  6 asignación(es) en histórico\nsim        b       1               usado   <fecha>  asignaciones  3 asignación(es) en histórico\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "autorizar_sin_modelo",
+    "codigo": 1,
+    "stdout": "",
+    "stderr": "--proveedor y --modelo son obligatorios\n"
+  },
+  {
+    "nombre": "autorizar_desconocido",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: 'modelo desconocido en sim: zz'\n"
+  },
+  {
+    "nombre": "autorizar_proveedor_desconocido",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: 'proveedor desconocido: nadie'\n"
+  },
+  {
+    "nombre": "autorizar",
+    "codigo": 0,
+    "stdout": "{\n  \"proveedor\": \"sim\",\n  \"modelo\": \"c\",\n  \"version\": \"2\",\n  \"estado\": \"autorizado\",\n  \"fecha\": \"<fecha>\",\n  \"motivo\": \"probado a mano\"\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "pendientes_tras_autorizar",
+    "codigo": 0,
+    "stdout": "[]\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "banear_global",
+    "codigo": 0,
+    "stdout": "{\n  \"proveedor\": \"sim\",\n  \"modelo\": \"b\",\n  \"version\": \"*\",\n  \"estado\": \"baneado\",\n  \"fecha\": \"<fecha>\",\n  \"motivo\": \"no usar\"\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "banear_solo_version",
+    "codigo": 0,
+    "stdout": "{\n  \"proveedor\": \"sim\",\n  \"modelo\": \"c\",\n  \"version\": \"2\",\n  \"estado\": \"baneado\",\n  \"fecha\": \"<fecha>\",\n  \"motivo\": \"baneado permanentemente por el usuario\"\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "banear_desconocido",
+    "codigo": 0,
+    "stdout": "{\n  \"proveedor\": \"sim\",\n  \"modelo\": \"fantasma\",\n  \"version\": \"*\",\n  \"estado\": \"baneado\",\n  \"fecha\": \"<fecha>\",\n  \"motivo\": \"baneado permanentemente por el usuario\"\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "autorizar_baneado",
+    "codigo": 2,
+    "stdout": "",
+    "stderr": "error: sim/b está baneado por el usuario (no usar); usa 'modelo desbanear' si quieres levantarlo\n"
+  },
+  {
+    "nombre": "seleccionar_tras_baneos",
+    "codigo": 0,
+    "stdout": "{\n  \"tarea\": \"N5\",\n  \"accion\": \"delegar\",\n  \"elegido\": {\n    \"proveedor\": \"sim\",\n    \"modelo\": \"a\",\n    \"alias\": null,\n    \"version\": \"1\",\n    \"esfuerzo\": \"alto\",\n    \"adaptador\": \"simulado\",\n    \"gama\": \"premium\",\n    \"sin_sandbox\": false\n  },\n  \"exploracion\": false,\n  \"confianza\": \"baja\",\n  \"requiere_autorizacion_usuario\": false,\n  \"autorizacion_pendiente\": null,\n  \"motivo\": \"sin evidencia suficiente (5 tareas; mínimo 5 para criticidad media): política conservadora por gama configurada (premium)\",\n  \"limitaciones\": [],\n  \"candidatos\": [\n    {\n      \"ref\": \"sim/a\",\n      \"clase\": 1,\n      \"gama\": \"premium\",\n      \"media\": 0.674,\n      \"lcb\": 0.354,\n      \"n_eff\": 2.81,\n      \"tareas\": 5,\n      \"fiabilidad\": 0.8,\n      \"fallos_operativos\": 0,\n      \"excluido\": null,\n      \"limitaciones\": [],\n      \"sin_sandbox\": null,\n      \"cuota\": \"normal\"\n    },\n    {\n      \"ref\": \"sim/b\",\n      \"excluido\": \"baneado por el usuario: no usar\"\n    },\n    {\n      \"ref\": \"sim/c\",\n      \"excluido\": \"baneado por el usuario: baneado permanentemente por el usuario\"\n    }\n  ],\n  \"explicacion\": \"Tarea: N5 (implementacion, complejidad 3, criticidad media).\\nSeleccionado: sim/a con esfuerzo alto.\\nMotivo: sin evidencia suficiente (5 tareas; mínimo 5 para criticidad media): política conservadora por gama configurada (premium).\\nConfianza: baja: sin evidencia suficiente (5 tareas evaluadas).\\nAviso: asignación #9 (E1/H9, sim/b, pid 999999999) sigue en estado 'lanzado' pero su proceso ya no existe; ciérrala con 'registrar cierre'\",\n  \"avisos\": [\n    \"asignación #9 (E1/H9, sim/b, pid 999999999) sigue en estado 'lanzado' pero su proceso ya no existe; ciérrala con 'registrar cierre'\"\n  ]\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "listar_tras_baneos_json",
+    "codigo": 0,
+    "stdout": "[\n  {\n    \"proveedor\": \"sim\",\n    \"modelo\": \"b\",\n    \"version_modelo\": \"\",\n    \"estado\": \"baneado\",\n    \"fecha\": \"<fecha>\",\n    \"motivo\": \"no usar\",\n    \"origen\": \"autorizacion\"\n  },\n  {\n    \"proveedor\": \"sim\",\n    \"modelo\": \"c\",\n    \"version_modelo\": \"2\",\n    \"estado\": \"baneado\",\n    \"fecha\": \"<fecha>\",\n    \"motivo\": \"baneado permanentemente por el usuario\",\n    \"origen\": \"autorizacion\"\n  },\n  {\n    \"proveedor\": \"sim\",\n    \"modelo\": \"fantasma\",\n    \"version_modelo\": \"\",\n    \"estado\": \"baneado\",\n    \"fecha\": \"<fecha>\",\n    \"motivo\": \"baneado permanentemente por el usuario\",\n    \"origen\": \"autorizacion\"\n  },\n  {\n    \"proveedor\": \"sim\",\n    \"modelo\": \"a\",\n    \"version_modelo\": \"1\",\n    \"estado\": \"usado\",\n    \"fecha\": \"<fecha>\",\n    \"motivo\": \"6 asignación(es) en histórico\",\n    \"origen\": \"asignaciones\"\n  }\n]\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "listar_tras_baneos_texto",
+    "codigo": 0,
+    "stdout": "proveedor  modelo    version_modelo  estado   fecha                      origen        motivo                                \nsim        b                         baneado  <fecha>  autorizacion  no usar                               \nsim        c         2               baneado  <fecha>  autorizacion  baneado permanentemente por el usuario\nsim        fantasma                  baneado  <fecha>  autorizacion  baneado permanentemente por el usuario\nsim        a         1               usado    <fecha>  asignaciones  6 asignación(es) en histórico         \n",
+    "stderr": ""
+  },
+  {
+    "nombre": "desbanear",
+    "codigo": 0,
+    "stdout": "{\n  \"proveedor\": \"sim\",\n  \"modelo\": \"b\",\n  \"desbaneados\": 1\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "desbanear_sin_baneos",
+    "codigo": 0,
+    "stdout": "{\n  \"proveedor\": \"sim\",\n  \"modelo\": \"b\",\n  \"desbaneados\": 0\n}\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "pendientes_baja_por_proveedor",
+    "codigo": 0,
+    "stdout": "[]\n",
+    "stderr": ""
+  },
+  {
+    "nombre": "historial_tras_registros",
+    "codigo": 0,
+    "stdout": "[\n  {\n    \"id\": 9,\n    \"ejecucion_id\": \"E1\",\n    \"tarea_id\": \"H9\",\n    \"intento\": 1,\n    \"proveedor\": \"sim\",\n    \"modelo\": \"b\",\n    \"version_modelo\": \"1\",\n    \"esfuerzo\": \"alto\",\n    \"estado\": \"lanzado\",\n    \"causa_fallo\": null,\n    \"exploracion\": 0,\n    \"pid\": 999999999,\n    \"motivo\": null,\n    \"confianza\": null,\n    \"evaluaciones\": null,\n    \"proceso_vivo\": false\n  },\n  {\n    \"id\": 8,\n    \"ejecucion_id\": \"E1\",\n    \"tarea_id\": \"H8\",\n    \"intento\": 1,\n    \"proveedor\": \"sim\",\n    \"modelo\": \"b\",\n    \"version_modelo\": \"1\",\n    \"esfuerzo\": \"alto\",\n    \"estado\": \"fallido\",\n    \"causa_fallo\": \"implementacion\",\n    \"exploracion\": 0,\n    \"pid\": null,\n    \"motivo\": null,\n    \"confianza\": null,\n    \"evaluaciones\": \"orquestador:fallo usuario:parcial\"\n  },\n  {\n    \"id\": 7,\n    \"ejecucion_id\": \"E1\",\n    \"tarea_id\": \"H7\",\n    \"intento\": 1,\n    \"proveedor\": \"sim\",\n    \"modelo\": \"b\",\n    \"version_modelo\": \"1\",\n    \"esfuerzo\": \"alto\",\n    \"estado\": \"terminado\",\n    \"causa_fallo\": null,\n    \"exploracion\": 0,\n    \"pid\": null,\n    \"motivo\": null,\n    \"confianza\": null,\n    \"evaluaciones\": \"revision:exito\"\n  },\n  {\n    \"id\": 6,\n    \"ejecucion_id\": \"E1\",\n    \"tarea_id\": \"H6\",\n    \"intento\": 1,\n    \"proveedor\": \"sim\",\n    \"modelo\": \"a\",\n    \"version_modelo\": \"1\",\n    \"esfuerzo\": \"alto\",\n    \"estado\": \"terminado\",\n    \"causa_fallo\": null,\n    \"exploracion\": 0,\n    \"pid\": null,\n    \"motivo\": null,\n    \"confianza\": null,\n    \"evaluaciones\": \"orquestador:exito\"\n  },\n  {\n    \"id\": 5,\n    \"ejecucion_id\": \"E1\",\n    \"tarea_id\": \"H5\",\n    \"intento\": 1,\n    \"proveedor\": \"sim\",\n    \"modelo\": \"a\",\n    \"version_modelo\": \"1\",\n    \"esfuerzo\": \"alto\",\n    \"estado\": \"terminado\",\n    \"causa_fallo\": null,\n    \"exploracion\": 0,\n    \"pid\": null,\n    \"motivo\": null,\n    \"confianza\": null,\n    \"evaluaciones\": \"objetiva:exito\"\n  },\n  {\n    \"id\": 4,\n    \"ejecucion_id\": \"E1\",\n    \"tarea_id\": \"H4\",\n    \"intento\": 1,\n    \"proveedor\": \"sim\",\n    \"modelo\": \"a\",\n    \"version_modelo\": \"1\",\n    \"esfuerzo\": \"alto\",\n    \"estado\": \"terminado\",\n    \"causa_fallo\": null,\n    \"exploracion\": 0,\n    \"pid\": null,\n    \"motivo\": null,\n    \"confianza\": null,\n    \"evaluaciones\": \"usuario:exito\"\n  },\n  {\n    \"id\": 3,\n    \"ejecucion_id\": \"E1\",\n    \"tarea_id\": \"H3\",\n    \"intento\": 1,\n    \"proveedor\": \"sim\",\n    \"modelo\": \"a\",\n    \"version_modelo\": \"1\",\n    \"esfuerzo\": \"alto\",\n    \"estado\": \"terminado\",\n    \"causa_fallo\": null,\n    \"exploracion\": 0,\n    \"pid\": null,\n    \"motivo\": null,\n    \"confianza\": null,\n    \"evaluaciones\": \"revision:parcial\"\n  },\n  {\n    \"id\": 2,\n    \"ejecucion_id\": \"E1\",\n    \"tarea_id\": \"H2\",\n    \"intento\": 1,\n    \"proveedor\": \"sim\",\n    \"modelo\": \"a\",\n    \"version_modelo\": \"1\",\n    \"esfuerzo\": \"alto\",\n    \"estado\": \"terminado\",\n    \"causa_fallo\": null,\n    \"exploracion\": 0,\n    \"pid\": null,\n    \"motivo\": null,\n    \"confianza\": null,\n    \"evaluaciones\": \"objetiva:exito\"\n  },\n  {\n    \"id\": 1,\n    \"ejecucion_id\": \"E1\",\n    \"tarea_id\": \"H1\",\n    \"intento\": 1,\n    \"proveedor\": \"sim\",\n    \"modelo\": \"a\",\n    \"version_modelo\": \"1\",\n    \"esfuerzo\": \"alto\",\n    \"estado\": \"terminado\",\n    \"causa_fallo\": null,\n    \"exploracion\": 0,\n    \"pid\": null,\n    \"motivo\": null,\n    \"confianza\": null,\n    \"evaluaciones\": \"objetiva:exito\"\n  }\n]\n",
+    "stderr": ""
+  }
+]

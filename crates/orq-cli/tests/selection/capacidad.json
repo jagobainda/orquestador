@@ -1,0 +1,14 @@
+{
+  "orquestador": {"proveedor": "sim", "modelo": "a"},
+  "presupuestos": {
+    "sim-plan": {
+      "restante_pct": 80.0,
+      "bloqueado": false,
+      "fuente": "manual: panel",
+      "hora": "2099-01-01T00:00:00+00:00",
+      "ventanas": []
+    }
+  },
+  "modelos": {"sim/a": "verificado"},
+  "en_vuelo": {}
+}

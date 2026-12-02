@@ -1,1 +1,380 @@
+use std::fs;
+use std::path::Path;
 
+use chrono::Utc;
+use orq_core::config::{CRITICALITIES, Config, LookupError, Policy, find_model, prohibition};
+use orq_core::selection::{
+    Attempt, Capacity, FailedModel, HistoricalAssignment, ModelState, PendingModel,
+    PendingModelsInput, SelectionError, SelectionInput, SelectionOptions, SelectionResult,
+    StatisticsRow, Task, pending_models, select, statistics,
+};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::commands::context::CommandContext;
+use crate::store::legacy::{History, HistoryError, ModelDecision, ModelKey, RegisteredModel, Row};
+use crate::supervisor::process::pid_is_alive;
+
+const TASK_KEYS: [&str; 4] = ["criticidad", "categorias", "complejidad", "rol"];
+
+#[derive(Debug, thiserror::Error)]
+pub enum QueryError {
+    #[error(transparent)]
+    History(#[from] HistoryError),
+    #[error(transparent)]
+    Selection(#[from] SelectionError),
+    #[error(transparent)]
+    Lookup(#[from] LookupError),
+    #[error("{0}")]
+    Rejected(String),
+    #[error("{0}")]
+    Invalid(String),
+}
+
+pub struct SelectionRequest<'a> {
+    pub task: &'a Row,
+    pub capacity: Capacity,
+    pub execution: Option<&'a str>,
+    pub authors: &'a [String],
+    pub excluded: &'a [String],
+    pub failure: Option<&'a FailedModel>,
+    pub exploration: bool,
+    pub record: bool,
+}
+
+pub struct RecentAssignments {
+    pub rows: Vec<Row>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UnbanOutcome {
+    #[serde(rename = "proveedor")]
+    pub provider: String,
+    #[serde(rename = "modelo")]
+    pub model: String,
+    #[serde(rename = "desbaneados")]
+    pub removed: usize,
+}
+
+#[derive(Deserialize)]
+struct OpenAssignment {
+    id: i64,
+    ejecucion_id: String,
+    tarea_id: String,
+    proveedor: String,
+    modelo: String,
+    pid: Option<i64>,
+}
+
+pub fn read_capacity(path: Option<&Path>) -> Result<Capacity, QueryError> {
+    let Some(path) = path.filter(|path| path.exists()) else {
+        return Ok(Capacity::default());
+    };
+    let invalid = |detail: String| {
+        QueryError::Invalid(format!(
+            "capacidad no válida en {}: {detail}",
+            path.display()
+        ))
+    };
+    let text = fs::read_to_string(path).map_err(|error| invalid(error.to_string()))?;
+    serde_json::from_str(&text).map_err(|error| invalid(error.to_string()))
+}
+
+pub fn select_task(
+    context: &CommandContext,
+    request: SelectionRequest<'_>,
+) -> Result<SelectionResult, QueryError> {
+    let mut history = if request.record {
+        Some(context.write_history()?)
+    } else {
+        context.read_history()?
+    };
+    let open: Vec<OpenAssignment> = typed(query_rows(history.as_ref(), |history| {
+        history.in_flight_detail(request.execution)
+    })?)?;
+    let mut capacity = request.capacity;
+    let mut prior_explorations = None;
+    let mut attempts: Vec<Attempt> = Vec::new();
+    if let Some(execution) = request.execution {
+        let task_id = task_key(request.task, "id")?;
+        capacity.merge_in_flight(
+            &context.config,
+            open.iter()
+                .map(|assignment| (assignment.proveedor.as_str(), assignment.modelo.as_str())),
+        );
+        prior_explorations = Some(explorations(history.as_ref(), execution)?);
+        attempts = typed(query_rows(history.as_ref(), |history| {
+            history.attempts(execution, task_id)
+        })?)?;
+    }
+    let task = parse_task(request.task)?;
+    let assignments = assignments(history.as_ref(), None, None)?;
+    let state = model_state(history.as_ref())?;
+    let descriptors = context.descriptors();
+    let mut result = select(SelectionInput {
+        config: &context.config,
+        policy: &context.policy,
+        task: &task,
+        capacity: &capacity,
+        descriptors: &descriptors,
+        history: &assignments,
+        options: SelectionOptions {
+            authors: request.authors,
+            excluded: request.excluded,
+            failure: request.failure,
+            prior_explorations: prior_explorations
+                .as_deref()
+                .filter(|_| request.exploration),
+            attempts: &attempts,
+            model_state: Some(&state),
+        },
+        now: Utc::now(),
+    })?
+    .with_warnings(orphan_warnings(&open));
+    if let (Some(history), Some(execution)) = (
+        history.as_mut().filter(|_| request.record),
+        request.execution,
+    ) {
+        result.selection_id = Some(record_selection(
+            history,
+            &context.policy,
+            execution,
+            request.task,
+            &result,
+        )?);
+    }
+    Ok(result)
+}
+
+pub fn model_statistics(
+    context: &CommandContext,
+    provider: Option<&str>,
+    model: Option<&str>,
+    category: Option<&str>,
+) -> Result<Vec<StatisticsRow>, QueryError> {
+    let history = context.read_history()?;
+    let assignments = assignments(history.as_ref(), provider, model)?;
+    Ok(statistics(
+        &assignments,
+        &context.policy,
+        category,
+        Utc::now(),
+    )?)
+}
+
+pub fn recent_assignments(
+    context: &CommandContext,
+    limit: i64,
+) -> Result<RecentAssignments, QueryError> {
+    let history = context.read_history()?;
+    let mut rows = query_rows(history.as_ref(), |history| history.history(limit))?;
+    for row in &mut rows {
+        if row["estado"] == "lanzado"
+            && let Some(pid) = row["pid"].as_i64().filter(|&pid| pid != 0)
+        {
+            row.insert("proceso_vivo".into(), process_alive(pid).into());
+        }
+    }
+    let open: Vec<OpenAssignment> = typed(query_rows(history.as_ref(), |history| {
+        history.in_flight_detail(None)
+    })?)?;
+    Ok(RecentAssignments {
+        rows,
+        warnings: orphan_warnings(&open),
+    })
+}
+
+pub fn registered_models(context: &CommandContext) -> Result<Vec<RegisteredModel>, QueryError> {
+    Ok(context
+        .read_history()?
+        .map(|history| history.registered_models())
+        .transpose()?
+        .unwrap_or_default())
+}
+
+pub fn pending(
+    context: &CommandContext,
+    capacity: &Capacity,
+    criticality: &str,
+    provider: Option<&str>,
+) -> Result<Vec<PendingModel>, QueryError> {
+    let state = model_state(context.read_history()?.as_ref())?;
+    let descriptors = context.descriptors();
+    Ok(pending_models(PendingModelsInput {
+        config: &context.config,
+        policy: &context.policy,
+        state: &state,
+        capacity,
+        descriptors: &descriptors,
+        criticality,
+        provider_filter: provider,
+        now: Utc::now(),
+    })?)
+}
+
+pub fn authorize_model(
+    context: &CommandContext,
+    provider: &str,
+    model: &str,
+    reason: Option<&str>,
+) -> Result<ModelDecision, QueryError> {
+    let (id, version) = configured_model(&context.config, provider, model)?;
+    if let Some(prohibited) =
+        prohibition(&context.policy, provider, &id).filter(|reason| !reason.is_empty())
+    {
+        return Err(QueryError::Rejected(format!(
+            "{provider}/{id} está prohibido por política: {prohibited}"
+        )));
+    }
+    Ok(context
+        .write_history()?
+        .authorize_model(provider, &id, &version, reason, false)?)
+}
+
+pub fn ban_model(
+    context: &CommandContext,
+    provider: &str,
+    model: &str,
+    reason: Option<&str>,
+    version_only: bool,
+) -> Result<ModelDecision, QueryError> {
+    let (id, version) = known_or_given(&context.config, provider, model);
+    let version = if version_only { version } else { String::new() };
+    Ok(context
+        .write_history()?
+        .ban_model(provider, &id, &version, reason)?)
+}
+
+pub fn unban_model(
+    context: &CommandContext,
+    provider: &str,
+    model: &str,
+) -> Result<UnbanOutcome, QueryError> {
+    let (id, _) = known_or_given(&context.config, provider, model);
+    let removed = context.write_history()?.unban_model(provider, &id)?;
+    Ok(UnbanOutcome {
+        provider: provider.to_owned(),
+        model: id,
+        removed,
+    })
+}
+
+fn parse_task(task: &Row) -> Result<Task, QueryError> {
+    for key in TASK_KEYS {
+        task_key(task, key)?;
+    }
+    serde_json::from_value(Value::Object(task.clone()))
+        .map_err(|error| QueryError::Invalid(format!("tarea no válida: {error}")))
+}
+
+fn task_key<'a>(task: &'a Row, key: &str) -> Result<&'a Value, SelectionError> {
+    task.get(key)
+        .ok_or_else(|| SelectionError::MissingKey(key.into()))
+}
+
+fn record_selection(
+    history: &mut History,
+    policy: &Policy,
+    execution: &str,
+    task: &Row,
+    result: &SelectionResult,
+) -> Result<i64, HistoryError> {
+    let mut row = task.clone();
+    row.insert("ejecucion_id".into(), execution.into());
+    history.record_task(&row, &policy.taxonomy, CRITICALITIES)?;
+    let result: Row = serde_json::from_value(serde_json::to_value(result)?)?;
+    history.record_selection(execution, &task["id"], &result)
+}
+
+fn configured_model(
+    config: &Config,
+    provider: &str,
+    model: &str,
+) -> Result<(String, String), LookupError> {
+    find_model(config, provider, model).map(|model| {
+        (
+            model.id.clone(),
+            model.version.as_str().unwrap_or_default().to_owned(),
+        )
+    })
+}
+
+fn known_or_given(config: &Config, provider: &str, model: &str) -> (String, String) {
+    configured_model(config, provider, model).unwrap_or_else(|_| (model.to_owned(), String::new()))
+}
+
+fn query_rows(
+    history: Option<&History>,
+    query: impl FnOnce(&History) -> Result<Vec<Row>, HistoryError>,
+) -> Result<Vec<Row>, HistoryError> {
+    history.map_or(Ok(Vec::new()), query)
+}
+
+fn typed<T: DeserializeOwned>(rows: Vec<Row>) -> Result<Vec<T>, HistoryError> {
+    rows.into_iter()
+        .map(|row| Ok(serde_json::from_value(Value::Object(row))?))
+        .collect()
+}
+
+fn assignments(
+    history: Option<&History>,
+    provider: Option<&str>,
+    model: Option<&str>,
+) -> Result<Vec<HistoricalAssignment>, HistoryError> {
+    typed(query_rows(history, |history| {
+        history.assignments_with_evaluations(provider, model)
+    })?)
+}
+
+fn explorations(history: Option<&History>, execution: &str) -> Result<Vec<bool>, HistoryError> {
+    Ok(
+        query_rows(history, |history| history.execution_selections(execution))?
+            .iter()
+            .map(|row| {
+                row.get("exploracion")
+                    .and_then(Value::as_i64)
+                    .is_some_and(|flag| flag != 0)
+            })
+            .collect(),
+    )
+}
+
+fn model_state(history: Option<&History>) -> Result<ModelState, HistoryError> {
+    let Some(history) = history else {
+        return Ok(ModelState::default());
+    };
+    let states = history.model_states()?;
+    let key = |key: ModelKey| (key.provider, key.model, key.version);
+    Ok(ModelState {
+        authorized: states.authorized.into_iter().map(key).collect(),
+        banned: states
+            .banned
+            .into_iter()
+            .map(|(model, reason)| (key(model), reason))
+            .collect(),
+    })
+}
+
+fn orphan_warnings(open: &[OpenAssignment]) -> Vec<String> {
+    open.iter()
+        .filter_map(|assignment| {
+            let pid = assignment.pid.filter(|&pid| pid != 0)?;
+            (!process_alive(pid)).then(|| {
+                format!(
+                    "asignación #{} ({}/{}, {}/{}, pid {pid}) sigue en estado 'lanzado' pero su proceso ya no existe; ciérrala con 'registrar cierre'",
+                    assignment.id,
+                    assignment.ejecucion_id,
+                    assignment.tarea_id,
+                    assignment.proveedor,
+                    assignment.modelo,
+                )
+            })
+        })
+        .collect()
+}
+
+fn process_alive(pid: i64) -> bool {
+    u32::try_from(pid).is_ok_and(pid_is_alive)
+}
