@@ -6,5 +6,5 @@ pub mod host;
 pub mod viewer;
 mod ws;
 
-pub use api::{BoundServer, FolderPicker, ServerOptions, bind};
+pub use api::{BoundServer, FolderPicker, ServerActivity, ServerOptions, bind};
 pub use error::StartError;

@@ -70,6 +70,10 @@ impl BoundServer {
         self.router.clone()
     }
 
+    pub fn activity(&self) -> ServerActivity {
+        ServerActivity(Arc::clone(&self.state))
+    }
+
     pub async fn serve(
         self,
         shutdown: impl Future<Output = ()> + Send + 'static,
@@ -79,6 +83,15 @@ impl BoundServer {
             .await;
         self.state.shutdown().await;
         served
+    }
+}
+
+#[derive(Clone)]
+pub struct ServerActivity(Shared);
+
+impl ServerActivity {
+    pub fn has_active_run(&self) -> bool {
+        self.0.active().is_some()
     }
 }
 
