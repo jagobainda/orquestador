@@ -19,7 +19,16 @@ export default defineConfig({
       testDir: "tests/desktop",
       outputDir: "test-results/desktop",
     },
-    { name: "installer", testDir: "tests/installer" },
-    { name: "skill", testDir: "tests/skill" },
+    {
+      name: "installer",
+      testDir: "tests/installer",
+      outputDir: "test-results/installer",
+    },
+    {
+      name: "skill",
+      testDir: "tests/skill",
+      outputDir: "test-results/skill",
+      dependencies: ["build"],
+    },
   ],
 });
