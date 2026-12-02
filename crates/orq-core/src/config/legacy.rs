@@ -1,0 +1,120 @@
+use std::borrow::Cow;
+use std::fmt::Write;
+
+use serde_json::Value;
+
+pub(crate) fn python_string_repr(text: &str) -> String {
+    let quote = if text.contains('\'') && !text.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
+    let mut repr = String::new();
+    repr.push(quote);
+    for character in text.chars() {
+        match character {
+            '\n' => repr.push_str(r"\n"),
+            '\r' => repr.push_str(r"\r"),
+            '\t' => repr.push_str(r"\t"),
+            '\\' => repr.push_str(r"\\"),
+            character if character == quote => {
+                repr.push('\\');
+                repr.push(character);
+            }
+            character if character.is_control() && (character as u32) < 256 => {
+                write!(repr, "\\x{:02x}", character as u32).unwrap();
+            }
+            character => repr.push(character),
+        }
+    }
+    repr.push(quote);
+    repr
+}
+
+pub(super) fn python_repr(value: &Value) -> Cow<'_, str> {
+    match value {
+        Value::Null => "None".into(),
+        Value::Bool(true) => "True".into(),
+        Value::Bool(false) => "False".into(),
+        Value::Number(number) => number.to_string().into(),
+        Value::String(string) => python_string_repr(string).into(),
+        Value::Array(values) => python_list_repr(values).into(),
+        Value::Object(object) => format!(
+            "{{{}}}",
+            object
+                .iter()
+                .map(|(key, value)| format!("{}: {}", python_string_repr(key), python_repr(value)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+        .into(),
+    }
+}
+
+pub(super) fn python_list_repr(values: &[Value]) -> String {
+    format!(
+        "[{}]",
+        values
+            .iter()
+            .map(|value| python_repr(value).into_owned())
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+}
+
+pub(super) fn python_text(value: &Value) -> Cow<'_, str> {
+    value
+        .as_str()
+        .map_or_else(|| python_repr(value), Cow::Borrowed)
+}
+
+pub(super) fn python_type(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "NoneType",
+        Value::Bool(_) => "bool",
+        Value::Number(number) if number.is_f64() => "float",
+        Value::Number(_) => "int",
+        Value::String(_) => "str",
+        Value::Array(_) => "list",
+        Value::Object(_) => "dict",
+    }
+}
+
+pub(super) fn python_number(value: &Value) -> Option<f64> {
+    value
+        .as_f64()
+        .or_else(|| value.as_bool().map(|boolean| u8::from(boolean).into()))
+}
+
+pub(super) fn python_equal(left: &Value, right: &Value) -> bool {
+    left == right
+        || left.is_number() != right.is_number()
+            && python_number(left)
+                .zip(python_number(right))
+                .is_some_and(|(left, right)| left == right)
+        || left.is_f64() != right.is_f64()
+            && left
+                .as_f64()
+                .zip(right.as_f64())
+                .is_some_and(|(left, right)| left == right)
+}
+
+pub(super) fn python_tuple<'a>(items: impl IntoIterator<Item = &'a str>) -> String {
+    let items = items
+        .into_iter()
+        .map(python_string_repr)
+        .collect::<Vec<_>>();
+    let trailing = if items.len() == 1 { "," } else { "" };
+    format!("({}{trailing})", items.join(", "))
+}
+
+pub(crate) fn python_truth(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(boolean) => *boolean,
+        Value::Number(number) => number.as_f64().is_some_and(|number| number != 0.0),
+        Value::String(string) => !string.is_empty(),
+        Value::Array(array) => !array.is_empty(),
+        Value::Object(object) => !object.is_empty(),
+    }
+}

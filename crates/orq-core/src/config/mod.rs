@@ -1,0 +1,189 @@
+mod legacy;
+mod prohibition;
+mod types;
+mod validation;
+mod versions;
+
+use std::fmt;
+
+use serde_json::Value;
+
+use legacy::python_text;
+pub(crate) use legacy::{python_string_repr, python_truth};
+use prohibition::first_prohibition;
+pub use prohibition::prohibition;
+pub use types::{
+    Budget, Config, EscalationPolicy, ExplorationPolicy, Integration, Model, Object, Policy,
+    Prohibition, Provider, SelectionPolicy,
+};
+pub use validation::{
+    CRITICALITIES, ROLES, TIERS, ValidationRegistry, validate_policy, validate_provider_toggle,
+    validate_providers,
+};
+pub use versions::{VersionNotice, detect_new_versions};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigError {
+    pub errors: Vec<String>,
+}
+
+impl fmt::Display for ConfigError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "Configuración no válida:")?;
+        for error in &self.errors {
+            write!(formatter, "\n  - {error}")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
+pub fn parse_document(text: &str, name: &str) -> Result<Value, ConfigError> {
+    serde_json::from_str(text).map_err(|error| ConfigError {
+        errors: vec![format!(
+            "{name}: JSON no válido en línea {}, columna {}",
+            error.line(),
+            error.column()
+        )],
+    })
+}
+
+pub fn load(
+    providers: &str,
+    policy: &str,
+    registry: &ValidationRegistry<'_>,
+) -> Result<(Config, Policy), ConfigError> {
+    let providers = parse_document(providers, "proveedores.json")?;
+    let policy = parse_document(policy, "politica.json")?;
+    load_values(providers, policy, registry)
+}
+
+pub fn load_values(
+    providers: Value,
+    policy: Value,
+    registry: &ValidationRegistry<'_>,
+) -> Result<(Config, Policy), ConfigError> {
+    let errors = validate_configuration(&providers, &policy, registry);
+    if !errors.is_empty() {
+        return Err(ConfigError { errors });
+    }
+    let incompatible = |name| ConfigError {
+        errors: vec![format!(
+            "{name}: estructura incompatible con la configuración v1"
+        )],
+    };
+    Ok((
+        serde_json::from_value(providers).map_err(|_| incompatible("proveedores.json"))?,
+        serde_json::from_value(policy).map_err(|_| incompatible("politica.json"))?,
+    ))
+}
+
+pub fn validate_configuration(
+    providers: &Value,
+    policy: &Value,
+    registry: &ValidationRegistry<'_>,
+) -> Vec<String> {
+    let mut errors = validate_providers(providers, registry);
+    errors.extend(validate_policy(policy));
+    if !errors.is_empty() {
+        return errors;
+    }
+
+    let rules = policy["modelos_prohibidos"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|rule| Some((rule["patron"].as_str()?, rule["motivo"].as_str()?)));
+    for provider in providers["proveedores"].as_array().into_iter().flatten() {
+        let provider_id = python_text(&provider["id"]);
+        for model in provider["modelos"].as_array().into_iter().flatten() {
+            if !python_truth(&model["habilitado"]) {
+                continue;
+            }
+            let model_id = python_text(&model["id"]);
+            if let Some(reason) = first_prohibition(rules.clone(), &provider_id, &model_id)
+                .filter(|reason| !reason.is_empty())
+            {
+                errors.push(format!(
+                    "proveedores[{provider_id}].modelos[{model_id}]: habilitado pero prohibido ({reason})"
+                ));
+            }
+        }
+    }
+    errors
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{}", python_string_repr(.0))]
+pub struct LookupError(pub String);
+
+pub fn find_provider<'a>(config: &'a Config, id: &str) -> Result<&'a Provider, LookupError> {
+    config
+        .providers
+        .iter()
+        .find(|provider| provider.id == id)
+        .ok_or_else(|| LookupError(format!("proveedor desconocido: {id}")))
+}
+
+pub fn find_model<'a>(
+    config: &'a Config,
+    provider: &str,
+    id_or_alias: &str,
+) -> Result<&'a Model, LookupError> {
+    find_provider(config, provider)?
+        .models
+        .iter()
+        .find(|model| {
+            model.id == id_or_alias
+                || model.alias.as_ref().and_then(Value::as_str) == Some(id_or_alias)
+        })
+        .ok_or_else(|| LookupError(format!("modelo desconocido en {provider}: {id_or_alias}")))
+}
+
+pub fn resolve_effort<'a>(
+    provider: &'a Provider,
+    model: &'a Model,
+    integration: Option<&Integration>,
+) -> (Option<&'a str>, Option<String>) {
+    let Some(requested) = model.effort.as_deref() else {
+        return (
+            None,
+            Some("el modelo no permite configurar esfuerzo".into()),
+        );
+    };
+    let target = if requested == "maximo" {
+        let Some(target) = model.efforts.as_ref().and_then(|efforts| {
+            provider
+                .effort_order
+                .iter()
+                .rev()
+                .find(|effort| efforts.contains(effort))
+        }) else {
+            return (
+                None,
+                Some("'maximo' exige una lista de esfuerzos verificada".into()),
+            );
+        };
+        target.as_str()
+    } else {
+        requested
+    };
+    if integration.is_some_and(|integration| integration.esfuerzo_por_invocacion == Some(false)) {
+        let default = model.default_effort.as_ref().unwrap_or(&Value::Null);
+        if default.as_str() != Some(target) {
+            return (
+                None,
+                Some(format!(
+                    "la integración no fija esfuerzo por invocación y el predeterminado ({}) no es {target}",
+                    python_text(default)
+                )),
+            );
+        }
+        return (
+            Some(target),
+            Some("esfuerzo garantizado solo por el valor predeterminado del modelo".into()),
+        );
+    }
+    (Some(target), None)
+}
