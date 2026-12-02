@@ -1,0 +1,4 @@
+{"role":"assistant","tool_calls":[{"type":"function","id":"call_demo_kimi","function":{"name":"Read","arguments":"{\"path\":\"src/main.rs\"}"}}]}
+{"role":"tool","tool_call_id":"call_demo_kimi","content":"fn main() {}"}
+{"role":"assistant","content":"Lectura terminada."}
+{"role":"meta","type":"session.resume_hint","session_id":"example_55555555-5555-4555-8555-555555555555","command":"kimi -r example_55555555-5555-4555-8555-555555555555","content":"To resume this session: kimi -r example_55555555-5555-4555-8555-555555555555"}
