@@ -1,3 +1,6 @@
+* text=auto eol=lf
 crates/orq-engine/src/providers/*/resources/** -text
 crates/orq-engine/src/providers/*/fixtures/** -text
 crates/*/tests/*/fixtures/** -text
+
+*.md linguist-detectable=true
