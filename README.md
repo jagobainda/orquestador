@@ -206,7 +206,7 @@ npm --prefix web ci
 npm --prefix e2e ci
 npm --prefix web run build
 cargo build --workspace --locked
-.\scripts\build-release.ps1 -Version 0.9.1 -Installer
+.\scripts\build-release.ps1 -Version 0.9.2 -Installer
 ```
 
 Build the web assets before the workspace, since the server embeds them. In a
@@ -214,7 +214,7 @@ checkout, start the web mode with `cargo run --locked -p orq-server` and the
 desktop app with `cargo run --locked -p orquestador-desktop`.
 
 The release script writes the portable executables and
-`releases\OrquestadorDesktop-Setup-0.9.1.exe`. Omit `-Installer` for portables
+`releases\OrquestadorDesktop-Setup-0.9.2.exe`. Omit `-Installer` for portables
 only. Pass `-Sign -CertThumbprint <thumbprint>` and, if needed, `-KeyInfoFile`
 to sign with Certum.
 
