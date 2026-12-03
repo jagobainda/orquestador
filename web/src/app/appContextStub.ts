@@ -7,10 +7,12 @@ export function appContextStub(
   return {
     state: initialAppState,
     providers: null,
+    activeRun: null,
     dataRevision: 0,
     selectProject: () => undefined,
     openRun: () => undefined,
     openActiveRun: () => Promise.resolve(),
+    refreshActiveRun: () => undefined,
     reloadProviders: () => Promise.resolve(),
     dataChanged: () => undefined,
     notifyError: () => undefined,

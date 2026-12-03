@@ -12,7 +12,7 @@ export const buttonClass = `rounded-control bg-surface px-5 py-2 font-medium tex
 
 export const fieldClass = `w-full rounded-control bg-surface px-4 py-3 text-ink inset-shadow-sunken placeholder:text-muted contrast-more:border contrast-more:border-muted ${focusRing}`;
 
-export const choiceClass = `size-4 shrink-0 accent-accent-strong ${focusRing}`;
+export const choiceClass = `size-4 shrink-0 accent-accent-strong contrast-more:outline contrast-more:outline-muted ${focusRing}`;
 
 export const alertClass = "font-medium text-accent-strong";
 

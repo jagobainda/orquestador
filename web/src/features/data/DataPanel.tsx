@@ -2,7 +2,6 @@ import { useId, useReducer, useState, type ChangeEvent } from "react";
 
 import { api, isApiError } from "../../api/client";
 import { useApp } from "../../app/AppContext";
-import { useActiveRun } from "../../app/useActiveRun";
 import {
   alertClass,
   buttonClass,
@@ -28,8 +27,7 @@ function saveFile(blob: Blob, name: string) {
 }
 
 export function DataPanel() {
-  const { notifyError, dataChanged } = useApp();
-  const { activeRun, refresh } = useActiveRun();
+  const { activeRun, refreshActiveRun, notifyError, dataChanged } = useApp();
   const [flow, dispatch] = useReducer(importReducer, initialImport);
   const [exporting, setExporting] = useState(false);
   const exportFailure = useFailure();
@@ -50,7 +48,7 @@ export function DataPanel() {
     notifyError(error);
     dispatch({ type: "failed", error });
     if (isApiError(error, "host_busy")) {
-      refresh();
+      refreshActiveRun();
     }
   };
 

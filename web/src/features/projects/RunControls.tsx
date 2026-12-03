@@ -4,7 +4,6 @@ import { api } from "../../api/client";
 import type { Project, Run } from "../../api/types";
 import { useApp } from "../../app/AppContext";
 import { isRunLive } from "../../app/runState";
-import { useActiveRun } from "../../app/useActiveRun";
 import { acceptsInput } from "../chat/conversation";
 import {
   alertClass,
@@ -16,11 +15,11 @@ import {
 import { pendingLabel, RUN_STATE_LABELS } from "./projects";
 
 export function RunControls({ project }: { project: Project }) {
-  const { state, openRun, openActiveRun } = useApp();
+  const { state, activeRun, openRun, openActiveRun, refreshActiveRun } =
+    useApp();
   const promptId = useId();
   const [prompt, setPrompt] = useState("");
   const [starting, setStarting] = useState(false);
-  const { activeRun, refresh } = useActiveRun();
   const { message, setMessage, fail } = useFailure();
   const run = state.activeRun?.run ?? null;
   const loading = state.activeRunId !== null && run === null;
@@ -42,7 +41,7 @@ export function RunControls({ project }: { project: Project }) {
       })
       .catch((error: unknown) => {
         fail(error);
-        refresh();
+        refreshActiveRun();
       })
       .finally(() => setStarting(false));
   };

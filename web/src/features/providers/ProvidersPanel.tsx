@@ -3,7 +3,6 @@ import { useId, useState } from "react";
 import { api } from "../../api/client";
 import type { Provider, ProviderQuota } from "../../api/types";
 import { useApp } from "../../app/AppContext";
-import { useActiveRun } from "../../app/useActiveRun";
 import {
   alertClass,
   buttonClass,
@@ -21,8 +20,7 @@ import {
 } from "./providers";
 
 export function ProvidersPanel() {
-  const { providers: list, reloadProviders, notifyError } = useApp();
-  const { activeRun } = useActiveRun();
+  const { providers: list, activeRun, reloadProviders, notifyError } = useApp();
   const [saving, setSaving] = useState(false);
   const { message, setMessage, fail } = useFailure();
 

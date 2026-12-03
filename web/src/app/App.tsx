@@ -9,6 +9,7 @@ import {
 
 import { api, isApiError } from "../api/client";
 import type { SocketStatus } from "../api/runSocket";
+import type { ActiveRun } from "../api/types";
 import { ChatPanel } from "../features/chat/ChatPanel";
 import { alertClass, cardClass } from "../features/chat/ui";
 import { DataPanel } from "../features/data/DataPanel";
@@ -48,7 +49,9 @@ async function restoreActiveRun(dispatch: Dispatch<AppAction>) {
 export function App() {
   const [state, dispatch] = useReducer(appReducer, initialAppState);
   const [providers, setProviders] = useState<ProviderList | null>(null);
+  const [activeRun, setActiveRun] = useState<ActiveRun | null>(null);
   const [dataRevision, setDataRevision] = useState(0);
+  const runState = state.activeRun?.run.state;
 
   const notifyError = useCallback((error: unknown) => {
     if (isApiError(error, "authentication_required")) {
@@ -71,20 +74,39 @@ export function App() {
     reloadProviders().catch(notifyError);
   }, [reloadProviders, notifyError, dataRevision]);
 
+  const refreshActiveRun = useCallback(() => {
+    api
+      .activeRun()
+      .then((response) => setActiveRun(response.activeRun))
+      .catch(notifyError);
+  }, [notifyError]);
+
+  useEffect(refreshActiveRun, [refreshActiveRun, state.activeRunId, runState]);
+
   const context = useMemo<AppContextValue>(
     () => ({
       state,
       providers,
+      activeRun,
       dataRevision,
       selectProject: (project) =>
         dispatch({ type: "project.selected", project }),
       openRun: (runId) => dispatch({ type: "run.opened", runId }),
       openActiveRun: () => restoreActiveRun(dispatch),
+      refreshActiveRun,
       reloadProviders,
       dataChanged: () => setDataRevision((revision) => revision + 1),
       notifyError,
     }),
-    [state, providers, dataRevision, reloadProviders, notifyError],
+    [
+      state,
+      providers,
+      activeRun,
+      dataRevision,
+      refreshActiveRun,
+      reloadProviders,
+      notifyError,
+    ],
   );
 
   return (
@@ -92,7 +114,11 @@ export function App() {
       <main className="mx-auto flex max-w-5xl flex-col gap-8 p-10">
         <header className="flex items-center justify-between">
           <h1 className="text-2xl font-semibold">Orquestador Desktop</h1>
-          <p data-testid="socket-state" className="text-accent-strong">
+          <p
+            role="status"
+            data-testid="socket-state"
+            className="text-accent-strong"
+          >
             {CONNECTION_LABELS[state.connection]}
           </p>
         </header>

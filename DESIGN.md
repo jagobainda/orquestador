@@ -53,7 +53,7 @@ Contrast follows WCAG 2.x relative luminance (sRGB linearization breakpoint 0.04
 | Deep orange (`accent`) | 4.07:1 | Supplemental decoration with a separate state cue |
 | Shade | 1.15:1 | Decorative shadow only |
 
-Normal text needs 4.5:1 and meaningful controls 3:1. Under `@media (prefers-contrast: more)`, `theme.css` redefines `--color-shade` as `#000000` so every shadow deepens, and controls add a 1 px `--color-muted` border with Tailwind's `contrast-more:` variant.
+Normal text needs 4.5:1 and meaningful controls 3:1. Under `@media (prefers-contrast: more)`, `theme.css` redefines `--color-shade` as `#000000` so every shadow deepens, and controls add a 1 px `--color-muted` border with Tailwind's `contrast-more:` variant. Native checkboxes and radios use a 1 px `--color-muted` outline instead, because Chromium ignores borders on native-appearance inputs.
 
 ## Depth
 
