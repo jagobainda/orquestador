@@ -8,7 +8,7 @@ pub const REDACTED: &str = "[redactado]";
 static SECRET_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"(sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_\w{20,}|AKIA[0-9A-Z]{16}|xox[bp]-[\w-]{10,}",
-        r"|-----BEGIN [A-Z ]*PRIVATE KEY-----|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,})",
+        r"|-----BEGIN [A-Z ]*PRIVATE KEY-----|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35})",
     ))
     .expect("valid secret pattern")
 });
@@ -98,5 +98,14 @@ mod tests {
         case(short_payload.clone(), false, &short_payload);
         case("texto normal".into(), false, "texto normal");
         case(String::new(), false, "");
+    }
+
+    #[test]
+    fn recognizes_google_api_keys() {
+        let key = format!("AIza{}-_9", "a".repeat(32));
+        case(format!("clave {key} fin"), true, "clave [redactado] fin");
+        for text in [&key[..key.len() - 1], &key.replacen("AIza", "aiza", 1)] {
+            case(text.into(), false, text);
+        }
     }
 }

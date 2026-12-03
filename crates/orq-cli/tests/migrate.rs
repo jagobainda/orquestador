@@ -488,3 +488,114 @@ fn path_overrides_are_incompatible_with_migration() {
     }
     assert!(sandbox.installed().is_empty());
 }
+
+#[test]
+fn an_interrupted_replacement_is_recovered_before_the_next_command() {
+    let sandbox = Sandbox::new();
+    seed(&sandbox.legacy(), "primero");
+    succeed(sandbox.migrate());
+    fs::remove_file(sandbox.legacy()).unwrap();
+    seed(&sandbox.legacy(), "segundo");
+    let mut command = sandbox.migrate();
+    command.arg("--sobrescribir");
+    let result = succeed(command);
+    let notice = result["avisos"][0].as_str().unwrap();
+    let backup = PathBuf::from(notice.strip_prefix(BACKUP_NOTICE).unwrap());
+    let intent = sandbox.root().join("backups").join("replace.json");
+    let generation = backup.file_name().unwrap().to_str().unwrap();
+    fs::write(&intent, json!({"generation": generation}).to_string()).unwrap();
+    fs::write(sandbox.root().join("politica.json"), "{").unwrap();
+
+    let mut command = sandbox.command();
+    command.arg("validar");
+    succeed(command);
+
+    assert!(!intent.exists());
+    assert_eq!(
+        sandbox.installed()["politica.json"],
+        DEFAULT_POLICY.as_bytes()
+    );
+    assert_eq!(sandbox.root_marker().as_deref(), Some("primero"));
+}
+
+fn verbatim_upper(path: &Path) -> PathBuf {
+    PathBuf::from(format!(r"\\?\{}", path.display()).to_uppercase())
+}
+
+fn with_legacy_db(sandbox: &Sandbox, db: &Path) -> Command {
+    let mut command = sandbox.command();
+    command
+        .arg("--config")
+        .arg(sandbox.skill().join("proveedores.json"))
+        .arg("--politica")
+        .arg(sandbox.skill().join("politica.json"))
+        .arg("--db")
+        .arg(db);
+    command
+}
+
+#[test]
+fn the_legacy_history_is_only_read_even_through_an_alias() {
+    let sandbox = Sandbox::new();
+    seed(&sandbox.legacy(), "legado");
+    let legacy_dir = sandbox.legacy().parent().unwrap().to_path_buf();
+    let before = listing(&legacy_dir);
+    let alias = verbatim_upper(&sandbox.legacy());
+
+    let mut command = with_legacy_db(&sandbox, &alias);
+    command.args(["modelo", "listar", "--json"]);
+    let models = succeed(command);
+
+    assert!(models.to_string().contains("legado"), "{models}");
+    let mut command = with_legacy_db(&sandbox, &alias);
+    command.args(["registrar", "ejecucion", "--datos"]).arg(
+        json!({"id": "nueva", "orquestador_proveedor": "claude", "orquestador_modelo": "opus"})
+            .to_string(),
+    );
+    let stderr = fail(command, 2);
+    assert!(stderr.contains("es de solo lectura"), "{stderr}");
+    assert_eq!(listing(&legacy_dir), before);
+}
+
+#[test]
+fn an_older_legacy_history_is_not_migrated_in_place() {
+    let sandbox = Sandbox::new();
+    seed_schema(&sandbox.legacy(), 2);
+    let legacy_dir = sandbox.legacy().parent().unwrap().to_path_buf();
+    let before = listing(&legacy_dir);
+
+    let mut command = with_legacy_db(&sandbox, &sandbox.legacy());
+    command.args(["historial", "--json"]);
+    let stderr = fail(command, 2);
+
+    assert!(stderr.contains("tiene el esquema 2"), "{stderr}");
+    assert_eq!(listing(&legacy_dir), before);
+}
+
+#[test]
+fn a_legacy_history_with_pending_wal_is_not_read() {
+    let sandbox = Sandbox::new();
+    let live = sandbox.path("vivo").join("historico.sqlite3");
+    let mut history = History::open(&live).unwrap();
+    history
+        .ban_model(PROVIDER, MODEL, "", Some("solo en el wal"))
+        .unwrap();
+    let legacy_dir = sandbox.legacy().parent().unwrap().to_path_buf();
+    fs::create_dir_all(&legacy_dir).unwrap();
+    for suffix in ["", "-wal"] {
+        fs::copy(
+            with_suffix(&live, suffix),
+            with_suffix(&sandbox.legacy(), suffix),
+        )
+        .unwrap();
+    }
+    drop(history);
+    let before = listing(&legacy_dir);
+
+    let mut command = with_legacy_db(&sandbox, &sandbox.legacy());
+    command.args(["modelo", "listar", "--json"]);
+    let stderr = fail(command, 2);
+
+    assert!(stderr.contains("transacciones sin consolidar"), "{stderr}");
+    assert_eq!(listing(&legacy_dir), before);
+}

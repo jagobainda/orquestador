@@ -5,8 +5,9 @@ use orq_core::secrets::contains_secret;
 use rusqlite::config::DbConfig;
 use rusqlite::types::{Value, ValueRef};
 use rusqlite::{Connection, OpenFlags};
+use sha2::{Digest, Sha256};
 
-use super::{HISTORY, PortableError, invalid};
+use super::{HISTORY, PortableError, Sha, invalid};
 use crate::store::legacy::{
     BUSY_TIMEOUT, SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_VERSION, user_version,
 };
@@ -29,6 +30,8 @@ SELECT 'key', i.name, k.seqno, k.cid, k.name, k.\"desc\", k.coll, k.key
   WHERE m.type = 'table'
 ORDER BY 1, 2, 3, 4, 5, 6, 7, 8
 ";
+
+pub(crate) type Content = (i64, Vec<(String, Vec<Vec<Value>>)>);
 
 pub(crate) fn snapshot(source: &Path, destination: &Path) -> Result<(), PortableError> {
     let target = destination
@@ -63,6 +66,42 @@ pub(crate) fn inspect(path: &Path) -> Result<i64, PortableError> {
         scan_secrets(conn)?;
         Ok(version)
     })
+}
+
+pub(crate) fn content(path: &Path) -> rusqlite::Result<Content> {
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    let version = user_version(&conn)?;
+    let tables: Vec<String> = conn
+        .prepare(
+            "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*' ORDER BY name",
+        )?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let rows = tables
+        .into_iter()
+        .map(|table| {
+            let rows = table_rows(&conn, &table)?;
+            Ok((table, rows))
+        })
+        .collect::<rusqlite::Result<_>>()?;
+    Ok((version, rows))
+}
+
+pub(super) fn digest(path: &Path) -> rusqlite::Result<Sha> {
+    Ok(Sha256::digest(format!("{:?}", content(path)?)).into())
+}
+
+fn table_rows(conn: &Connection, table: &str) -> rusqlite::Result<Vec<Vec<Value>>> {
+    let select = format!("SELECT * FROM \"{table}\"");
+    let columns = conn.prepare(&select)?.column_count();
+    let order: Vec<String> = (1..=columns).map(|index| index.to_string()).collect();
+    let mut statement = conn.prepare(&format!("{select} ORDER BY {}", order.join(", ")))?;
+    statement
+        .query_map([], |row| (0..columns).map(|index| row.get(index)).collect())?
+        .collect()
 }
 
 pub(super) fn check_integrity(path: &Path) -> Result<(), PortableError> {

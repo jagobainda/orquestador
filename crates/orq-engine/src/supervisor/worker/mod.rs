@@ -13,6 +13,7 @@ use orq_core::config::Integration;
 use orq_core::projection::WorkerState;
 use orq_core::python::python_text_mode;
 use orq_core::rounding::round_half_even;
+use rusqlite::types::Value as SqlValue;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -27,6 +28,7 @@ use crate::providers::{
 };
 use crate::store::legacy::{History, HistoryError};
 use crate::store::paths::DataRoot;
+use crate::store::portable;
 
 const REPORT_ORIGIN: &str = "último mensaje del trabajador";
 const TIMEOUT_CAUSE: &str = "infraestructura";
@@ -50,10 +52,24 @@ pub struct Assignment<'a> {
     pub causes: &'a [&'a str],
 }
 
+impl Assignment<'_> {
+    fn with_history<T>(
+        &self,
+        root: &DataRoot,
+        work: impl FnOnce(&mut History) -> Result<T, HistoryError>,
+    ) -> Result<T, LaunchError> {
+        let _lock = (self.history == root.history())
+            .then(|| portable::lock_shared(root))
+            .transpose()?;
+        Ok(work(&mut History::open(self.history)?)?)
+    }
+}
+
 #[derive(Debug)]
 pub struct LaunchOutcome {
     pub meta: Map<String, Value>,
     pub handoff_warning: Option<String>,
+    pub history_warning: Option<String>,
 }
 
 impl LaunchOutcome {
@@ -94,16 +110,19 @@ pub fn launch(launch: WorkerLaunch<'_>) -> Result<LaunchOutcome, LaunchError> {
         data_root,
         hosted,
     } = launch;
-    let mut history = None;
+    let mut identity = None;
+    let mut task = None;
     if let Some(assignment) = &assignment {
-        let opened = History::open(assignment.history)?;
-        if !opened.assignment_exists(assignment.id)? {
-            return Err(LaunchError::Rejected(format!(
-                "asignación {} inexistente",
-                assignment.id
-            )));
-        }
-        history = Some(opened);
+        let found = assignment.with_history(data_root, |history| {
+            task = hosted
+                .is_some()
+                .then(|| history.assignment_task(assignment.id).ok().flatten())
+                .flatten();
+            history.assignment_identity(assignment.id)
+        })?;
+        identity = Some(found.ok_or_else(|| {
+            LaunchError::Rejected(format!("asignación {} inexistente", assignment.id))
+        })?);
     }
     let by_file = adapter
         .descriptor()
@@ -149,11 +168,6 @@ pub fn launch(launch: WorkerLaunch<'_>) -> Result<LaunchOutcome, LaunchError> {
         ("stderr".into(), path_text(&stderr).into()),
     ]);
     let handoff = hosted.map(|run| {
-        let task = history
-            .as_ref()
-            .zip(assignment.as_ref())
-            .and_then(|(history, assignment)| history.assignment_task(assignment.id).ok())
-            .flatten();
         run.start(LaunchRecord {
             launch_id: Uuid::new_v4(),
             assignment_id: assignment.as_ref().map(|assignment| assignment.id),
@@ -193,15 +207,22 @@ pub fn launch(launch: WorkerLaunch<'_>) -> Result<LaunchOutcome, LaunchError> {
         integration: &integration.adaptador,
         request: &request,
         meta_path: &meta_path,
-        assignment: assignment.as_ref().zip(history),
+        data_root,
+        assignment: assignment.as_ref().zip(identity),
         handoff,
+        history_warning: None,
         started_at,
         stdout,
         stderr,
         meta,
     };
     let supervised = worker.supervise(&command, input, started, deadline);
-    let Worker { handoff, meta, .. } = worker;
+    let Worker {
+        handoff,
+        meta,
+        history_warning,
+        ..
+    } = worker;
     let handoff_warning = handoff.and_then(|mut handoff| {
         if supervised.is_err() && !handoff.is_finished() {
             handoff.finish(Terminal {
@@ -217,6 +238,7 @@ pub fn launch(launch: WorkerLaunch<'_>) -> Result<LaunchOutcome, LaunchError> {
     supervised.map(|()| LaunchOutcome {
         meta,
         handoff_warning,
+        history_warning,
     })
 }
 
@@ -226,8 +248,10 @@ struct Worker<'a> {
     integration: &'a str,
     request: &'a LaunchRequest,
     meta_path: &'a Path,
-    assignment: Option<(&'a Assignment<'a>, History)>,
+    data_root: &'a DataRoot,
+    assignment: Option<(&'a Assignment<'a>, Vec<SqlValue>)>,
     handoff: Option<Handoff>,
+    history_warning: Option<String>,
     started_at: DateTime<Utc>,
     stdout: PathBuf,
     stderr: PathBuf,
@@ -235,6 +259,30 @@ struct Worker<'a> {
 }
 
 impl Worker<'_> {
+    fn record(
+        &mut self,
+        write: impl FnOnce(&mut History, &Assignment<'_>) -> Result<(), HistoryError>,
+    ) -> Result<bool, LaunchError> {
+        let Some((assignment, identity)) = &self.assignment else {
+            return Ok(false);
+        };
+        let current = assignment.with_history(self.data_root, |history| {
+            if history.assignment_identity(assignment.id)?.as_ref() != Some(identity) {
+                return Ok(false);
+            }
+            write(history, assignment).map(|()| true)
+        })?;
+        if !current {
+            self.history_warning = Some(format!(
+                "aviso: el histórico {} cambió durante el trabajo; no se registra la asignación {}",
+                assignment.history.display(),
+                assignment.id
+            ));
+            self.assignment = None;
+        }
+        Ok(current)
+    }
+
     fn supervise(
         &mut self,
         command: &CommandSpec,
@@ -266,9 +314,9 @@ impl Worker<'_> {
         if let Some(handoff) = &mut self.handoff {
             handoff.running(pid);
         }
-        if let Some((assignment, history)) = &mut self.assignment {
-            history.update_assignment_pid(assignment.id, pid.into())?;
-        }
+        self.record(|history, assignment| {
+            history.update_assignment_pid(assignment.id, pid.into())
+        })?;
         process.write_stdin(input)?;
         let marker = self.meta_path.with_extension("cancelar");
         let exit = process.wait_until(deadline, || Ok(marker.exists()))?;
@@ -364,7 +412,11 @@ impl Worker<'_> {
             self.meta
                 .insert("salida_origen".into(), REPORT_ORIGIN.into());
         }
-        if let Some((assignment, history)) = &mut self.assignment {
+        if let Some(id) = self
+            .assignment
+            .as_ref()
+            .map(|(assignment, _)| assignment.id)
+        {
             let closure = [
                 "estado",
                 "causa_fallo",
@@ -378,9 +430,11 @@ impl Worker<'_> {
                 (key.to_owned(), value)
             })
             .collect();
-            history.close_assignment(&assignment.id.into(), &closure, assignment.causes)?;
-            self.meta
-                .insert("asignacion_id".into(), assignment.id.into());
+            if self.record(|history, assignment| {
+                history.close_assignment(&id.into(), &closure, assignment.causes)
+            })? {
+                self.meta.insert("asignacion_id".into(), id.into());
+            }
         }
         if let Some(handoff) = &mut self.handoff {
             let session_id = metadata

@@ -39,7 +39,10 @@ pub(super) fn launch(
         },
     )?;
     print_json(&outcome.meta)?;
-    if let Some(warning) = &outcome.handoff_warning {
+    for warning in [&outcome.handoff_warning, &outcome.history_warning]
+        .into_iter()
+        .flatten()
+    {
         eprintln!("{warning}");
     }
     if outcome.completed() {

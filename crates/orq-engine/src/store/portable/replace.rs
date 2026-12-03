@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::{HISTORY, NAMES, PortableError, Sha, database, invalid, paths, sha256, targets};
 use crate::store::config::write_atomic;
-use crate::store::paths::{DataFiles, DataRoot, ExclusiveLock};
+use crate::store::paths::{DataFiles, DataRoot, ExclusiveLock, SharedLock};
 
 const INTENT: &str = "replace.json";
 const BACKUP_INDEX: &str = "backup.json";
@@ -33,6 +33,17 @@ pub fn replace(
 ) -> Result<PathBuf, PortableError> {
     recover(lock, root)?;
     replace_files(root, sources, None)
+}
+
+pub fn lock_shared(root: &DataRoot) -> io::Result<SharedLock> {
+    loop {
+        let shared = root.lock_shared()?;
+        if !root.backups().join(INTENT).exists() {
+            return Ok(shared);
+        }
+        drop(shared);
+        recover(&root.lock_exclusive()?, root).map_err(io::Error::other)?;
+    }
 }
 
 pub fn recover(_lock: &ExclusiveLock, root: &DataRoot) -> Result<bool, PortableError> {

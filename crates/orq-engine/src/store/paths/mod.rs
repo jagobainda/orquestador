@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 pub const DATA_DIR_ENV: &str = "ORQ_DATA_DIR";
 pub const LEGACY_HISTORY_ENV: &str = "ORQUESTADOR_HISTORICO";
+const LOCAL_DATA_ENV: &str = "LOCALAPPDATA";
 
 const APP_DIR: &str = "OrquestadorDesktop";
 const LEGACY_DIR: &str = "orquestador";
@@ -28,6 +29,25 @@ impl PathEnv {
             legacy_history: std::env::var_os(LEGACY_HISTORY_ENV),
             local_data: dirs::data_local_dir(),
         }
+    }
+
+    pub fn python_skill() -> Self {
+        Self {
+            legacy_history: std::env::var_os(LEGACY_HISTORY_ENV),
+            local_data: non_empty(&std::env::var_os(LOCAL_DATA_ENV))
+                .map(PathBuf::from)
+                .or_else(dirs::data_local_dir),
+            ..Self::default()
+        }
+    }
+
+    pub fn protects_history(&self, path: &Path) -> bool {
+        let path = comparable(path);
+        self.legacy_dir()
+            .is_some_and(|dir| path.starts_with(&comparable(&dir)))
+            || self
+                .legacy_history_source(None)
+                .is_some_and(|history| path == comparable(&history))
     }
 
     pub fn legacy_dir(&self) -> Option<PathBuf> {

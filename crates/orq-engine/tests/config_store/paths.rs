@@ -158,3 +158,50 @@ fn root_locks_coordinate_shared_and_exclusive_access() {
     drop(shared);
     assert!(probe().try_lock().is_ok());
 }
+
+#[cfg(windows)]
+#[test]
+fn legacy_history_aliases_are_protected() {
+    let local = TempDir::new().unwrap();
+    let base = local.path();
+    let legacy_dir = base.join("orquestador");
+    fs::create_dir(&legacy_dir).unwrap();
+    let history = legacy_dir.join("historico.sqlite3");
+    File::create(&history).unwrap();
+    let custom = base.join("propio").join("entorno.sqlite3");
+    fs::create_dir(custom.parent().unwrap()).unwrap();
+    let link = base.join("enlace");
+    let status = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&link)
+        .arg(&legacy_dir)
+        .output()
+        .unwrap()
+        .status;
+    assert!(status.success());
+    let env = PathEnv {
+        legacy_history: Some(custom.clone().into()),
+        ..env(base, None)
+    };
+    let verbatim = |path: &Path| PathBuf::from(format!(r"\\?\{}", path.display()));
+    for alias in [
+        history.clone(),
+        PathBuf::from(history.display().to_string().to_uppercase()),
+        verbatim(&history),
+        base.join("x")
+            .join("..")
+            .join("orquestador")
+            .join("otro.sqlite3"),
+        link.join("historico.sqlite3"),
+        custom.clone(),
+        verbatim(&PathBuf::from(custom.display().to_string().to_uppercase())),
+    ] {
+        assert!(env.protects_history(&alias), "{}", alias.display());
+    }
+    for other in [
+        base.join("propio").join("otro.sqlite3"),
+        base.join("orquestador-desktop").join("historico.sqlite3"),
+    ] {
+        assert!(!env.protects_history(&other), "{}", other.display());
+    }
+}

@@ -17,7 +17,7 @@ use super::config::{self, ConfigStoreError, Revision};
 use super::legacy::{History, HistoryError, SCHEMA_VERSION};
 use super::paths::{DataFiles, DataRoot, ExclusiveLock, Overrides, SharedLock};
 
-pub use replace::{recover, replace};
+pub use replace::{lock_shared, recover, replace};
 
 pub const FORMAT_VERSION: u32 = 1;
 pub const ARCHIVE_LIMIT: u64 = 100 * 1024 * 1024;
@@ -63,8 +63,14 @@ pub struct StagedImport {
     staging: TempDir,
     manifest: Manifest,
     digests: [Sha; 3],
-    base: Option<Revision>,
+    base: Base,
     will_replace: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Base {
+    config: Option<Revision>,
+    history: Option<Sha>,
 }
 
 impl StagedImport {
@@ -135,7 +141,7 @@ pub fn stage_import(
     Ok(StagedImport {
         manifest,
         digests,
-        base: current_revision(&targets)?,
+        base: current_base(root)?,
         will_replace: paths(&targets).iter().any(|path| path.exists()),
         staging,
     })
@@ -147,7 +153,7 @@ pub fn commit_import(
     staged: StagedImport,
 ) -> Result<PathBuf, PortableError> {
     recover(lock, root)?;
-    if current_revision(&targets(root))? != staged.base {
+    if current_base(root)? != staged.base {
         return Err(PortableError::Stale);
     }
     replace::replace_files(root, &staged.files(), Some(&staged.digests))
@@ -190,14 +196,22 @@ fn read_text(path: &Path, name: &str) -> Result<String, PortableError> {
     String::from_utf8(fs::read(path)?).map_err(|_| invalid(format!("{name} no está en UTF-8")))
 }
 
-fn current_revision(files: &DataFiles) -> Result<Option<Revision>, PortableError> {
-    match config::read(files) {
-        Ok(document) => Ok(Some(document.revision)),
+fn current_base(root: &DataRoot) -> Result<Base, PortableError> {
+    let config = match config::read(&targets(root)) {
+        Ok(document) => Some(document.revision),
         Err(ConfigStoreError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
-            Ok(None)
+            None
         }
-        Err(error) => Err(error.into()),
-    }
+        Err(error) => return Err(error.into()),
+    };
+    let history = root.history();
+    Ok(Base {
+        config,
+        history: history
+            .exists()
+            .then(|| database::digest(&history))
+            .transpose()?,
+    })
 }
 
 fn targets(root: &DataRoot) -> DataFiles {

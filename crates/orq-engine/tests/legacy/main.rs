@@ -983,8 +983,14 @@ fn queries_keep_python_row_shapes() {
     let task = fixture.history.assignment_task(open).unwrap().unwrap();
     assert_eq!(task.task_id, "S");
     assert_eq!(task.selection_reason.as_deref(), Some("Calidad demostrada"));
-    assert!(fixture.history.assignment_exists(ids[0]).unwrap());
-    assert!(!fixture.history.assignment_exists(999).unwrap());
+    assert!(
+        fixture
+            .history
+            .assignment_identity(ids[0])
+            .unwrap()
+            .is_some()
+    );
+    assert!(fixture.history.assignment_identity(999).unwrap().is_none());
 
     let samples = fixture
         .history

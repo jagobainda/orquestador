@@ -12,8 +12,8 @@ use serde_json::Value;
 use tempfile::TempDir;
 
 use super::legacy::{History, HistoryError, SCHEMA_VERSION};
-use super::paths::{DataFiles, DataRoot, ExclusiveLock, LEGACY_HISTORY_ENV, Overrides, PathEnv};
-use super::portable::{self, PortableError};
+use super::paths::{DataFiles, DataRoot, ExclusiveLock, Overrides, PathEnv};
+use super::portable::{self, PortableError, database};
 
 const PROVIDERS: &str = "proveedores.json";
 const POLICY: &str = "politica.json";
@@ -29,11 +29,6 @@ pub struct Sources {
 
 impl Sources {
     pub fn locate(skill: &Path, history: Option<&Path>) -> Result<Self, MigrateError> {
-        let env = PathEnv {
-            legacy_history: env::var_os(LEGACY_HISTORY_ENV),
-            local_data: env_dir("LOCALAPPDATA").or_else(dirs::data_local_dir),
-            ..PathEnv::default()
-        };
         let clones = env_dir("USERPROFILE")
             .or_else(dirs::home_dir)
             .map(|home| {
@@ -46,7 +41,7 @@ impl Sources {
         Ok(Self {
             skill: skill.to_path_buf(),
             clones,
-            history: env
+            history: PathEnv::python_skill()
                 .legacy_history_source(history)
                 .ok_or(MigrateError::NoHistorySource)?,
         })
@@ -212,7 +207,7 @@ fn same_data(targets: &DataFiles, staged: &DataFiles) -> Result<bool, MigrateErr
     Ok(same_json(&targets.providers, &staged.providers)
         && same_json(&targets.policy, &staged.policy)
         && targets.history.exists()
-        && history::content(&targets.history)? == history::content(&staged.history)?)
+        && database::content(&targets.history)? == database::content(&staged.history)?)
 }
 
 fn json(path: &Path) -> Option<Value> {

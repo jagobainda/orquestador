@@ -6,11 +6,11 @@ use orq_core::event::{
     EventBody, INPUT_SUMMARY_LIMIT, Message, ResultOutcome, ResultScope, Speaker, Status,
     StatusState, TEXT_LIMIT, ToolResult, ToolUse, TurnResult,
 };
-use rusqlite::{Connection, OpenFlags};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::providers::{AdapterError, ObservedEvent, ObservedRun, ProviderIo, RecordPayload, SessionMetadata, TranscriptContext, TranscriptLocation, TranscriptRecord, TranscriptSource, json_lines};
+use crate::store::open_immutable;
 
 const STDOUT_LIMIT: u64 = 64 << 20;
 const CORRELATION_LIMIT: usize = 4096;
@@ -122,25 +122,8 @@ pub fn conversation_source(run: &ObservedRun, io: &ProviderIo) -> Option<Transcr
     })
 }
 
-fn immutable_read_only_uri(path: &Path) -> Option<String> {
-    let path = path
-        .to_str()?
-        .replace('\\', "/")
-        .replace('%', "%25")
-        .replace('?', "%3f")
-        .replace('#', "%23");
-    let root = if path.starts_with('/') { "" } else { "/" };
-    Some(format!("file:{root}{path}?mode=ro&immutable=1"))
-}
-
 fn records_conversation(path: &Path, conversation: Uuid) -> bool {
-    let Some(uri) = immutable_read_only_uri(path) else {
-        return false;
-    };
-    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
-        | OpenFlags::SQLITE_OPEN_URI
-        | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    Connection::open_with_flags(uri, flags)
+    open_immutable(path)
         .and_then(|database| {
             database.query_row(
                 "SELECT count(*) FROM trajectory_meta WHERE cascade_id = ?1",

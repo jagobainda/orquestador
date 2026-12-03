@@ -1,6 +1,7 @@
 use std::fs;
 
 use orq_engine::store::config::{DEFAULT_POLICY, DEFAULT_PROVIDERS};
+use orq_engine::store::legacy::History;
 use orq_engine::store::paths::DataFiles;
 use orq_engine::store::portable::{PortableError, recover, replace};
 use serde_json::json;
@@ -23,6 +24,23 @@ fn stale_base_revision_is_rejected_without_changes() {
     let before = target.content();
 
     assert!(matches!(target.commit(staged), Err(PortableError::Stale)));
+    assert_eq!(target.content(), before);
+    assert!(target.generations().is_empty());
+}
+
+#[test]
+fn history_committed_after_the_preview_is_stale() {
+    let source = Fixture::seeded("a", 1);
+    let target = Fixture::seeded("b", 2);
+    let staged = target.stage(&source.export().unwrap()).unwrap();
+    let mut writer = History::open(&target.root.history()).unwrap();
+    writer
+        .ban_model("proveedor", "modelo", "", Some("solo en el wal"))
+        .unwrap();
+    let before = target.content();
+
+    assert!(matches!(target.commit(staged), Err(PortableError::Stale)));
+    drop(writer);
     assert_eq!(target.content(), before);
     assert!(target.generations().is_empty());
 }

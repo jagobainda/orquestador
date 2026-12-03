@@ -3,18 +3,12 @@ use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use rusqlite::types::Value;
-use rusqlite::{Connection, OpenFlags};
-
 use super::{HISTORY, MigrateError};
-use crate::store::legacy::user_version;
 use crate::store::portable::database;
 
 #[cfg(windows)]
 const FILE_SHARE_READ: u32 = 1;
 const COPIED_SUFFIXES: [&str; 3] = ["", "-wal", "-journal"];
-
-type Content = (i64, Vec<(String, Vec<Vec<Value>>)>);
 
 pub(super) fn stage(source: &Path, staging: &Path, staged: &Path) -> Result<i64, MigrateError> {
     let unsafe_source = |reason: String| MigrateError::Snapshot {
@@ -27,38 +21,6 @@ pub(super) fn stage(source: &Path, staging: &Path, staged: &Path) -> Result<i64,
     copy_quiescent(source, &copy).map_err(|error| unsafe_source(error.to_string()))?;
     database::snapshot(&copy, staged).map_err(|error| unsafe_source(error.to_string()))?;
     Ok(database::inspect(staged)?)
-}
-
-pub(super) fn content(path: &Path) -> rusqlite::Result<Content> {
-    let conn = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
-    let version = user_version(&conn)?;
-    let tables: Vec<String> = conn
-        .prepare(
-            "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*' ORDER BY name",
-        )?
-        .query_map([], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    let rows = tables
-        .into_iter()
-        .map(|table| {
-            let rows = table_rows(&conn, &table)?;
-            Ok((table, rows))
-        })
-        .collect::<rusqlite::Result<_>>()?;
-    Ok((version, rows))
-}
-
-fn table_rows(conn: &Connection, table: &str) -> rusqlite::Result<Vec<Vec<Value>>> {
-    let select = format!("SELECT * FROM \"{table}\"");
-    let columns = conn.prepare(&select)?.column_count();
-    let order: Vec<String> = (1..=columns).map(|index| index.to_string()).collect();
-    let mut statement = conn.prepare(&format!("{select} ORDER BY {}", order.join(", ")))?;
-    statement
-        .query_map([], |row| (0..columns).map(|index| row.get(index)).collect())?
-        .collect()
 }
 
 fn copy_quiescent(source: &Path, copy: &Path) -> io::Result<()> {

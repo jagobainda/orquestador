@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use rusqlite::types::Value as SqlValue;
 use rusqlite::{OptionalExtension, params, params_from_iter};
 use serde::Serialize;
 use serde_json::Value;
@@ -46,16 +47,18 @@ pub struct AssignmentTask {
 }
 
 impl History {
-    pub fn assignment_exists(&self, assignment_id: i64) -> Result<bool, HistoryError> {
+    pub fn assignment_identity(
+        &self,
+        assignment_id: i64,
+    ) -> Result<Option<Vec<SqlValue>>, HistoryError> {
         Ok(self
             .conn
             .query_row(
-                "SELECT 1 FROM asignaciones WHERE id=?",
+                "SELECT ejecucion_id, tarea_id, intento, inicio FROM asignaciones WHERE id=?",
                 [assignment_id],
-                |_| Ok(()),
+                |row| (0..4).map(|index| row.get(index)).collect(),
             )
-            .optional()?
-            .is_some())
+            .optional()?)
     }
 
     pub fn assignment_task(

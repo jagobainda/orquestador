@@ -89,6 +89,16 @@ pub fn launch(
             .ok_or_else(|| CommandError::Rejected(format!("'{}'", options.role)))?,
     };
     let causes = context.escalation_causes();
+    let assignment = worker
+        .assignment
+        .map(|id| {
+            context.writable_history().map(|history| Assignment {
+                id,
+                history,
+                causes: &causes,
+            })
+        })
+        .transpose()?;
     context.release_lock();
     Ok(worker::launch(WorkerLaunch {
         adapter: prepared.adapter,
@@ -98,11 +108,7 @@ pub fn launch(
         request: prepared.request,
         meta: worker.meta.to_path_buf(),
         timeout_s,
-        assignment: worker.assignment.map(|id| Assignment {
-            id,
-            history: &context.files.history,
-            causes: &causes,
-        }),
+        assignment,
         data_root: &context.root,
         hosted: HostedRun::from_env(&context.root),
     })?)

@@ -22,8 +22,10 @@ use orq_engine::providers::{
     ProviderAdapter, ProviderIo, ProviderResource, Registry, SessionMetadata, SessionRequest,
     StdinKind, TranscriptContext, TranscriptRecord, WorkerExit, WorkerOutcome,
 };
+use orq_engine::store::config::{DEFAULT_POLICY, DEFAULT_PROVIDERS};
 use orq_engine::store::legacy::History;
-use orq_engine::store::paths::{DataRoot, PathEnv};
+use orq_engine::store::paths::{DataFiles, DataRoot, PathEnv};
+use orq_engine::store::portable::replace;
 use orq_engine::supervisor::process::pid_is_alive;
 use orq_engine::supervisor::worker::{
     Assignment, HostedRun, LaunchError, LaunchOutcome, WorkerLaunch, cancel, launch,
@@ -715,6 +717,68 @@ fn missing_assignment_is_rejected_before_any_write() {
     assert_eq!(error.to_string(), "asignación 999 inexistente");
     assert!(!case.meta().exists());
     assert!(!case.scratch.join("meta.stdout.log").exists());
+}
+
+#[test]
+fn a_history_replaced_during_the_run_is_left_untouched() {
+    let case = Case::new();
+    let assignment = case.seed_assignment();
+    fs::copy(case.history(), case.root.history()).unwrap();
+    fs::write(case.root.providers(), DEFAULT_PROVIDERS).unwrap();
+    fs::write(case.root.policy(), DEFAULT_POLICY).unwrap();
+    let fresh = case.dir.path().join("importado");
+    fs::create_dir(&fresh).unwrap();
+    let sources = DataFiles {
+        providers: fresh.join("proveedores.json"),
+        policy: fresh.join("politica.json"),
+        history: fresh.join("historico.sqlite3"),
+    };
+    fs::write(&sources.providers, DEFAULT_PROVIDERS).unwrap();
+    fs::write(&sources.policy, DEFAULT_POLICY).unwrap();
+    drop(History::open(&sources.history).unwrap());
+    let policy = policy();
+    let causes = causes(&policy);
+    let history = case.root.history();
+    let integration = integration("prueba-cli");
+    let mut worker = case.worker(&integration, "DORMIR=3");
+    worker.assignment = Some(Assignment {
+        id: assignment,
+        history: &history,
+        causes: &causes,
+    });
+    let root = case.root.clone();
+    let stdout = case.scratch.join("meta.stdout.log");
+    let importer = thread::spawn(move || {
+        wait_for(|| fs::read_to_string(&stdout).is_ok_and(|text| text.contains("cwd:")));
+        replace(&root.lock_exclusive().unwrap(), &root, &sources).unwrap()
+    });
+
+    let outcome = launch(worker).unwrap();
+
+    let backup = importer.join().unwrap();
+    assert!(outcome.completed());
+    assert!(!outcome.meta.contains_key("asignacion_id"));
+    assert_eq!(
+        outcome.history_warning.unwrap(),
+        format!(
+            "aviso: el histórico {} cambió durante el trabajo; no se registra la asignación {assignment}",
+            history.display()
+        )
+    );
+    let imported: i64 = rusqlite::Connection::open(&history)
+        .unwrap()
+        .query_row("SELECT count(*) FROM asignaciones", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(imported, 0);
+    let previous: String = rusqlite::Connection::open(backup.join("historico.sqlite3"))
+        .unwrap()
+        .query_row(
+            "SELECT estado FROM asignaciones WHERE id=?",
+            [assignment],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(previous, "lanzado");
 }
 
 #[test]

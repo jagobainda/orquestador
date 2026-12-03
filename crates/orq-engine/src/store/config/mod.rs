@@ -16,6 +16,8 @@ use super::paths::{DataFiles, ExclusiveLock};
 pub const DEFAULT_PROVIDERS: &str = include_str!("../../../defaults/proveedores.json");
 pub const DEFAULT_POLICY: &str = include_str!("../../../defaults/politica.json");
 
+const INSTALL_INTENT: &str = "defaults.pending";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Revision(String);
 
@@ -122,28 +124,32 @@ pub fn set_provider_enabled(
 }
 
 pub fn install_defaults(files: &DataFiles) -> Result<bool, ConfigStoreError> {
-    if files.providers.exists() || files.policy.exists() {
-        return Ok(false);
+    let intent = files.providers.with_file_name(INSTALL_INTENT);
+    if !intent.exists() {
+        if files.providers.exists() || files.policy.exists() {
+            return Ok(false);
+        }
+        write_atomic(&intent, b"").map_err(io_error(&intent))?;
     }
-    for (path, text) in [
+    let missing: Vec<_> = [
         (&files.providers, DEFAULT_PROVIDERS),
         (&files.policy, DEFAULT_POLICY),
-    ] {
-        create_new(path, text.as_bytes()).map_err(io_error(path))?;
+    ]
+    .into_iter()
+    .filter(|(path, _)| !path.exists())
+    .map(|(path, text)| staged(path, text.as_bytes()).map_err(io_error(path)))
+    .collect::<Result<_, _>>()?;
+    for (file, target) in missing {
+        file.persist_noclobber(&target)
+            .map_err(|error| io_error(&target)(error.error))?;
     }
+    fs::remove_file(&intent).map_err(io_error(&intent))?;
     Ok(true)
 }
 
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let (file, target) = staged(path, bytes)?;
     file.persist(target).map(drop).map_err(|error| error.error)
-}
-
-fn create_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let (file, target) = staged(path, bytes)?;
-    file.persist_noclobber(target)
-        .map(drop)
-        .map_err(|error| error.error)
 }
 
 fn staged(path: &Path, bytes: &[u8]) -> io::Result<(NamedTempFile, PathBuf)> {

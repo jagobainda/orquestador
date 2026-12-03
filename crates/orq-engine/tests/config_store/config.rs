@@ -281,6 +281,24 @@ fn defaults_initialize_only_an_empty_data_root() {
 }
 
 #[test]
+fn an_interrupted_default_install_is_completed_without_overwriting() {
+    let store = Store::new("{}");
+    fs::remove_file(&store.files.policy).unwrap();
+    let intent = store.root.path().join("defaults.pending");
+    fs::write(&intent, "").unwrap();
+
+    assert!(install_defaults(&store.files).unwrap());
+
+    assert_eq!(store.providers(), "{}");
+    assert_eq!(
+        fs::read_to_string(&store.files.policy).unwrap(),
+        DEFAULT_POLICY
+    );
+    assert!(!intent.exists());
+    assert!(!install_defaults(&store.files).unwrap());
+}
+
+#[test]
 fn atomic_writes_reach_paths_beyond_the_windows_path_limit() {
     let dir = TempDir::new().unwrap();
     let deep = (0..30).fold(dir.path().to_path_buf(), |path, index| {

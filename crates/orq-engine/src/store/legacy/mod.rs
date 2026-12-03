@@ -173,17 +173,37 @@ impl History {
             path,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
-        configure(&conn)?;
         conn.pragma_update(None, "query_only", "ON")?;
-        let version = user_version(&conn)?;
-        check_supported(version)?;
-        match version {
-            0 => Ok(None),
-            SCHEMA_VERSION => Ok(Some(Self { conn })),
-            _ => {
+        match readable(conn)? {
+            (0, _) => Ok(None),
+            (SCHEMA_VERSION, conn) => Ok(Some(Self { conn })),
+            (_, conn) => {
                 drop(conn);
                 Self::open(path).map(Some)
             }
+        }
+    }
+
+    pub fn open_foreign(path: &Path) -> Result<Option<Self>, HistoryError> {
+        if !path.exists() {
+            return Ok(None);
+        }
+        let mut wal = path.as_os_str().to_owned();
+        wal.push("-wal");
+        if fs::metadata(&wal).is_ok_and(|metadata| metadata.len() > 0) {
+            return Err(rejected(format!(
+                "{} tiene transacciones sin consolidar en {}; cierra la skill anterior y repite",
+                path.display(),
+                Path::new(&wal).display()
+            )));
+        }
+        match readable(super::open_immutable(path)?)? {
+            (0, _) => Ok(None),
+            (SCHEMA_VERSION, conn) => Ok(Some(Self { conn })),
+            (version, _) => Err(rejected(format!(
+                "{} tiene el esquema {version} y es de solo lectura; impórtalo con 'orq migrar'",
+                path.display()
+            ))),
         }
     }
 
@@ -199,6 +219,13 @@ impl History {
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
+}
+
+fn readable(conn: Connection) -> Result<(i64, Connection), HistoryError> {
+    configure(&conn)?;
+    let version = user_version(&conn)?;
+    check_supported(version)?;
+    Ok((version, conn))
 }
 
 pub(super) fn configure(conn: &Connection) -> rusqlite::Result<()> {
