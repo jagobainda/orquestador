@@ -85,14 +85,7 @@ pub(super) fn local_directory(path: &Path) -> Result<PathBuf, ApiError> {
     if !canonical.is_dir() || !on_local_drive(&canonical) {
         return Err(invalid_path());
     }
-    Ok(match drive(&canonical) {
-        Some(letter) => {
-            let mut plain = PathBuf::from(format!("{}:\\", char::from(letter)));
-            plain.extend(canonical.components().skip(2));
-            plain
-        }
-        None => canonical,
-    })
+    Ok(dunce::simplified(&canonical).to_path_buf())
 }
 
 fn on_local_drive(path: &Path) -> bool {

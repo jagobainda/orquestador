@@ -1,50 +1,40 @@
-use std::net::Ipv4Addr;
+use std::io::ErrorKind;
+use std::net::{Ipv4Addr, TcpStream};
 
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::TcpStream;
-use tokio::time::timeout;
+use tokio::task::block_in_place;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::{self, Error, HandshakeError, Message, WebSocket};
 
 use crate::{
     App, CLOSE, FIRST_RESULT, FIRST_TURN, INITIALIZE, PERMISSION, SECOND_END, SECOND_RESULT,
     SECOND_TURN, UNKNOWN_ID, WAIT, assert_contiguous, sequences,
 };
 
-const TEXT_FRAME: u8 = 1;
-const CLOSE_FRAME: u8 = 8;
-
 struct Socket {
     status: u16,
-    stream: BufReader<TcpStream>,
+    stream: Option<WebSocket<TcpStream>>,
 }
 
 impl Socket {
     async fn open(app: &App, target: &str, origin: &str, cookie: &str) -> Self {
         let port = app.port;
-        let mut stream = BufReader::new(
-            TcpStream::connect((Ipv4Addr::LOCALHOST, port))
-                .await
-                .unwrap(),
-        );
-        let head = format!(
-            "GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: {origin}\r\nCookie: {cookie}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
-        );
-        stream.write_all(head.as_bytes()).await.unwrap();
-        let mut status = 0;
-        loop {
-            let mut line = String::new();
-            let read = timeout(WAIT, stream.read_line(&mut line)).await.unwrap();
-            assert!(
-                read.unwrap() > 0,
-                "connection closed before the response head"
-            );
-            if let Some(code) = line.strip_prefix("HTTP/1.1 ") {
-                status = code[..3].parse().unwrap();
+        let mut request = format!("ws://127.0.0.1:{port}{target}")
+            .into_client_request()
+            .unwrap();
+        let headers = request.headers_mut();
+        headers.insert("Origin", origin.parse().unwrap());
+        headers.insert("Cookie", cookie.parse().unwrap());
+        let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        stream.set_read_timeout(Some(WAIT)).unwrap();
+        let (status, stream) = block_in_place(|| match tungstenite::client(request, stream) {
+            Ok((socket, response)) => (response.status().as_u16(), Some(socket)),
+            Err(HandshakeError::Failure(Error::Http(response))) => {
+                (response.status().as_u16(), None)
             }
-            if line == "\r\n" {
-                return Self { status, stream };
-            }
-        }
+            Err(error) => panic!("{error}"),
+        });
+        Self { status, stream }
     }
 
     async fn connect(app: &App, run_id: &str, after: u64) -> Self {
@@ -55,26 +45,18 @@ impl Socket {
     }
 
     async fn frame(&mut self) -> Option<Value> {
+        let socket = self.stream.as_mut()?;
         loop {
-            let mut head = [0; 2];
-            if timeout(WAIT, self.stream.read_exact(&mut head))
-                .await
-                .unwrap()
-                .is_err()
-            {
-                return None;
-            }
-            let length = match head[1] & 0x7f {
-                126 => u64::from(self.stream.read_u16().await.unwrap()),
-                127 => self.stream.read_u64().await.unwrap(),
-                short => u64::from(short),
-            };
-            let mut payload = vec![0; usize::try_from(length).unwrap()];
-            self.stream.read_exact(&mut payload).await.unwrap();
-            match head[0] & 0x0f {
-                TEXT_FRAME => return Some(serde_json::from_slice(&payload).unwrap()),
-                CLOSE_FRAME => return None,
-                _ => {}
+            match block_in_place(|| socket.read()) {
+                Ok(Message::Text(text)) => return Some(serde_json::from_str(&text).unwrap()),
+                Ok(Message::Close(_)) => return None,
+                Ok(_) => {}
+                Err(Error::Io(error))
+                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
+                {
+                    panic!("no frame within {WAIT:?}")
+                }
+                Err(_) => return None,
             }
         }
     }

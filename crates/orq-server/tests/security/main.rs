@@ -20,7 +20,10 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
+use tokio::task::block_in_place;
 use tokio::time::timeout;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::{self, Error, HandshakeError};
 use tower::ServiceExt;
 
 const PORT: u16 = 4317;
@@ -531,13 +534,31 @@ fn header_line<'a>(head: &'a str, name: &str) -> &'a str {
         .unwrap()
 }
 
-fn websocket_head(port: u16, origin: &str, cookie: &str) -> String {
-    format!(
-        "GET {RUN_WS} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: {origin}\r\nCookie: {cookie}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
-    )
+fn websocket_status(port: u16, origin: &str, cookie: &str) -> (StatusCode, String) {
+    let mut request = format!("ws://127.0.0.1:{port}{RUN_WS}")
+        .into_client_request()
+        .unwrap();
+    let headers = request.headers_mut();
+    headers.insert(ORIGIN, origin.parse().unwrap());
+    headers.insert(COOKIE, cookie.parse().unwrap());
+    let stream = std::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    stream.set_read_timeout(Some(IO_LIMIT)).unwrap();
+    let (status, headers) = block_in_place(|| match tungstenite::client(request, stream) {
+        Ok((_, response)) => (response.status(), response.headers().clone()),
+        Err(HandshakeError::Failure(Error::Http(response))) => {
+            (response.status(), response.headers().clone())
+        }
+        Err(error) => panic!("{error}"),
+    });
+    let policy = headers
+        .get(CONTENT_SECURITY_POLICY)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    (status, policy)
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn loopback_launch_link_bootstraps_a_websocket_session() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -566,14 +587,11 @@ async fn loopback_launch_link_bootstraps_a_websocket_session() {
     let set_cookie = header_line(&launched, "set-cookie");
     let session = set_cookie.strip_suffix(COOKIE_ATTRIBUTES).unwrap();
     assert!(session.starts_with(&format!("orq_{port}=")));
-    let rejected = exchange_head(port, &websocket_head(port, "http://evil.example", session)).await;
-    assert!(rejected.starts_with("HTTP/1.1 403 "));
-    let upgraded = exchange_head(port, &websocket_head(port, &origin, session)).await;
-    assert!(upgraded.starts_with("HTTP/1.1 101 "));
-    assert!(
-        header_line(&upgraded, "content-security-policy")
-            .contains(&format!("connect-src 'self' ws://127.0.0.1:{port};"))
-    );
+    let (rejected, _) = websocket_status(port, "http://evil.example", session);
+    assert_eq!(rejected, StatusCode::FORBIDDEN);
+    let (upgraded, policy) = websocket_status(port, &origin, session);
+    assert_eq!(upgraded, StatusCode::SWITCHING_PROTOCOLS);
+    assert!(policy.contains(&format!("connect-src 'self' ws://127.0.0.1:{port};")));
     stop.send(()).unwrap();
     timeout(IO_LIMIT, server).await.unwrap().unwrap().unwrap();
 }

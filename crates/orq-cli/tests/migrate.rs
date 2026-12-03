@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use orq_engine::store::config::{DEFAULT_POLICY, DEFAULT_PROVIDERS};
-use orq_engine::store::legacy::History;
+use orq_engine::store::legacy::{History, SCHEMA_V1, SCHEMA_V2, SCHEMA_V3};
+use rusqlite::Connection;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -133,6 +134,24 @@ fn seed(path: &Path, reason: &str) {
         .unwrap();
 }
 
+fn seed_schema(path: &Path, version: u8) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let conn = Connection::open(path).unwrap();
+    for step in [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3]
+        .into_iter()
+        .take(usize::from(version))
+    {
+        conn.execute_batch(step).unwrap();
+    }
+    conn.pragma_update(None, "user_version", version).unwrap();
+    conn.execute(
+        "INSERT INTO ejecuciones (id, fecha, orquestador_proveedor, orquestador_modelo) \
+         VALUES ('antigua', '2026-11-20T10:00:00+00:00', 'claude', 'opus')",
+        [],
+    )
+    .unwrap();
+}
+
 fn marker(path: &Path) -> Option<String> {
     History::open_read(path)
         .unwrap()?
@@ -185,6 +204,36 @@ fn clean_migration_installs_the_skill_configuration_and_the_legacy_history() {
     assert_eq!(installed["proveedores.json"], DEFAULT_PROVIDERS.as_bytes());
     assert_eq!(installed["politica.json"], DEFAULT_POLICY.as_bytes());
     assert_eq!(sandbox.root_marker().as_deref(), Some("legado"));
+}
+
+#[test]
+fn older_schemas_are_migrated_in_staging_without_touching_the_source() {
+    for version in [1, 2] {
+        let sandbox = Sandbox::new();
+        seed_schema(&sandbox.legacy(), version);
+        let legacy_dir = sandbox.legacy().parent().unwrap().to_path_buf();
+        let before = listing(&legacy_dir);
+
+        let result = succeed(sandbox.migrate());
+
+        assert_eq!(
+            result,
+            json!({"ok": true, "cambiado": true, "avisos": [format!("histórico migrado del esquema {version} al 3")]})
+        );
+        assert_eq!(listing(&legacy_dir), before);
+        let conn = Connection::open(sandbox.root().join("historico.sqlite3")).unwrap();
+        let schema: i64 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(schema, 3);
+        conn.prepare("SELECT pid FROM asignaciones").unwrap();
+        conn.prepare("SELECT estado FROM autorizaciones_modelos")
+            .unwrap();
+        let id: String = conn
+            .query_row("SELECT id FROM ejecuciones", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(id, "antigua");
+    }
 }
 
 #[test]

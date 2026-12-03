@@ -1,6 +1,4 @@
 mod history;
-#[cfg(test)]
-mod tests;
 
 use std::collections::BTreeSet;
 use std::env;

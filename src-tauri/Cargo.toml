@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+description = "Orquestador Desktop"
 
 [dependencies]
 orq-server.workspace = true

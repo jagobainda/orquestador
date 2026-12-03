@@ -2730,6 +2730,7 @@ dependencies = [
  "clap",
  "orq-core",
  "orq-engine",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
@@ -2781,6 +2782,7 @@ dependencies = [
  "chrono",
  "clap",
  "cookie",
+ "dunce",
  "orq-core",
  "orq-engine",
  "process-wrap",
@@ -2791,6 +2793,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-tungstenite",
  "tower",
  "uuid",
 ]
