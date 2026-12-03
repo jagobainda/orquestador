@@ -63,6 +63,13 @@ Normal text needs 4.5:1 and meaningful controls 3:1. Under `@media (prefers-cont
 - Selected items combine `inset-shadow-control` with a 2 px `ring-accent-strong`.
 - The shadow itself is decorative; a control boundary must remain visible without it under `contrast-more:`.
 
+## Layout
+
+- A fixed left sidebar (`aside`, card material, `w-80`, 2rem gutters) holds the app name, the connection status, the section navigation and the project picker with its recent projects.
+- Section navigation is a `nav` labelled «Secciones» with one link per section. The current link has `aria-current="page"`, `font-semibold`, `inset-shadow-control` and a 2 px `ring-accent-strong`; the others are flat and raise with `shadow-control` on hover. The URL fragment (`#conversacion`, `#proveedores`, `#historico`, `#datos`) keeps the section across reloads; any other fragment opens the conversation.
+- Sections that are not shown stay mounted with the `hidden` attribute, so the live run, drafts and scroll positions survive navigation.
+- The conversation view places the chat and the worker panel side by side from `lg` (3fr/2fr), each card scrolling internally, with the chat log filling the remaining height and the composer at the bottom. Below `lg` they stack and the log caps at 60vh. Other sections are capped at `max-w-5xl`.
+
 ## Typography and spacing
 
 - System fonts only, no network fonts or assets.
@@ -93,7 +100,7 @@ Normal text needs 4.5:1 and meaningful controls 3:1. Under `@media (prefers-cont
 | `alertClass` | Status or error text in orange |
 | `rowClass` | Raised list row or message bubble |
 | `noticeClass` | Sunken notice or confirmation panel |
-| `logClass` | Scrollable sunken log, such as the conversation |
+| `logClass` | Scrollable sunken log; each use sets its own height, such as the conversation or a worker transcript |
 
 ## Content
 

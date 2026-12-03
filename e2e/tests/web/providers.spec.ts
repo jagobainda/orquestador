@@ -15,6 +15,7 @@ test("toggles a provider with its revision and recovers from a concurrent change
   page,
   app,
 }) => {
+  await page.getByRole("link", { name: "Proveedores" }).click();
   const panel = page.getByRole("region", { name: "Proveedores" });
   const toggle = page.getByRole("switch", { name: "Simulado", exact: true });
   await expect(toggle).toHaveAttribute("aria-checked", "true");

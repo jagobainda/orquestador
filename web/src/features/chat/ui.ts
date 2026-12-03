@@ -22,7 +22,7 @@ export const rowClass =
 export const noticeClass =
   "flex flex-col gap-3 rounded-control p-4 inset-shadow-control";
 
-export const logClass = `max-h-[60vh] overflow-y-auto rounded-card bg-surface p-6 inset-shadow-sunken ${focusRing}`;
+export const logClass = `overflow-y-auto rounded-card bg-surface p-6 inset-shadow-sunken ${focusRing}`;
 
 export function errorText(error: unknown): string {
   return isApiError(error)

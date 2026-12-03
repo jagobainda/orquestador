@@ -47,7 +47,7 @@ export function RunControls({ project }: { project: Project }) {
   };
 
   return (
-    <div className="mt-6 flex flex-col gap-4">
+    <div className="flex flex-col gap-4">
       {elsewhere !== null && (
         <div className={noticeClass}>
           <p role="status" className={alertClass}>

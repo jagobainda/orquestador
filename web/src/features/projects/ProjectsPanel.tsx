@@ -3,15 +3,8 @@ import { useEffect, useId, useState, type FormEvent } from "react";
 import { api } from "../../api/client";
 import type { Project } from "../../api/types";
 import { useApp } from "../../app/AppContext";
-import {
-  alertClass,
-  buttonClass,
-  cardClass,
-  fieldClass,
-  useFailure,
-} from "../chat/ui";
+import { alertClass, buttonClass, fieldClass, useFailure } from "../chat/ui";
 import { withRecent } from "./projects";
-import { RunControls } from "./RunControls";
 
 export function ProjectsPanel() {
   const { state, selectProject, notifyError } = useApp();
@@ -55,7 +48,7 @@ export function ProjectsPanel() {
   };
 
   return (
-    <section aria-labelledby="projects-title" className={cardClass}>
+    <section aria-labelledby="projects-title">
       <h2 id="projects-title" className="text-lg font-semibold">
         Proyecto
       </h2>
@@ -70,7 +63,7 @@ export function ProjectsPanel() {
             spellCheck={false}
             autoComplete="off"
             placeholder="C:\ruta\al\proyecto"
-            className={`min-w-0 flex-1 font-mono ${fieldClass}`}
+            className={`font-mono ${fieldClass}`}
             value={path}
             aria-invalid={message !== null}
             aria-describedby={message === null ? undefined : errorId}
@@ -127,9 +120,6 @@ export function ProjectsPanel() {
             })}
           </ul>
         </>
-      )}
-      {state.activeProject !== null && (
-        <RunControls project={state.activeProject} />
       )}
     </section>
   );

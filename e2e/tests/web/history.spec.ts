@@ -45,6 +45,7 @@ test("shows the read-only history statistics and filters them", async ({
   page,
   app,
 }) => {
+  await page.getByRole("link", { name: "Histórico" }).click();
   const panel = page.getByRole("region", { name: "Histórico" });
   await expect(panel).toContainText("No hay estadísticas que coincidan.");
 

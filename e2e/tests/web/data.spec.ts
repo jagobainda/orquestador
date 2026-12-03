@@ -6,11 +6,14 @@ test("exports the portable data and imports it back after a preview", async ({
   page,
   app,
 }) => {
+  const show = (section: string) =>
+    page.getByRole("link", { name: section }).click();
   const panel = page.getByRole("region", { name: "Datos" });
   const toggle = page
     .getByRole("region", { name: "Proveedores" })
     .getByRole("switch", { name: "Simulado", exact: true });
 
+  await show("Datos");
   const download = page.waitForEvent("download");
   await panel.getByRole("button", { name: "Exportar datos" }).click();
   const archive = await download;
@@ -21,8 +24,10 @@ test("exports the portable data and imports it back after a preview", async ({
   await archive.saveAs(archivePath);
   expect(readFileSync(archivePath).subarray(0, 2).toString()).toBe("PK");
 
+  await show("Proveedores");
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await show("Datos");
 
   const file = panel.getByLabel("Archivo ZIP");
   await file.setInputFiles({
@@ -45,5 +50,6 @@ test("exports the portable data and imports it back after a preview", async ({
   await expect(panel.getByRole("status")).toHaveText(
     "Datos importados. Los anteriores se han guardado en una copia de seguridad.",
   );
+  await show("Proveedores");
   await expect(toggle).toHaveAttribute("aria-checked", "true");
 });

@@ -116,6 +116,7 @@ test("the desktop window serves the app on loopback, keeps navigation inside it 
         });
 
         await test.step("exports the data as a blob download", async () => {
+          await page.getByRole("link", { name: "Datos" }).click();
           const download = page.waitForEvent("download");
           await page
             .getByRole("region", { name: "Datos" })
@@ -133,7 +134,7 @@ test("the desktop window serves the app on loopback, keeps navigation inside it 
           expect(readFileSync(archivePath).subarray(0, 2).toString()).toBe(
             "PK",
           );
-          expect(page.url()).toBe(`${origin}/`);
+          expect(page.url()).toBe(`${origin}/#datos`);
         });
 
         expect(violations).toEqual([]);

@@ -8,13 +8,11 @@ import {
 } from "react";
 
 import { api, isApiError } from "../api/client";
-import type { SocketStatus } from "../api/runSocket";
 import type { ActiveRun } from "../api/types";
 import { ChatPanel } from "../features/chat/ChatPanel";
 import { alertClass, cardClass } from "../features/chat/ui";
 import { DataPanel } from "../features/data/DataPanel";
 import { HistoryPanel } from "../features/history/HistoryPanel";
-import { ProjectsPanel } from "../features/projects/ProjectsPanel";
 import { ProvidersPanel } from "../features/providers/ProvidersPanel";
 import { ViewerPanel } from "../features/viewer/ViewerPanel";
 import {
@@ -22,15 +20,10 @@ import {
   type AppContextValue,
   type ProviderList,
 } from "./AppContext";
+import { useSection } from "./navigation";
 import { appReducer, initialAppState, type AppAction } from "./runState";
+import { Sidebar } from "./Sidebar";
 import { useRunSync } from "./useRunSync";
-
-const CONNECTION_LABELS: Record<SocketStatus, string> = {
-  connecting: "Conectando…",
-  open: "Conectado",
-  reconnecting: "Reconectando…",
-  closed: "Sin conexión en vivo",
-};
 
 async function restoreActiveRun(dispatch: Dispatch<AppAction>) {
   const { activeRun } = await api.activeRun();
@@ -46,11 +39,14 @@ async function restoreActiveRun(dispatch: Dispatch<AppAction>) {
   dispatch({ type: "run.opened", runId: activeRun.runId });
 }
 
+const SINGLE_VIEW = "max-w-5xl";
+
 export function App() {
   const [state, dispatch] = useReducer(appReducer, initialAppState);
   const [providers, setProviders] = useState<ProviderList | null>(null);
   const [activeRun, setActiveRun] = useState<ActiveRun | null>(null);
   const [dataRevision, setDataRevision] = useState(0);
+  const section = useSection();
   const runState = state.activeRun?.run.state;
 
   const notifyError = useCallback((error: unknown) => {
@@ -111,29 +107,32 @@ export function App() {
 
   return (
     <AppContext value={context}>
-      <main className="mx-auto flex max-w-5xl flex-col gap-8 p-10">
-        <header className="flex items-center justify-between">
-          <h1 className="text-2xl font-semibold">Orquestador Desktop</h1>
-          <p
-            role="status"
-            data-testid="socket-state"
-            className="text-accent-strong"
+      <div className="flex h-screen">
+        <Sidebar section={section} connection={state.connection} />
+        <main className="flex min-w-0 flex-1 flex-col gap-8 overflow-y-auto p-8">
+          {state.authLost && (
+            <p role="alert" className={`${cardClass} ${alertClass}`}>
+              La sesión ha caducado. Abre de nuevo el enlace de arranque.
+            </p>
+          )}
+          <div
+            hidden={section !== "conversacion"}
+            className="grid gap-8 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:grid-rows-1"
           >
-            {CONNECTION_LABELS[state.connection]}
-          </p>
-        </header>
-        {state.authLost && (
-          <p role="alert" className={`${cardClass} ${alertClass}`}>
-            La sesión ha caducado. Abre de nuevo el enlace de arranque.
-          </p>
-        )}
-        <ProjectsPanel />
-        <ChatPanel />
-        <ViewerPanel />
-        <ProvidersPanel />
-        <HistoryPanel />
-        <DataPanel />
-      </main>
+            <ChatPanel />
+            <ViewerPanel />
+          </div>
+          <div hidden={section !== "proveedores"} className={SINGLE_VIEW}>
+            <ProvidersPanel />
+          </div>
+          <div hidden={section !== "historico"} className={SINGLE_VIEW}>
+            <HistoryPanel />
+          </div>
+          <div hidden={section !== "datos"} className={SINGLE_VIEW}>
+            <DataPanel />
+          </div>
+        </main>
+      </div>
     </AppContext>
   );
 }

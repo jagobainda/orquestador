@@ -32,7 +32,10 @@ export function ViewerPanel() {
   const projection = state.activeRun;
 
   return (
-    <section aria-labelledby="viewer-title" className={cardClass}>
+    <section
+      aria-labelledby="viewer-title"
+      className={`lg:min-h-0 lg:overflow-y-auto ${cardClass}`}
+    >
       <h2 id="viewer-title" className="text-lg font-semibold">
         Subagentes
       </h2>
@@ -69,7 +72,7 @@ function Viewer({ projection }: { projection: RunProjection }) {
       : setCollapsed((current) => toggled(current, action.id));
 
   return (
-    <div className="mt-4 grid gap-8 lg:grid-cols-[minmax(16rem,1fr)_2fr]">
+    <div className="mt-4 flex flex-col gap-8">
       <WorkerTree
         rows={rows}
         selectedId={selected.id}

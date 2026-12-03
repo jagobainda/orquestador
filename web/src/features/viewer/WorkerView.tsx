@@ -108,7 +108,7 @@ export function WorkerView({ worker, transcript, now }: WorkerViewProps) {
         aria-label={`Transcripción: ${title}`}
         tabIndex={0}
         onScroll={onScroll}
-        className={logClass}
+        className={`max-h-[60vh] ${logClass}`}
       >
         {items.length === 0 ? (
           <p className="text-muted">Aún no hay actividad de este trabajador.</p>

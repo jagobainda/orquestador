@@ -7,6 +7,7 @@ import {
   type PendingInteraction,
   type RunProjection,
 } from "../../app/runState";
+import { RunControls } from "../projects/RunControls";
 import { Composer } from "./Composer";
 import {
   acceptsInput,
@@ -33,12 +34,18 @@ export function ChatPanel() {
   const projection = state.activeRun;
 
   return (
-    <section aria-labelledby="chat-title" className={cardClass}>
+    <section
+      aria-labelledby="chat-title"
+      className={`flex flex-col gap-6 lg:min-h-0 lg:overflow-y-auto ${cardClass}`}
+    >
       <h2 id="chat-title" className="text-lg font-semibold">
         Conversación con el orquestador
       </h2>
+      {state.activeProject !== null && (
+        <RunControls project={state.activeProject} />
+      )}
       {projection === null ? (
-        <p className="mt-4 text-muted">
+        <p className="text-muted">
           Abre un proyecto e inicia una ejecución para conversar con el
           orquestador.
         </p>
@@ -54,12 +61,12 @@ function Conversation({ projection }: { projection: RunProjection }) {
   const messages = orchestratorMessages(transcript);
 
   return (
-    <div className="mt-4 flex flex-col gap-6">
+    <div className="flex flex-col gap-6 lg:flex-1">
       <div
         role="log"
         aria-label="Mensajes de la conversación"
         tabIndex={0}
-        className={logClass}
+        className={`max-h-[60vh] lg:max-h-none lg:min-h-48 lg:flex-1 ${logClass}`}
       >
         {messages.length === 0 ? (
           <p className="text-muted">Aún no hay mensajes.</p>
