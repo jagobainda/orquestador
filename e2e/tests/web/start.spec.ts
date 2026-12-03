@@ -28,7 +28,7 @@ function flagValue(args: string[], flag: string): string[] {
   return args.flatMap((arg, index) => (arg === flag ? [args[index + 1]] : []));
 }
 
-test("starts from a single orchestrator card with a growing prompt and the chosen model in bypass mode", async ({
+test("starts from a single full-height orchestrator card and the chosen model in bypass mode", async ({
   page,
   app,
 }) => {
@@ -64,18 +64,13 @@ test("starts from a single orchestrator card with a growing prompt and the chose
 
   const prompt = promptField(page);
   const empty = await height(prompt);
-  await prompt.fill(
-    Array.from({ length: 8 }, (_, line) => `Paso ${line + 1}`).join("\n"),
-  );
-  const grown = await height(prompt);
-  expect(grown).toBeGreaterThan(empty);
+  expect(empty).toBeGreaterThan(page.viewportSize()!.height / 2);
   await prompt.fill(
     Array.from({ length: 200 }, (_, line) => `Requisito ${line + 1}`).join(
       "\n",
     ),
   );
-  const capped = await height(prompt);
-  expect(capped).toBeGreaterThan(grown);
+  expect(await height(prompt)).toBe(empty);
   const overflow = await prompt.evaluate(
     (element) => element.scrollHeight - element.clientHeight,
   );
@@ -119,6 +114,7 @@ test("reloads the models when the chosen one was disabled meanwhile", async ({
   app,
 }) => {
   await openProject(page, app.projectDir);
+  await expect(modelField(page)).not.toHaveValue("");
   const model = await modelField(page).inputValue();
   await promptField(page).fill("Implementa la tarea.");
   runOrq(app, ["proveedor", "desactivar", "claude"]);

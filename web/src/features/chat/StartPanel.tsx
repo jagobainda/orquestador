@@ -84,16 +84,16 @@ export function StartPanel({
   return (
     <section
       aria-labelledby={titleId}
-      className={`flex min-h-0 flex-col gap-4 ${cardClass}`}
+      className={`flex min-h-0 flex-1 flex-col gap-4 ${cardClass}`}
     >
       <h2 id={titleId} className="text-lg font-semibold">
         Orquestador
       </h2>
-      <form onSubmit={start} className="flex min-h-0 flex-col gap-4">
+      <form onSubmit={start} className="flex min-h-0 flex-1 flex-col gap-4">
         <textarea
           aria-label="Prompt del orquestador"
           placeholder="Pega aquí la tarea…"
-          className={`min-h-16 resize-none field-sizing-content ${fieldClass}`}
+          className={`min-h-16 flex-1 resize-none ${fieldClass}`}
           value={prompt}
           onChange={(event) => setPrompt(event.target.value)}
           onKeyDown={submitOnShortcut}
