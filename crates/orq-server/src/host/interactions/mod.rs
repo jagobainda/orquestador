@@ -50,7 +50,6 @@ impl InteractionBroker for ClaudeInteractions {
         } else {
             permission::open(id, source_agent_id, &request)
                 .map(|(interaction, pending)| (interaction, PendingRequest::Permission(pending)))
-                .ok_or(permission::MALFORMED)
         };
         match opened {
             Ok((interaction, request)) => {

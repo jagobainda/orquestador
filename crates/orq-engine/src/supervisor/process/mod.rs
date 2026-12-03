@@ -1,7 +1,10 @@
 use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
+
+use process_wrap::tokio::ChildWrapper;
+use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
 
 mod executable;
 mod files;
@@ -46,7 +49,41 @@ impl CommandSpec {
     }
 }
 
-pub fn spawn_piped(spec: &CommandSpec) -> io::Result<Box<dyn process_wrap::tokio::ChildWrapper>> {
+pub struct OwnedChild(Box<dyn ChildWrapper>);
+
+impl OwnedChild {
+    pub fn id(&self) -> Option<u32> {
+        self.0.id()
+    }
+
+    pub fn stdin(&mut self) -> &mut Option<ChildStdin> {
+        self.0.stdin()
+    }
+
+    pub fn stdout(&mut self) -> &mut Option<ChildStdout> {
+        self.0.stdout()
+    }
+
+    pub fn stderr(&mut self) -> &mut Option<ChildStderr> {
+        self.0.stderr()
+    }
+
+    pub async fn wait(&mut self) -> io::Result<ExitStatus> {
+        self.0.inner_mut().wait().await
+    }
+
+    pub fn start_kill(&mut self) -> io::Result<()> {
+        self.0.start_kill()
+    }
+}
+
+impl Drop for OwnedChild {
+    fn drop(&mut self) {
+        let _ = self.0.start_kill();
+    }
+}
+
+pub fn spawn_piped(spec: &CommandSpec) -> io::Result<OwnedChild> {
     spawn_with_stdio(spec, Stdio::piped(), Stdio::piped(), Stdio::piped())
 }
 
@@ -55,7 +92,7 @@ fn spawn_with_stdio(
     stdin: Stdio,
     stdout: Stdio,
     stderr: Stdio,
-) -> io::Result<Box<dyn process_wrap::tokio::ChildWrapper>> {
+) -> io::Result<OwnedChild> {
     use process_wrap::tokio as wrap;
 
     let mut command = spec.command()?;
@@ -72,7 +109,7 @@ fn spawn_with_stdio(
         .wrap(wrap::JobObject);
     #[cfg(unix)]
     wrapped.wrap(wrap::ProcessGroup::leader());
-    wrapped.wrap(wrap::KillOnDrop).spawn()
+    wrapped.wrap(wrap::KillOnDrop).spawn().map(OwnedChild)
 }
 
 #[cfg(windows)]

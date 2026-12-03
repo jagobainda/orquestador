@@ -12,6 +12,7 @@ use orq_engine::providers::REGISTRY;
 use orq_engine::supervisor::process::SystemCommands;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use super::projects::local_directory;
@@ -77,16 +78,32 @@ async fn start(
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let StartRun { project_id, prompt } = body(request)?;
     let prompt = nonblank(prompt)?;
+    let (created, run) = oneshot::channel();
+    {
+        let mut drivers = locked(&state.drivers);
+        while drivers.try_join_next().is_some() {}
+        drivers.spawn(launch(Arc::clone(&state), project_id, prompt, created));
+    }
+    let run = run.await.map_err(ApiError::internal)??;
+    Ok((StatusCode::CREATED, Json(json!({"run": run}))))
+}
+
+async fn launch(
+    state: Shared,
+    project_id: Uuid,
+    prompt: String,
+    created: oneshot::Sender<Result<Run, ApiError>>,
+) {
     let shared = Arc::clone(&state);
-    let opened = blocking(move || open(&shared, project_id, prompt)).await?;
-    let driver = tokio::spawn(session::drive(
-        Arc::clone(&state),
-        opened.active,
-        opened.request,
-        opened.viewer,
-    ));
-    *locked(&state.driver) = Some(driver);
-    Ok((StatusCode::CREATED, Json(json!({"run": opened.run}))))
+    match blocking(move || open(&shared, project_id, prompt)).await {
+        Ok(opened) => {
+            let _ = created.send(Ok(opened.run));
+            session::drive(state, opened.active, opened.request, opened.viewer).await;
+        }
+        Err(error) => {
+            let _ = created.send(Err(error));
+        }
+    }
 }
 
 fn open(state: &Shared, project_id: Uuid, prompt: String) -> Result<OpenedRun, ApiError> {
@@ -95,6 +112,7 @@ fn open(state: &Shared, project_id: Uuid, prompt: String) -> Result<OpenedRun, A
         .project(project_id)?
         .ok_or_else(ApiError::not_found)?;
     let cwd = local_directory(Path::new(&project.path))?;
+    let _import = locked(&state.import);
     let mut slot = locked(&state.active);
     if slot.is_some() {
         return Err(ApiError::host_busy());

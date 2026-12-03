@@ -1,6 +1,6 @@
 # Normalized event contract
 
-The viewer emits a provider-neutral JSON tagged union. All fields in the envelope are required. Nullable fields represent unavailable data. A run UUID identifies the application run. Agent IDs and event IDs are opaque and run-scoped. `agentId` is `root`, `task:<task_id>` or `launch:<launchId>` and equals the `Worker.id` of the [hosted run handoff](data.md#hosted-run-handoff). The viewer scopes the adapter event IDs of a launched worker as `launch:<launchId>/<id>` so fallback IDs such as `stdout:<offset>` never collide between workers; root and native task event IDs are unchanged. The root agent's parent is null. The host resolves native or external children to an existing agent before publication. Unknown worker roles remain null until a task supplies one.
+The viewer emits a provider-neutral JSON tagged union. All fields in the envelope are required. Nullable fields represent unavailable data. A run UUID identifies the application run. Agent IDs and event IDs are opaque and run-scoped. `agentId` is `root`, `task:<task_id>` or `launch:<launchId>` and equals the `Worker.id` of the [hosted run handoff](data.md#hosted-run-handoff). The viewer scopes the adapter event IDs of a launched worker as `launch:<launchId>/<id>` so fallback IDs such as `stdout:<offset>` never collide between workers; root and native task event IDs are unchanged. The root agent's parent is null. The host resolves native or external children to an existing agent before publication. A launched worker's parent is the agent whose observed `orq lanzar` call passed that launch's `--meta` path, when exactly one agent did, and `root` otherwise. Unknown worker roles remain null until a task supplies one.
 
 ```text
 Event = {
@@ -40,6 +40,7 @@ Transcripts use polling with offsets and validated source identities. When a sta
 
 ## Provider source locations
 
+- The hosted root conversation comes only from the host's stdout. The host requests no partial messages and reads no root session JSONL, so root events are never provisional.
 - Claude root transcript is `<CLAUDE_CONFIG_DIR or ~/.claude>/projects/<cwd-slug>/<session-id>.jsonl`. Derive the slug from the canonical launch cwd as in E2c §1, verify by session ID, and use bounded verified UUID lookup when the slug misses. Native tasks add `<session-id>/subagents/agent-<id>.jsonl` and the matching `.meta.json` beneath that project directory. The worker CLI uses its own distinct session ID.
 - Codex uses `<CODEX_HOME or ~/.codex>/sessions/YYYY/MM/DD/rollout-*.jsonl`. Search the launch date and neighboring dates only, and verify exact thread ID in `session_meta.payload.id`. Compressed or paged formats fall back to owned stdout in v1.
 - Kimi uses `<KIMI_CODE_HOME or ~/.kimi-code>/sessions/<workspace>/<session-id>/agents/main/wire.jsonl`. Verify the ID and project against the hint and session state. Owned stdout supplies live text before the hint.

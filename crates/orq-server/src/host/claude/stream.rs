@@ -1,4 +1,5 @@
 use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chrono::Utc;
@@ -15,8 +16,8 @@ use uuid::Uuid;
 
 use super::session::{Shared, State};
 use crate::host::{
-    BrokerDecision, CanUseToolRequest, ControlReply, HostKind, HostObservation, SessionRef,
-    TaskLink,
+    BrokerDecision, CanUseToolRequest, ControlReply, HostKind, HostObservation, LaunchLink,
+    SessionRef, TaskLink,
 };
 
 const LINE_LIMIT: u64 = 16 << 20;
@@ -31,6 +32,9 @@ const AGENT_CALL_LIMIT: usize = 4096;
 const SKILL_EVENT_ID: &str = "skill:orquestador";
 const SKILL_LOADED: &str = "Skill orquestador cargada.";
 const UNSUPPORTED_REQUEST: &str = "Solicitud de control no admitida.";
+const LAUNCH_SUBCOMMAND: &str = "lanzar";
+const META_FLAG: &str = "--meta";
+const META_ASSIGNMENT: &str = "--meta=";
 
 type Routed = (Vec<HostObservation>, Option<Vec<u8>>);
 
@@ -255,13 +259,14 @@ impl State {
         let events = Adapter
             .normalize(&record, &mut self.context)
             .unwrap_or_default();
-        events
-            .into_iter()
-            .map(|observed| {
-                self.remember_agent_call(&observed.event, &record);
-                HostObservation::Transcript(observed.event)
-            })
-            .collect()
+        let mut observations = Vec::new();
+        for observed in events {
+            self.remember_agent_call(&observed.event, &record);
+            let launches = launch_links(&observed.event, &record);
+            observations.push(HostObservation::Transcript(observed.event));
+            observations.extend(launches);
+        }
+        observations
     }
 
     fn remember_agent_call(&mut self, event: &Event, record: &TranscriptRecord) {
@@ -277,19 +282,77 @@ impl State {
     }
 }
 
-fn subagent_role(record: &TranscriptRecord, call_id: &str) -> Option<WorkerRole> {
+fn tool_input<'a>(record: &'a TranscriptRecord, call_id: &str) -> Option<&'a Value> {
     let RecordPayload::Json(entry) = &record.payload else {
         return None;
     };
-    let kind = entry["message"]["content"]
+    entry["message"]["content"]
         .as_array()?
         .iter()
-        .find(|block| block["id"] == call_id)?["input"]["subagent_type"]
-        .as_str()?;
-    match kind {
+        .find(|block| block["id"] == call_id)
+        .map(|block| &block["input"])
+}
+
+fn subagent_role(record: &TranscriptRecord, call_id: &str) -> Option<WorkerRole> {
+    match tool_input(record, call_id)?["subagent_type"].as_str()? {
         "Explore" => Some(WorkerRole::Exploration),
         kind => WorkerRole::from_legacy(kind),
     }
+}
+
+fn launch_links(event: &Event, record: &TranscriptRecord) -> Vec<HostObservation> {
+    let EventBody::ToolUse(tool) = &event.body else {
+        return Vec::new();
+    };
+    let Some(command) =
+        tool_input(record, &tool.call_id).and_then(|input| input["command"].as_str())
+    else {
+        return Vec::new();
+    };
+    let words = shell_words(command);
+    if !words.iter().any(|word| word == LAUNCH_SUBCOMMAND) {
+        return Vec::new();
+    }
+    words
+        .iter()
+        .enumerate()
+        .filter_map(|(index, word)| {
+            if word == META_FLAG {
+                words.get(index + 1).map(String::as_str)
+            } else {
+                word.strip_prefix(META_ASSIGNMENT)
+            }
+        })
+        .map(|meta| {
+            HostObservation::Launch(LaunchLink {
+                meta_path: Path::new(meta)
+                    .components()
+                    .collect::<PathBuf>()
+                    .display()
+                    .to_string(),
+                parent_agent_id: event.agent_id.clone(),
+            })
+        })
+        .collect()
+}
+
+fn shell_words(command: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut quote = None;
+    for character in command.chars() {
+        match quote {
+            Some(open) if character == open => quote = None,
+            Some(_) => word.push(character),
+            None if character == '"' || character == '\'' => quote = Some(character),
+            None if character.is_whitespace() => {
+                words.extend((!word.is_empty()).then(|| std::mem::take(&mut word)));
+            }
+            None => word.push(character),
+        }
+    }
+    words.extend((!word.is_empty()).then_some(word));
+    words
 }
 
 fn is_expansion(entry: &Value) -> bool {

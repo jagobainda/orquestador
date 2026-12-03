@@ -1,6 +1,7 @@
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, Write};
+use std::path::Path;
 use std::process;
 use std::thread;
 use std::time::Duration;
@@ -18,6 +19,7 @@ fn main() {
         .find(|pair| pair[0] == "--session-id" || pair[0] == "--resume")
         .map(|pair| pair[1].clone())
         .unwrap_or_default();
+    let run_dir = env::var("ORQ_APP_RUN_DIR").unwrap_or_default();
     let script = fs::read_to_string("fake-claude.txt").unwrap();
     let mut log = OpenOptions::new()
         .create(true)
@@ -53,6 +55,13 @@ fn main() {
                 stdout.flush().unwrap();
             }
             "fill" => fill = "x".repeat(argument.parse().unwrap()),
+            "file" => {
+                let (name, content) = argument.split_once(' ').unwrap();
+                let path = Path::new(&run_dir).join(name);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                let content = content.replace("{run_dir}", &run_dir.replace('\\', "\\\\"));
+                fs::write(path, format!("{content}\n")).unwrap();
+            }
             "eof" => {
                 for line in input.by_ref() {
                     writeln!(log, "{}", line.unwrap()).unwrap();

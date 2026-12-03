@@ -1,15 +1,14 @@
 use std::io;
-use std::process::{ExitStatus, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use process_wrap::tokio::ChildWrapper;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{ChildStdin, ChildStdout};
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::mpsc;
 
-use super::{CommandSpec, spawn_with_stdio};
+use super::{CommandSpec, OwnedChild, spawn_with_stdio};
 use crate::providers::{
     AdapterError, CommandOutput, CommandRequest, CommandRunner, ProcessSession, ProviderIo,
     SessionRequest,
@@ -42,21 +41,19 @@ impl SystemCommands {
 impl CommandRunner for SystemCommands {
     fn run(&self, request: &CommandRequest) -> Result<CommandOutput, AdapterError> {
         runtime()?.block_on(async {
-            let mut child = OwnedChild(
-                spawn_with_stdio(
-                    &command_spec(&request.executable, &request.args),
-                    stdin_mode(request.stdin.is_some()),
-                    Stdio::piped(),
-                    Stdio::piped(),
-                )
-                .map_err(adapter_error)?,
-            );
-            let stdin = child.0.stdin().take();
-            let stdout = child.0.stdout().take().expect("stdout en tubería");
-            let stderr = child.0.stderr().take().expect("stderr en tubería");
+            let mut child = spawn_with_stdio(
+                &command_spec(&request.executable, &request.args),
+                stdin_mode(request.stdin.is_some()),
+                Stdio::piped(),
+                Stdio::piped(),
+            )
+            .map_err(adapter_error)?;
+            let stdin = child.stdin().take();
+            let stdout = child.stdout().take().expect("stdout en tubería");
+            let stderr = child.stderr().take().expect("stderr en tubería");
             let (status, stdout, stderr, ()) = tokio::time::timeout(request.timeout, async {
                 tokio::try_join!(
-                    child.leader_exit(),
+                    child.wait(),
                     capture(stdout),
                     capture(stderr),
                     send_input(stdin, request.stdin.as_deref()),
@@ -77,21 +74,19 @@ impl CommandRunner for SystemCommands {
         let runtime = runtime()?;
         let _context = runtime.enter();
         let (stdout, stderr, merged) = output_pipes(request.merge_stderr).map_err(adapter_error)?;
-        let mut child = OwnedChild(
-            spawn_with_stdio(
-                &command_spec(&request.executable, &request.args),
-                stdin_mode(request.stdin),
-                stdout,
-                stderr,
-            )
-            .map_err(adapter_error)?,
-        );
-        let output = merged.unwrap_or_else(|| child.0.stdout().take().expect("stdout en tubería"));
+        let mut child = spawn_with_stdio(
+            &command_spec(&request.executable, &request.args),
+            stdin_mode(request.stdin),
+            stdout,
+            stderr,
+        )
+        .map_err(adapter_error)?;
+        let output = merged.unwrap_or_else(|| child.stdout().take().expect("stdout en tubería"));
         let (sender, lines) = mpsc::unbounded_channel();
         runtime.spawn(forward_lines(output, sender));
         Ok(Box::new(SystemSession(Some(Session {
             runtime,
-            stdin: child.0.stdin().take(),
+            stdin: child.stdin().take(),
             child,
             lines,
         }))))
@@ -132,22 +127,8 @@ impl ProcessSession for SystemSession {
             session.stdin = None;
             let _ = session
                 .runtime
-                .block_on(async { tokio::time::timeout(grace, session.child.leader_exit()).await });
+                .block_on(async { tokio::time::timeout(grace, session.child.wait()).await });
         }
-    }
-}
-
-struct OwnedChild(Box<dyn ChildWrapper>);
-
-impl OwnedChild {
-    async fn leader_exit(&mut self) -> io::Result<ExitStatus> {
-        self.0.inner_mut().wait().await
-    }
-}
-
-impl Drop for OwnedChild {
-    fn drop(&mut self) {
-        let _ = self.0.start_kill();
     }
 }
 

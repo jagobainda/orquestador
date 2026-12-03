@@ -2785,7 +2785,6 @@ dependencies = [
  "dunce",
  "orq-core",
  "orq-engine",
- "process-wrap",
  "rust-embed",
  "serde",
  "serde_json",

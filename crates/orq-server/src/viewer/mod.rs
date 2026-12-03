@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use orq_core::event::Event;
-use orq_core::projection::RunEventFrame;
+use orq_core::projection::{ROOT_AGENT_ID, RunEventFrame};
 use orq_engine::providers::{
     ProviderAdapter, ProviderIo, Registry, TranscriptContext, TranscriptLocation, TranscriptSource,
 };
@@ -20,7 +20,7 @@ use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::{broadcast, mpsc};
 use uuid::Uuid;
 
-use crate::host::HostObservation;
+use crate::host::{HostObservation, LaunchLink};
 use handoff::{Plan, Watched, record_files};
 use projection::{Projection, is_terminal};
 use tail::Tail;
@@ -28,6 +28,7 @@ use tail::Tail;
 const POLL: Duration = Duration::from_millis(400);
 const SOURCE_REFRESH: Duration = Duration::from_secs(4);
 const QUEUE: usize = 1024;
+const LAUNCH_LINK_LIMIT: usize = 4096;
 
 #[derive(Clone)]
 pub struct Timeline {
@@ -96,6 +97,7 @@ pub fn start(request: ViewerStart) -> Result<ViewerHandle, AppStoreError> {
         plan_file: Watched::default(),
         records: HashMap::new(),
         followers: HashMap::new(),
+        launch_parents: HashMap::new(),
     };
     let (commands, receiver) = mpsc::channel(QUEUE);
     Ok(ViewerHandle {
@@ -108,7 +110,10 @@ impl ViewerHandle {
     pub async fn observe(&self, observation: &HostObservation) {
         let relevant = matches!(
             observation,
-            HostObservation::Transcript(_) | HostObservation::Task(_) | HostObservation::State(_)
+            HostObservation::Transcript(_)
+                | HostObservation::Task(_)
+                | HostObservation::Launch(_)
+                | HostObservation::State(_)
         );
         let (Some(commands), Some(thread)) = (&self.commands, &self.thread) else {
             return;
@@ -147,6 +152,7 @@ struct Viewer {
     plan_file: Watched,
     records: HashMap<Uuid, Watched>,
     followers: HashMap<Uuid, Follower>,
+    launch_parents: HashMap<String, Option<String>>,
 }
 
 impl Viewer {
@@ -157,7 +163,10 @@ impl Viewer {
                 match commands.try_recv() {
                     Ok(observation) => self.observe(observation),
                     Err(TryRecvError::Empty) => break,
-                    Err(TryRecvError::Disconnected) => return,
+                    Err(TryRecvError::Disconnected) => {
+                        self.tick();
+                        return;
+                    }
                 }
             }
             if Instant::now() >= next_tick {
@@ -172,17 +181,37 @@ impl Viewer {
         match observation {
             HostObservation::Transcript(event) => self.projection.events(vec![event]),
             HostObservation::Task(link) => self.projection.task(link),
+            HostObservation::Launch(link) => self.link_launch(link),
             HostObservation::State(state) => self.projection.host_state(state),
             _ => {}
         }
+    }
+
+    fn link_launch(&mut self, link: LaunchLink) {
+        if self.launch_parents.len() >= LAUNCH_LINK_LIMIT
+            && !self.launch_parents.contains_key(&link.meta_path)
+        {
+            return;
+        }
+        self.launch_parents
+            .entry(link.meta_path)
+            .and_modify(|parent| {
+                if parent.as_ref() != Some(&link.parent_agent_id) {
+                    *parent = None;
+                }
+            })
+            .or_insert(Some(link.parent_agent_id));
     }
 
     fn tick(&mut self) {
         if let Some(plan) = self.plan_file.changed(&self.run_dir.join("plan.json")) {
             self.plan = plan;
             for follower in self.followers.values() {
-                self.projection
-                    .worker(handoff::worker(&follower.record, &self.plan));
+                self.projection.worker(handoff::worker(
+                    &follower.record,
+                    &follower.parent,
+                    &self.plan,
+                ));
             }
         }
         for (launch_id, path) in record_files(&self.run_dir.join("workers")) {
@@ -203,19 +232,26 @@ impl Viewer {
     }
 
     fn launch(&mut self, record: LaunchRecord) {
-        self.projection.worker(handoff::worker(&record, &self.plan));
         let (run_id, registry) = (self.run_id, self.registry);
-        let follower = self
-            .followers
-            .entry(record.launch_id)
-            .or_insert_with(|| Follower {
+        let launch_parents = &self.launch_parents;
+        let follower = self.followers.entry(record.launch_id).or_insert_with(|| {
+            let parent = launch_parents
+                .get(&record.meta_path)
+                .cloned()
+                .flatten()
+                .unwrap_or_else(|| ROOT_AGENT_ID.into());
+            Follower {
                 adapter: registry.find_or_generic(&record.integration),
-                context: handoff::context(&record, run_id),
+                context: handoff::context(&record, &parent, run_id),
                 record: record.clone(),
+                parent,
                 tails: Vec::new(),
                 seen: HashSet::new(),
                 refreshed: None,
-            });
+            }
+        });
+        self.projection
+            .worker(handoff::worker(&record, &follower.parent, &self.plan));
         follower.record = record;
         follower.refreshed = None;
     }
@@ -224,6 +260,7 @@ impl Viewer {
 struct Follower {
     adapter: &'static dyn ProviderAdapter,
     record: LaunchRecord,
+    parent: String,
     context: TranscriptContext,
     tails: Vec<Tail>,
     seen: HashSet<String>,

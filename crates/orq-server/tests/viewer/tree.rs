@@ -2,7 +2,7 @@ use std::fs;
 
 use orq_core::event::{Event, EventBody, Message, Speaker, Status, StatusState, TimestampSource};
 use orq_core::projection::{RunState, WorkerRole, WorkerState};
-use orq_server::host::{HostObservation, TaskLink};
+use orq_server::host::{HostObservation, LaunchLink, TaskLink};
 
 use super::{Fixture, LAUNCH, STARTED, agent, fixture_lines, uuid};
 
@@ -147,4 +147,57 @@ async fn host_observations_build_the_root_tree() {
     assert_eq!(view.events.len(), 2);
     assert!(view.event(&uuid(1)).is_some());
     view.assert_single_versions();
+}
+
+#[tokio::test]
+async fn a_launch_hangs_from_the_agent_that_ran_it_only_with_a_unique_link() {
+    let fixture = Fixture::new();
+    let viewer = fixture.start();
+    let (linked, ambiguous, unlinked) = (
+        LAUNCH,
+        "77777777-7777-4777-8777-777777777777",
+        "88888888-8888-4888-8888-888888888888",
+    );
+    let record = |launch: &str| fixture.record(launch, "desconocida", "ejemplo");
+    let link = |launch: &str, parent: &str| {
+        HostObservation::Launch(LaunchLink {
+            meta_path: record(launch)["metaPath"].as_str().unwrap().into(),
+            parent_agent_id: parent.into(),
+        })
+    };
+    for observation in [
+        link(linked, "task:sub"),
+        link(linked, "task:sub"),
+        link(ambiguous, "task:sub"),
+        link(ambiguous, "root"),
+        HostObservation::Task(TaskLink {
+            task_id: "sub".into(),
+            tool_use_id: "toolu_sub".into(),
+            parent_agent_id: "root".into(),
+            role: Some(WorkerRole::Implementation),
+            description: None,
+        }),
+    ] {
+        viewer.observe(&observation).await;
+    }
+    fixture.wait("subagente", |view| view.workers.contains_key("task:sub"));
+    for launch in [linked, ambiguous, unlinked] {
+        fs::write(fixture.stdout(launch), b"hola\n").unwrap();
+        fixture.launch(&record(launch));
+    }
+    let view = fixture.wait("tres lanzamientos con salida", |view| {
+        [linked, ambiguous, unlinked]
+            .iter()
+            .all(|launch| view.event(&format!("{}/stdout:0", agent(launch))).is_some())
+    });
+    assert_eq!(view.parent(&agent(linked)), Some("task:sub"));
+    assert_eq!(view.parent(&agent(ambiguous)), Some("root"));
+    assert_eq!(view.parent(&agent(unlinked)), Some("root"));
+    for event in &view.events {
+        assert_eq!(
+            view.parent(&event.agent_id),
+            event.parent_agent_id.as_deref(),
+            "{event:?}"
+        );
+    }
 }

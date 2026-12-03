@@ -10,8 +10,7 @@ use orq_core::projection::{
 use orq_core::secrets::bounded_text;
 use orq_engine::providers::claude::Adapter;
 use orq_engine::providers::{ProviderAdapter, TranscriptContext};
-use orq_engine::supervisor::process::{CommandSpec, spawn_piped};
-use process_wrap::tokio::ChildWrapper;
+use orq_engine::supervisor::process::{CommandSpec, OwnedChild, spawn_piped};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
@@ -292,13 +291,22 @@ impl Shared {
         interaction: InteractionId,
         answer: InteractionAnswer,
     ) -> Result<(), HostError> {
-        let reply = self.broker().answer(interaction, answer)?;
-        self.send_control(stream::control_success(&reply)).await?;
-        self.observe(HostObservation::InteractionClosed(ClosedInteraction {
-            id: interaction,
-            outcome: InteractionOutcome::Answered,
-        }))
-        .await;
+        let control = self
+            .control
+            .reserve()
+            .await
+            .map_err(|_| HostError::Inactive)?;
+        let slot = self.observations.reserve().await.ok();
+        let mut broker = self.broker();
+        let reply = broker.answer(interaction, answer)?;
+        control.send(Outgoing::Line(stream::control_success(&reply)));
+        drop(broker);
+        if let Some(slot) = slot {
+            slot.send(HostObservation::InteractionClosed(ClosedInteraction {
+                id: interaction,
+                outcome: InteractionOutcome::Answered,
+            }));
+        }
         Ok(())
     }
 
@@ -397,20 +405,20 @@ async fn write(
 }
 
 async fn supervise(
-    mut child: Box<dyn ChildWrapper>,
+    mut child: OwnedChild,
     killed: oneshot::Receiver<()>,
     reader: JoinHandle<()>,
     shared: Arc<Shared>,
 ) {
     let status = tokio::select! {
-        status = child.inner_mut().wait() => status.ok(),
+        status = child.wait() => status.ok(),
         _ = killed => None,
     };
     let status = match status {
         Some(status) => Some(status),
         None => {
             let _ = child.start_kill();
-            child.inner_mut().wait().await.ok()
+            child.wait().await.ok()
         }
     };
     drop(child);

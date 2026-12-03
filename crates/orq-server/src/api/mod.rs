@@ -22,7 +22,7 @@ use orq_engine::store::portable;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
-use tokio::task::JoinHandle;
+use tokio::task::JoinSet;
 use uuid::Uuid;
 
 use crate::auth::{self, Auth};
@@ -105,7 +105,7 @@ pub(crate) struct AppState {
     host: Arc<dyn OrchestratorHost>,
     folder_picker: Option<Arc<dyn FolderPicker>>,
     active: Mutex<Option<Arc<ActiveRun>>>,
-    driver: Mutex<Option<JoinHandle<()>>>,
+    drivers: Mutex<JoinSet<()>>,
     import: Mutex<Option<Preview>>,
     _server_lock: File,
 }
@@ -127,10 +127,8 @@ impl AppState {
         if let Some(active) = self.active() {
             let _ = session::request_stop(&active).await;
         }
-        let driver = locked(&self.driver).take();
-        if let Some(driver) = driver {
-            let _ = driver.await;
-        }
+        let mut drivers = std::mem::take(&mut *locked(&self.drivers));
+        while drivers.join_next().await.is_some() {}
     }
 }
 
@@ -169,7 +167,7 @@ pub async fn bind(options: ServerOptions) -> Result<BoundServer, StartError> {
         }),
         folder_picker: options.folder_picker,
         active: Mutex::new(None),
-        driver: Mutex::new(None),
+        drivers: Mutex::new(JoinSet::new()),
         import: Mutex::new(None),
         _server_lock: server_lock,
     });

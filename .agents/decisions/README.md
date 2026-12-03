@@ -31,3 +31,5 @@ Each ADR records one non-obvious decision. Add the next number and a row here wh
 | [0025](0025-transcript-attribution-and-dedup.md) | Transcript attribution and dedup |
 | [0026](0026-hosted-run-lifecycle.md) | Hosted run lifecycle |
 | [0027](0027-desktop-window-lifecycle.md) | Desktop window lifecycle |
+| [0028](0028-data-integrity-guards.md) | Data integrity guards |
+| [0029](0029-hosted-run-coordination.md) | Hosted run coordination |

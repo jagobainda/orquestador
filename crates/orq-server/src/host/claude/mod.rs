@@ -14,7 +14,7 @@ use super::{
 mod session;
 mod stream;
 
-const ARGS: [&str; 13] = [
+const ARGS: [&str; 12] = [
     "-p",
     "--input-format",
     "stream-json",
@@ -25,7 +25,6 @@ const ARGS: [&str; 13] = [
     "stdio",
     "--permission-mode",
     "default",
-    "--include-partial-messages",
     "--replay-user-messages",
     "--forward-subagent-text",
 ];

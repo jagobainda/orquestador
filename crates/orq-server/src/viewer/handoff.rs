@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use chrono::{DateTime, Utc};
-use orq_core::projection::{ROOT_AGENT_ID, Worker, launch_agent_id};
+use orq_core::projection::{Worker, launch_agent_id};
 use orq_engine::providers::{ObservedRun, TranscriptContext};
 use orq_engine::supervisor::worker::LaunchRecord;
 use serde::Deserialize;
@@ -29,14 +29,14 @@ struct PlanTask {
     files: Vec<String>,
 }
 
-pub(super) fn worker(record: &LaunchRecord, plan: &Plan) -> Worker {
+pub(super) fn worker(record: &LaunchRecord, parent: &str, plan: &Plan) -> Worker {
     let task = record
         .task_id
         .as_ref()
         .and_then(|id| plan.tasks.iter().find(|task| task.id == *id));
     Worker {
         id: launch_agent_id(record.launch_id),
-        parent_id: Some(ROOT_AGENT_ID.into()),
+        parent_id: Some(parent.into()),
         phase: task.and_then(|task| task.phase.clone()),
         role: Some(record.role),
         provider: record.provider.clone(),
@@ -69,11 +69,11 @@ pub(super) fn observed_run(record: &LaunchRecord, run_id: Uuid) -> ObservedRun {
     }
 }
 
-pub(super) fn context(record: &LaunchRecord, run_id: Uuid) -> TranscriptContext {
+pub(super) fn context(record: &LaunchRecord, parent: &str, run_id: Uuid) -> TranscriptContext {
     TranscriptContext {
         run_id,
         agent_id: launch_agent_id(record.launch_id),
-        parent_agent_id: Some(ROOT_AGENT_ID.into()),
+        parent_agent_id: Some(parent.into()),
         role: Some(record.role),
         provider: record.provider.clone(),
         model: Some(record.model.clone()),

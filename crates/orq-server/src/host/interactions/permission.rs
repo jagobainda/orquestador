@@ -1,13 +1,14 @@
 use chrono::Utc;
-use orq_core::event::INPUT_SUMMARY_LIMIT;
 use orq_core::interaction::{Interaction, Permission, PermissionAnswer, PermissionDecision};
-use orq_core::secrets::bounded_text;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{allow, deny, display, is_nonblank};
 
-pub(super) const MALFORMED: &str = "La solicitud de permiso no tiene un formato válido.";
+const MALFORMED: &str = "La solicitud de permiso no tiene un formato válido.";
+const TOO_LONG: &str =
+    "La entrada supera 256 KiB y no se puede revisar entera. Divide la operación.";
+const INPUT_LIMIT: usize = 256 * 1024;
 const DENIED: &str = "El usuario denegó el permiso.";
 const CANNOT_REMEMBER: &str = "Solo se puede recordar un permiso permitido que lo admita.";
 const SESSION: &str = "session";
@@ -21,11 +22,19 @@ pub(super) fn open(
     id: Uuid,
     source_agent_id: Option<String>,
     request: &Value,
-) -> Option<(Interaction, Pending)> {
+) -> Result<(Interaction, Pending), &'static str> {
     let tool = request["tool_name"]
         .as_str()
-        .filter(|tool| is_nonblank(tool))?;
-    let input = request.get("input").filter(|input| input.is_object())?;
+        .filter(|tool| is_nonblank(tool))
+        .ok_or(MALFORMED)?;
+    let input = request
+        .get("input")
+        .filter(|input| input.is_object())
+        .ok_or(MALFORMED)?;
+    let shown = input.to_string();
+    if shown.len() > INPUT_LIMIT {
+        return Err(TOO_LONG);
+    }
     let session_rules = if request["suppress_always_allow_rule"] == true {
         Vec::new()
     } else {
@@ -36,10 +45,10 @@ pub(super) fn open(
         source_agent_id,
         created_at: Utc::now(),
         tool: display(tool),
-        input_summary: bounded_text(&input.to_string(), INPUT_SUMMARY_LIMIT),
+        input_summary: shown,
         can_remember: !session_rules.is_empty(),
     });
-    Some((
+    Ok((
         interaction,
         Pending {
             input: input.clone(),

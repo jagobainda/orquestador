@@ -22,7 +22,6 @@ cookie.workspace = true
 dunce.workspace = true
 orq-core.workspace = true
 orq-engine.workspace = true
-process-wrap.workspace = true
 rust-embed.workspace = true
 serde.workspace = true
 serde_json.workspace = true

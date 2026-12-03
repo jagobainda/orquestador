@@ -68,7 +68,7 @@ async fn preview(
     let id = Uuid::new_v4();
     let shared = Arc::clone(&state);
     let preview = blocking(move || {
-        let lock = shared.root.lock_shared().map_err(ApiError::internal)?;
+        let lock = portable::lock_shared(&shared.root).map_err(ApiError::internal)?;
         let staged = portable::stage_import(&lock, &shared.root, &archive, &REGISTRY.validation())?;
         let preview = json!({
             "importId": id,
@@ -81,7 +81,7 @@ async fn preview(
     .await?;
     tokio::spawn(async move {
         tokio::time::sleep(PREVIEW_LIFETIME).await;
-        let _ = tokio::task::spawn_blocking(move || take(&state, id)).await;
+        let _ = tokio::task::spawn_blocking(move || take(&mut locked(&state.import), id)).await;
     });
     Ok(preview)
 }
@@ -94,10 +94,11 @@ async fn commit(
     let import_id = path(import_id)?;
     confirmed(request)?;
     blocking(move || {
+        let mut import = locked(&state.import);
         if state.active().is_some() {
             return Err(ApiError::host_busy());
         }
-        let preview = take(&state, import_id).ok_or_else(|| {
+        let preview = take(&mut import, import_id).ok_or_else(|| {
             ApiError::conflict(
                 "import_stale",
                 "La importación ha caducado o ya no está disponible.",
@@ -110,6 +111,6 @@ async fn commit(
     .await
 }
 
-fn take(state: &Shared, id: Uuid) -> Option<Preview> {
-    locked(&state.import).take_if(|preview| preview.id == id)
+fn take(import: &mut Option<Preview>, id: Uuid) -> Option<Preview> {
+    import.take_if(|preview| preview.id == id)
 }

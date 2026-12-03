@@ -161,14 +161,12 @@ pub(super) async fn drive(
             eprintln!("No se pudo iniciar el orquestador: {error}");
             RunState::Failed
         }
-        Some(Ok(session)) => {
-            follow(&state, &active, &viewer, session).await;
-            RunState::Interrupted
-        }
+        Some(Ok(session)) => follow(&state, &active, &viewer, session).await,
     };
-    record(&active, Change::State(ending)).await;
     locked(&active.live).session.take();
+    viewer.observe(&HostObservation::State(ending)).await;
     let _ = tokio::task::spawn_blocking(move || viewer.stop()).await;
+    record(&active, Change::State(ending)).await;
     locked(&state.active).take();
 }
 
@@ -177,7 +175,7 @@ async fn follow(
     active: &Arc<ActiveRun>,
     viewer: &ViewerHandle,
     session: HostedSession,
-) {
+) -> RunState {
     let HostedSession {
         id,
         handle,
@@ -198,6 +196,11 @@ async fn follow(
     };
     record(active, assigned).await;
     while let Some(observation) = observations.recv().await {
+        if let HostObservation::State(state) = observation
+            && is_ended(state)
+        {
+            return state;
+        }
         viewer.observe(&observation).await;
         let change = match observation {
             HostObservation::State(state) => Change::State(state),
@@ -207,11 +210,21 @@ async fn follow(
                 resume_command: state.host.resume_command(&session),
                 id: session.session_id,
             },
-            HostObservation::Exited { .. } => return,
-            HostObservation::Transcript(_) | HostObservation::Task(_) => continue,
+            HostObservation::Exited { .. } => break,
+            HostObservation::Transcript(_)
+            | HostObservation::Task(_)
+            | HostObservation::Launch(_) => continue,
         };
         record(active, change).await;
     }
+    RunState::Interrupted
+}
+
+fn is_ended(state: RunState) -> bool {
+    matches!(
+        state,
+        RunState::Completed | RunState::Failed | RunState::Canceled | RunState::Interrupted
+    )
 }
 
 async fn record(active: &Arc<ActiveRun>, change: Change) {

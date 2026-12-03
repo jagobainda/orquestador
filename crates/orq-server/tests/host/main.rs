@@ -16,8 +16,8 @@ use orq_engine::supervisor::process::pid_is_alive;
 use orq_server::host::claude::ClaudeHost;
 use orq_server::host::{
     BrokerDecision, CanUseToolRequest, ControlReply, HostError, HostKind, HostObservation,
-    HostObservationReceiver, HostStart, HostedSession, InteractionBroker, OrchestratorHost,
-    SessionRef, TaskLink, UserMessage,
+    HostObservationReceiver, HostStart, HostedSession, InteractionBroker, LaunchLink,
+    OrchestratorHost, SessionRef, TaskLink, UserMessage,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -300,7 +300,7 @@ async fn initializes_and_sends_the_skill_command_without_the_skill() {
         .lines()
         .map(str::to_owned)
         .collect();
-    let expected = "-p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio --permission-mode default --include-partial-messages --replay-user-messages --forward-subagent-text --session-id";
+    let expected = "-p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio --permission-mode default --replay-user-messages --forward-subagent-text --session-id";
     let mut expected: Vec<String> = expected.split(' ').map(str::to_owned).collect();
     expected.push(session_id.clone());
     assert_eq!(args, expected);
@@ -385,6 +385,8 @@ emit {"type":"user","uuid":"dddddddd-dddd-4ddd-8ddd-dddddddddddd","message":{"ro
 emit {"type":"assistant","uuid":"eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee","message":{"content":[{"type":"tool_use","id":"toolu_agent","name":"Agent","input":{"description":"Explorar","subagent_type":"Explore"}}]},"parent_tool_use_id":null}
 emit {"type":"system","subtype":"task_started","task_id":"a37be","tool_use_id":"toolu_agent","description":"Explorar","session_id":"{session}"}
 emit {"type":"assistant","uuid":"ffffffff-ffff-4fff-8fff-ffffffffffff","agent_id":"a37be","message":{"content":[{"type":"text","text":"Trabajo del subagente."}]},"parent_tool_use_id":"toolu_agent"}
+emit {"type":"assistant","uuid":"abababab-abab-4bab-8bab-abababababab","agent_id":"a37be","message":{"content":[{"type":"tool_use","id":"toolu_lanzar","name":"Bash","input":{"command":"orq lanzar --proveedor demo --meta \"C:\\scratch dir\\meta\\T1.json\" --brief b.md","description":"Lanza"}}]},"parent_tool_use_id":"toolu_agent"}
+emit {"type":"assistant","uuid":"acacacac-acac-4cac-8cac-acacacacacac","message":{"content":[{"type":"tool_use","id":"toolu_comando","name":"Bash","input":{"command":"orq comando --meta otro.json"}}]},"parent_tool_use_id":null}
 emit {"type":"system","subtype":"task_notification","task_id":"a37be","tool_use_id":"toolu_agent","status":"completed","summary":"Hecho","output_file":"C:\\tmp\\salida-secreta.txt"}
 emit {"type":"result","subtype":"success","is_error":false,"result":"Listo","session_id":"{session}"}
 emit {"type":"system","subtype":"session_state_changed","state":"idle","session_id":"{session}"}
@@ -456,6 +458,17 @@ emit {"type":"system","subtype":"session_state_changed","state":"idle","session_
         ]
     );
     assert!(!format!("{turn:?}").contains("salida-secreta"));
+    let launches: Vec<&HostObservation> = turn
+        .iter()
+        .filter(|observation| matches!(observation, HostObservation::Launch(_)))
+        .collect();
+    assert_eq!(
+        launches,
+        [&HostObservation::Launch(LaunchLink {
+            meta_path: r"C:\scratch dir\meta\T1.json".into(),
+            parent_agent_id: "task:a37be".into(),
+        })]
+    );
 
     for text in ["Tercer mensaje", "Cuarto mensaje"] {
         session
@@ -658,7 +671,7 @@ async fn unexpected_exit_closes_interactions_and_leaves_the_run_interrupted() {
     );
     assert!(matches!(
         session.handle.answer(permission, allow()).await,
-        Err(HostError::StaleInteraction)
+        Err(HostError::Inactive)
     ));
     assert!(matches!(
         session

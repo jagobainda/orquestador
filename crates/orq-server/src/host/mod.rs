@@ -133,10 +133,17 @@ pub struct TaskLink {
     pub description: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaunchLink {
+    pub meta_path: String,
+    pub parent_agent_id: String,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum HostObservation {
     Transcript(Event),
     Task(TaskLink),
+    Launch(LaunchLink),
     State(RunState),
     InteractionOpened(Interaction),
     InteractionClosed(ClosedInteraction),

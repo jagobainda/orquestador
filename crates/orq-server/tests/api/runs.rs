@@ -467,3 +467,92 @@ async fn restart_marks_the_interrupted_run_and_expires_its_interactions() {
         .unwrap();
     assert_eq!(reopened.events(&run_id.to_string()).await, events);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_canceled_start_request_still_leaves_a_supervised_run() {
+    let app = App::new().await;
+    let (project_id, project) = app.project("abandonado", &["hang"]).await;
+    let request = app.post(
+        "/api/v1/runs",
+        json!({"projectId": project_id, "prompt": PROMPT}),
+    );
+    tokio::select! {
+        biased;
+        _ = request => panic!("the start request answered on its first poll"),
+        () = std::future::ready(()) => {}
+    }
+    let active = app.until_active(|active| !active.is_null()).await;
+    let deadline = Instant::now() + WAIT;
+    while !project.join("pid.txt").exists() {
+        assert!(Instant::now() < deadline, "fake Claude did not start");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    app.stop(active["runId"].as_str().unwrap()).await;
+    assert_gone(&project).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn worker_output_written_as_the_host_exits_precedes_the_terminal_state() {
+    let app = App::new().await;
+    let launch_id = "66666666-6666-4666-8666-666666666666";
+    let record = json!({
+        "launchId": launch_id,
+        "assignmentId": null,
+        "taskId": null,
+        "provider": "ejemplo",
+        "integration": "desconocida",
+        "model": "modelo-demo",
+        "effort": null,
+        "role": "implementation",
+        "selectionReason": null,
+        "cwd": "{run_dir}",
+        "pid": null,
+        "metaPath": r"{run_dir}\worker.meta.json",
+        "stdoutPath": r"{run_dir}\worker.stdout.log",
+        "stderrPath": r"{run_dir}\worker.stderr.log",
+        "reportPath": null,
+        "sessionId": null,
+        "state": "completed",
+        "startedAt": "2026-01-02T10:00:00Z",
+        "endedAt": "2026-01-02T10:00:01Z",
+        "exitCode": 0,
+        "report": null,
+    });
+    let first_turn = r#"expect "type":"user"
+emit {"type":"system","subtype":"init","session_id":"{session}","model":"haiku"}"#;
+    let record = format!("file workers/{launch_id}.json {record}");
+    let script = [
+        INITIALIZE,
+        first_turn,
+        &record,
+        "file worker.stdout.log Salida final del trabajador",
+        "exit 0",
+    ];
+    let (project_id, project) = app.project("cierre", &script).await;
+    let run_id = app.start(&project_id).await;
+    app.until_active(Value::is_null).await;
+    assert_gone(&project).await;
+
+    let events = app.events(&run_id).await;
+    assert_contiguous(&events, 1);
+    let last = events.last().unwrap();
+    assert_eq!(
+        (&last["type"], &last["data"]["state"]),
+        (&json!("run.updated"), &json!("completed"))
+    );
+    let worker = format!("launch:{launch_id}");
+    let output = of_type(&events, "transcript.upserted")
+        .into_iter()
+        .find(|event| event["data"]["agentId"] == worker.as_str())
+        .expect("final worker output");
+    assert_eq!(
+        output["data"]["content"]["text"],
+        "Salida final del trabajador"
+    );
+    assert!(
+        of_type(&events, "worker.upserted")
+            .iter()
+            .any(|event| event["data"]["id"] == worker.as_str()
+                && event["data"]["state"] == "completed")
+    );
+}

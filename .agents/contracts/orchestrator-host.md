@@ -25,7 +25,7 @@ pub trait HostSession: Send + Sync {
 
 ## Hosted Claude in v1
 
-Resolve the actual CLI through the engine. Use the verified version and discover capabilities with the SDK-style initialization handshake. Spawn in the canonical project with `-p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --replay-user-messages --forward-subagent-text --session-id <uuid> --permission-mode default` plus `--permission-prompt-tool stdio`. Require Claude Code 2.1.334 or newer. The child environment is the server's environment with these changes:
+Resolve the actual CLI through the engine. Use the verified version and discover capabilities with the SDK-style initialization handshake. Spawn in the canonical project with `-p --input-format stream-json --output-format stream-json --verbose --replay-user-messages --forward-subagent-text --session-id <uuid> --permission-mode default` plus `--permission-prompt-tool stdio`. Require Claude Code 2.1.334 or newer. The child environment is the server's environment with these changes:
 
 - Remove every inherited variable whose name starts with `CLAUDE`, except the exact allowlist `["CLAUDE_CONFIG_DIR"]`.
 - Set `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1`.

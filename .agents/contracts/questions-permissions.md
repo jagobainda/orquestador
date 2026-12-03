@@ -17,7 +17,7 @@ Answer = QuestionAnswer | QuestionDismissal | PermissionAnswer
 
 Question payloads contain one to four questions, each with two to four options. The client may offer `Otro` as free text when allowed. Submit exactly one answer per question with either text or selected IDs. Single-select accepts one ID. Multi-select accepts one or more distinct IDs and preserves request order when deriving provider labels. Bound nonblank free text to 4,000 Unicode characters. Repeated question text would make the native answer ambiguous, so reject such a malformed upstream request before publishing it. Dismissal is explicit and applies to the whole request.
 
-Permission cards show tool and redacted input summary, with allow, deny and an optional session-only remember checkbox. Remember requires allow and `canRemember`. The [Claude stdio mapping](#claude-stdio-mapping) fixes which suggestions qualify. Never grant a broader directory rule as a side effect of remembering a tool. Never write provider settings from the application.
+Permission cards show the tool and `inputSummary`, the complete tool input as compact JSON without redaction or truncation, so the user approves exactly what the card shows. A request whose input exceeds 256 KiB opens no card and is denied with a short Spanish message. Cards offer allow, deny and an optional session-only remember checkbox. Remember requires allow and `canRemember`. The [Claude stdio mapping](#claude-stdio-mapping) fixes which suggestions qualify. Never grant a broader directory rule as a side effect of remembering a tool. Never write provider settings from the application.
 
 Examples:
 
@@ -29,7 +29,7 @@ Examples:
 {"kind":"permission","decision":"allow","remember":true}
 ```
 
-The app maps the opaque interaction ID to the pending host request in memory. Publish promptly, including `awaiting_input`, and show pending counts across reconnect or a hidden Tauri window from `pendingInteractions` in [`GET /active-run`](http-ws-api.md#http-endpoints). A successful answer consumes the request exactly once. Duplicate or stale answers return 409 `interaction_stale`. On provider withdrawal, stop, process exit or backend restart, close the card and reject subsequent responses. Closure outcomes are `answered`, `withdrawn` or `expired`. A disconnected browser leaves pending requests visible on reconnect. No UI timeout applies while the session is healthy.
+The app maps the opaque interaction ID to the pending host request in memory. Publish promptly, including `awaiting_input`, and show pending counts across reconnect or a hidden Tauri window from `pendingInteractions` in [`GET /active-run`](http-ws-api.md#http-endpoints). A successful answer consumes the request exactly once. The host reserves its outgoing capacity before consuming the request and enqueues the reply under the lock that closes and withdraws requests, so an accepted answer reaches the CLI before stdin closes and a concurrent close or withdrawal makes the answer stale. Duplicate or stale answers return 409 `interaction_stale`. On provider withdrawal, stop, process exit or backend restart, close the card and reject subsequent responses. Closure outcomes are `answered`, `withdrawn` or `expired`. A disconnected browser leaves pending requests visible on reconnect. No UI timeout applies while the session is healthy.
 
 ## Claude stdio mapping
 
