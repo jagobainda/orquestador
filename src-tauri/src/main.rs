@@ -3,6 +3,7 @@
 use std::env;
 use std::io;
 use std::path::PathBuf;
+use std::ptr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use orq_server::{FolderPicker, ServerActivity, ServerOptions, bind};
@@ -11,14 +12,17 @@ use tauri::menu::MenuBuilder;
 use tauri::tray::TrayIconBuilder;
 use tauri::webview::NewWindowResponse;
 use tauri::{
-    App, AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+    App, AppHandle, Manager, RunEvent, Theme, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    WindowEvent,
 };
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use windows_sys::Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DwmSetWindowAttribute};
 
 const APP_NAME: &str = "Orquestador Desktop";
 const MAIN_WINDOW: &str = "main";
 const SHOW_ITEM: &str = "show";
 const QUIT_ITEM: &str = "quit";
+const TITLE_BAR_COLOR: u32 = 0x001F_1F1F;
 const WEBVIEW_PROFILE_ENV: &str = "WEBVIEW2_USER_DATA_FOLDER";
 const WINDOW_ERROR: &str =
     "No se pudo abrir la ventana. Comprueba que WebView2 Runtime está instalado.";
@@ -127,13 +131,26 @@ fn open_window(app: &App, launch: Url) -> tauri::Result<()> {
     let origin = launch.origin();
     let mut window = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::External(launch))
         .title(APP_NAME)
+        .theme(Some(Theme::Dark))
         .inner_size(1280.0, 820.0)
         .on_navigation(move |url| url.origin() == origin)
         .on_new_window(|_, _| NewWindowResponse::Deny);
     if let Some(profile) = env::var_os(WEBVIEW_PROFILE_ENV) {
         window = window.data_directory(profile.into());
     }
-    window.build()?;
+    paint_title_bar(&window.build()?)
+}
+
+fn paint_title_bar(window: &WebviewWindow) -> tauri::Result<()> {
+    let hwnd = window.hwnd()?;
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd.0,
+            DWMWA_CAPTION_COLOR as u32,
+            ptr::from_ref(&TITLE_BAR_COLOR).cast(),
+            size_of::<u32>() as u32,
+        );
+    }
     Ok(())
 }
 

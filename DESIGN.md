@@ -31,7 +31,7 @@ This file is the single source of the visual and interaction design of Orquestad
 | `--font-mono` | `Consolas, ui-monospace, monospace` | Technical blocks, paths and commands |
 | `--ease-control` | `ease-out` | 180 ms shadow transitions |
 
-`theme.css` also sets `color-scheme: dark` on `:root` so scrollbars, file pickers and other native controls match the theme.
+`theme.css` also sets `color-scheme: dark` on `:root` so scrollbars, file pickers and other native controls match the theme. The Tauri window forces the dark theme and paints its Windows title bar with `--color-surface` through `DWMWA_CAPTION_COLOR` in `src-tauri/src/main.rs`, so the bar keeps that gray whether or not the window has focus. Only the title and caption button glyphs brighten on focus.
 
 ## Color rules
 
