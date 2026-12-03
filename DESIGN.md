@@ -90,6 +90,7 @@ Normal text needs 4.5:1 and meaningful controls 3:1. Under `@media (prefers-cont
 - Switches show a text label and a visible state (`Activado`/`Desactivado`), not only position or color.
 - Motion: 180 ms `ease-control` shadow transitions, disabled with `motion-reduce:`.
 - Native form controls use `accent-accent-strong`.
+- Every `select` uses `appearance: base-select` from `theme.css`: a muted chevron at the end that flips while open, and a raised `rounded-control` picker whose hovered option takes `--color-highlight` and whose selected option combines `inset-shadow-control` with a 2 px inset `accent-strong` ring. Browsers without customizable selects keep the native list.
 - WCAG 2.x AA is the floor: contrast, focus visibility, names and roles.
 
 ## Shared component classes
