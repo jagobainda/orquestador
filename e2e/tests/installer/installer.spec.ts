@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync, rmSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
@@ -118,7 +118,7 @@ test.afterAll(async () => {
     if (existsSync(join(installDir, "unins000.exe"))) {
       uninstall(
         installDir,
-        join(dirname(installDir), "uninstall-afterall.log"),
+        join(workspace?.path ?? tmpdir(), "uninstall-afterall.log"),
       );
     }
     if (!(await waitUntilUninstalled(installDir))) {
@@ -151,11 +151,12 @@ test("silent per-user setup installs, runs and uninstalls without leaving traces
   savedPath = readUserPath();
   const before = protectedState();
   workspace = temporaryDirectory("orq-installer-");
-  const directory = join(
+  const customDirectory = join(
     realpathSync.native(workspace.path),
     "Programs",
     "OrquestadorDesktop",
   );
+  const directory = defaultInstallDir;
 
   await test.step("builds the unsigned setup and portables", () => {
     const result = spawnSync(
@@ -188,11 +189,24 @@ test("silent per-user setup installs, runs and uninstalls without leaving traces
     }
   });
 
-  await test.step("installs silently into a temporary directory", () => {
+  await test.step("refuses a custom install directory without leaving traces", () => {
+    installDir = customDirectory;
+    const result = spawnSync(setupExecutable, [
+      ...silent,
+      `/DIR=${customDirectory}`,
+      "/TASKS=startmenuicon",
+      `/LOG=${test.info().outputPath("setup-custom-dir.log")}`,
+    ]);
+    expect(result.status, "setup with /DIR").not.toBe(0);
+    expect(existsSync(customDirectory)).toBe(false);
+    expect(existingInstallation()).toEqual([]);
+    expect(readUserPath()).toEqual(savedPath);
+  });
+
+  await test.step("installs silently into the per-user programs folder", () => {
     installDir = directory;
     const result = spawnSync(setupExecutable, [
       ...silent,
-      `/DIR=${directory}`,
       "/TASKS=startmenuicon",
       `/LOG=${test.info().outputPath("setup.log")}`,
     ]);

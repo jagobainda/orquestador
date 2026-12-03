@@ -20,4 +20,8 @@ Use Inno Setup 6, `PrivilegesRequired=lowest`, `CloseApplications=yes`, `Changes
 
 ## Addendum: PATH ownership
 
-Setup decides ownership in `ssInstall`: the entry is owned when `{app}` is absent from the user PATH or was recorded as owned by an earlier install. It records that with `SetPreviousData('PathEntry')`, stored as `Inno Setup CodeFile: PathEntry` under the app's `Uninstall\{AppId}_is1` key. The uninstaller reads that value through `HKA` in `usUninstall`, because `GetPreviousData` is unavailable there, and removes only an owned entry. An emptied PATH value is deleted.
+Setup reads the previous ownership before Inno recreates the uninstall key. In `RegisterPreviousData`, it retains ownership of a matching entry recorded by an earlier install or records ownership after adding and reading back the entry. `SetPreviousData('PathEntry')` stores it as `Inno Setup CodeFile: PathEntry` under the app's `Uninstall\{AppId}_is1` key. The uninstaller reads it through `HKA` in `usUninstall` and removes only the owned entry. An emptied PATH value is deleted. Setup and the uninstaller log PATH failures in Spanish. A removal failure stops uninstallation so the user can retry with the ownership record intact.
+
+## Addendum on the fixed installation directory
+
+Setup hides the directory page, ignores previously selected destinations and rejects overrides that resolve to any location other than `{localappdata}\Programs\OrquestadorDesktop`. Keeping the binaries in the per-user Programs directory uses the Windows profile's access controls for the binaries exposed through PATH and autostart. A previous installation registered at a different location must be uninstalled before setup can register a new one.

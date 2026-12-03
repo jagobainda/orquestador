@@ -10,6 +10,7 @@
 #define AppDisplay "Orquestador Desktop"
 #define AppPublisher "Jagoba Inda"
 #define AppExe AppName + ".exe"
+#define InstallDir "{localappdata}\Programs\" + AppName
 #define AppGuid "5F1ACB34-7DAA-4D4B-8687-B555705C4324"
 #define StableAppId "{{" + AppGuid + "}"
 #define UninstallKey "Software\Microsoft\Windows\CurrentVersion\Uninstall\{" + AppGuid + "}_is1"
@@ -34,13 +35,16 @@ AppName={#AppDisplay}
 AppVersion={#AppVersion}
 AppVerName={#AppDisplay} {#AppVersion}
 AppPublisher={#AppPublisher}
-DefaultDirName={localappdata}\Programs\{#AppName}
+DefaultDirName={#InstallDir}
 DisableProgramGroupPage=yes
-DisableDirPage=no
+DisableDirPage=yes
+UsePreviousAppDir=no
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppDisplay}
 PrivilegesRequired=lowest
 ChangesEnvironment=yes
+SetupLogging=yes
+UninstallLogging=yes
 OutputDir={#RepoRoot}\releases
 OutputBaseFilename={#AppName}-Setup-{#AppVersion}
 Compression=lzma2/ultra64
@@ -92,7 +96,7 @@ const
   WebView2Key = 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
 
 var
-  PathEntryOwned: Boolean;
+  PreviousPathEntryOwned: Boolean;
 
 function HasWebView2(const RootKey: Integer): Boolean;
 var
@@ -108,12 +112,23 @@ begin
     SuppressibleMsgBox(CustomMessage('WebView2Missing'), mbCriticalError, MB_OK, IDOK);
 end;
 
-function UserPathEntries: TArrayOfString;
+function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Path: String;
+  Dir, PreviousDir: String;
 begin
-  if RegQueryStringValue(HKCU, EnvironmentKey, PathValue, Path) then
-    Result := StringSplit(Path, [';'], stAll);
+  Dir := ExpandConstant('{#InstallDir}');
+  if CompareText(WizardDirValue, Dir) <> 0 then
+    Result := 'Orquestador Desktop solo se puede instalar en ' + Dir + '.'
+  else if RegQueryStringValue(HKA, '{#UninstallKey}', 'InstallLocation', PreviousDir) and
+    (CompareText(RemoveBackslashUnlessRoot(PreviousDir), Dir) <> 0) then
+    Result := 'Desinstala la versión anterior de Orquestador Desktop antes de instalarla en ' + Dir + '.';
+end;
+
+function ReadUserPath(var Path: String): Boolean;
+begin
+  Path := '';
+  Result := RegQueryStringValue(HKCU, EnvironmentKey, PathValue, Path) or
+    not RegValueExists(HKCU, EnvironmentKey, PathValue);
 end;
 
 function LastPathEntryIndex(const Entries: TArrayOfString; const Dir: String): Integer;
@@ -123,31 +138,42 @@ begin
     Result := Result - 1;
 end;
 
-function HasPathEntry(const Dir: String): Boolean;
+procedure ReportPathWarning(const Message: String; const Silent: Boolean);
 begin
-  Result := LastPathEntryIndex(UserPathEntries, Dir) >= 0;
+  Log(Message);
+  if not Silent then
+    SuppressibleMsgBox(Message, mbError, MB_OK, IDOK);
 end;
 
-procedure AddPathEntry(const Dir: String);
+function AddPathEntry(const Dir: String; Path: String): Boolean;
 var
-  Path: String;
+  UpdatedPath: String;
 begin
-  if not RegQueryStringValue(HKCU, EnvironmentKey, PathValue, Path) then
-    RegWriteExpandStringValue(HKCU, EnvironmentKey, PathValue, Dir)
+  Result := False;
+  if Pos(';', Dir) <> 0 then
+    Exit;
+  if (Path = '') and not RegValueExists(HKCU, EnvironmentKey, PathValue) then
+    Result := RegWriteExpandStringValue(HKCU, EnvironmentKey, PathValue, Dir)
   else
   begin
     if (Path <> '') and (Copy(Path, Length(Path), 1) <> ';') then
       Path := Path + ';';
-    RegWriteStringValue(HKCU, EnvironmentKey, PathValue, Path + Dir);
+    Result := RegWriteStringValue(HKCU, EnvironmentKey, PathValue, Path + Dir);
   end;
+  Result := Result and RegQueryStringValue(HKCU, EnvironmentKey, PathValue, UpdatedPath) and
+    (LastPathEntryIndex(StringSplit(UpdatedPath, [';'], stAll), Dir) >= 0);
 end;
 
-procedure RemovePathEntry(const Dir: String);
+function RemovePathEntry(const Dir: String): Boolean;
 var
+  Path: String;
   Entries: TArrayOfString;
   Index, I: Integer;
 begin
-  Entries := UserPathEntries;
+  Result := ReadUserPath(Path);
+  if not Result then
+    Exit;
+  Entries := StringSplit(Path, [';'], stAll);
   Index := LastPathEntryIndex(Entries, Dir);
   if Index < 0 then
     Exit;
@@ -155,35 +181,50 @@ begin
     Entries[I] := Entries[I + 1];
   SetArrayLength(Entries, GetArrayLength(Entries) - 1);
   if GetArrayLength(Entries) = 0 then
-    RegDeleteValue(HKCU, EnvironmentKey, PathValue)
+    Result := RegDeleteValue(HKCU, EnvironmentKey, PathValue)
   else
-    RegWriteStringValue(HKCU, EnvironmentKey, PathValue, StringJoin(';', Entries));
+    Result := RegWriteStringValue(HKCU, EnvironmentKey, PathValue, StringJoin(';', Entries));
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
-var
-  Dir: String;
 begin
-  Dir := ExpandConstant('{app}');
   if CurStep = ssInstall then
-    PathEntryOwned := not HasPathEntry(Dir) or (CompareText(GetPreviousData(PathEntryData, ''), Dir) = 0)
-  else if (CurStep = ssPostInstall) and not HasPathEntry(Dir) then
-    AddPathEntry(Dir);
+    PreviousPathEntryOwned := CompareText(GetPreviousData(PathEntryData, ''), ExpandConstant('{app}')) = 0;
 end;
 
 procedure RegisterPreviousData(PreviousDataKey: Integer);
 var
-  Entry: String;
+  Dir, Path: String;
+  NeedsPathEntry: Boolean;
 begin
-  if PathEntryOwned then
-    Entry := ExpandConstant('{app}');
-  SetPreviousData(PreviousDataKey, PathEntryData, Entry);
+  Dir := ExpandConstant('{app}');
+  if not ReadUserPath(Path) then
+  begin
+    ReportPathWarning('No se pudo leer el PATH de usuario.', WizardSilent);
+    Exit;
+  end;
+  NeedsPathEntry := LastPathEntryIndex(StringSplit(Path, [';'], stAll), Dir) < 0;
+  if NeedsPathEntry and not AddPathEntry(Dir, Path) then
+  begin
+    ReportPathWarning('No se pudo añadir Orquestador Desktop al PATH de usuario.', WizardSilent);
+    Exit;
+  end;
+  if (NeedsPathEntry or PreviousPathEntryOwned) and not SetPreviousData(PreviousDataKey, PathEntryData, Dir) then
+  begin
+    if NeedsPathEntry and not RemovePathEntry(Dir) then
+      ReportPathWarning('No se pudo retirar Orquestador Desktop del PATH de usuario.', WizardSilent);
+    ReportPathWarning('No se pudo registrar la propiedad de la entrada de Orquestador Desktop en el PATH de usuario.', WizardSilent);
+  end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Entry: String;
 begin
-  if (CurUninstallStep = usUninstall) and RegQueryStringValue(HKA, '{#UninstallKey}', 'Inno Setup CodeFile: ' + PathEntryData, Entry) and (Entry <> '') then
-    RemovePathEntry(Entry);
+  if (CurUninstallStep = usUninstall) and RegQueryStringValue(HKA, '{#UninstallKey}', 'Inno Setup CodeFile: ' + PathEntryData, Entry) and
+    (Entry <> '') and not RemovePathEntry(Entry) then
+  begin
+    ReportPathWarning('No se pudo retirar Orquestador Desktop del PATH de usuario.', UninstallSilent);
+    Abort;
+  end;
 end;
