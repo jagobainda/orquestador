@@ -15,9 +15,9 @@ $TimestampUrl = "http://time.certum.pl"
 $SigntoolExe = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtool.exe"
 $AppDisplay = "Orquestador Desktop"
 $Binaries = @(
-    @{ Package = "orquestador-desktop"; Release = "OrquestadorDesktop"; Define = "DesktopSource"; Description = $AppDisplay },
-    @{ Package = "orq-cli"; Release = "orq"; Define = "OrqSource"; Description = "$AppDisplay CLI" },
-    @{ Package = "orq-server"; Release = "orq-server"; Define = "ServerSource"; Description = "$AppDisplay Server" }
+    @{ Package = "orquestador-desktop"; Release = "OrquestadorDesktop"; Define = "DesktopSource" },
+    @{ Package = "orq-cli"; Release = "orq"; Define = "OrqSource" },
+    @{ Package = "orq-server"; Release = "orq-server"; Define = "ServerSource" }
 )
 
 if ($Version -ne "ci" -or $Installer) {
@@ -64,6 +64,7 @@ try {
         if (-not $Package) { throw "Cargo package not found: $($Binary.Package)." }
         $Name = ($Package.targets | Where-Object { $_.kind -contains "bin" }).name
         $Binary.Path = Join-Path $Metadata.target_directory "release\$Name.exe"
+        $Binary.Description = $Package.description
     }
     $WorkspaceVersion = $Metadata.packages | Where-Object name -eq "orquestador-desktop" | Select-Object -ExpandProperty version
     if ($Version -ne "ci" -and $Version -cne $WorkspaceVersion) {
