@@ -91,6 +91,9 @@ Normal text needs 4.5:1 and meaningful controls 3:1. Under `@media (prefers-cont
 | `fieldClass` | Sunken text field |
 | `choiceClass` | Checkbox and radio |
 | `alertClass` | Status or error text in orange |
+| `rowClass` | Raised list row or message bubble |
+| `noticeClass` | Sunken notice or confirmation panel |
+| `logClass` | Scrollable sunken log, such as the conversation |
 
 ## Content
 

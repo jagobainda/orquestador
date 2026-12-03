@@ -149,7 +149,7 @@ LaunchRecord = {launchId:uuid, assignmentId:int|null, taskId:string|null, provid
 - `role` maps `--rol` and `state` maps the legacy meta state with the [Worker mappings](http-ws-api.md#http-endpoints).
 - `sessionId` is the adapter session ID when the final metadata confirms it.
 - `metaPath` and `reportPath` are informational. The viewer tails only `stdoutPath` and `stderrPath`, and only when they are regular non-reparse files.
-- `report` is set at the terminal state from the report `lanzar` already reconstructs. It is UTF-8 Markdown, lossily decoded, truncated at a character boundary to 64 KiB and redacted with the shared secret pattern. The viewer never reads `reportPath`.
+- `report` is set at the terminal state from the report `lanzar` already reconstructs. It is UTF-8 Markdown, lossily decoded, truncated at a character boundary to 64 KiB and redacted with the shared secret pattern, which replaces each match with `[redactado]`. The viewer never reads `reportPath`.
 
 The viewer projects each record into a `Worker` whose `id` is `launch:<launchId>`. Native Claude subagents use `task:<task_id>` and the orchestrator uses `root`. `Worker.id` always equals the `agentId` of that worker's [normalized events](normalized-event.md). `phase` and `assignedFiles` come from the `plan.json` task whose `id` equals `taskId`, otherwise null and empty. `durationMs` derives from `startedAt` and `endedAt`.
 

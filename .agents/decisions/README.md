@@ -27,3 +27,7 @@ Each ADR records one non-obvious decision. Add the next number and a row here wh
 | [0021](0021-hosted-worker-handoff.md) | Hosted worker handoff |
 | [0022](0022-desktop-smoke.md) | Desktop smoke |
 | [0023](0023-stdio-host-interactions.md) | Stdio host interactions |
+| [0024](0024-provider-io-capabilities.md) | Provider IO capabilities |
+| [0025](0025-transcript-attribution-and-dedup.md) | Transcript attribution and dedup |
+| [0026](0026-hosted-run-lifecycle.md) | Hosted run lifecycle |
+| [0027](0027-desktop-window-lifecycle.md) | Desktop window lifecycle |

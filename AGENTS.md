@@ -52,3 +52,9 @@ Run from the repository root in PowerShell. Install and lock dependencies in pha
 | Unsigned setup | `.\scripts\build-release.ps1 -Version 0.1.0 -Installer` |
 
 The differential suite requires Python and `ORQ_PYTHON_SKILL_DIR` pointing to a read-only copy of the authoritative Claude skill. It supplies explicit temporary configuration, database and fixture paths. See the [parity contract](.agents/contracts/orq-cli.md#verification) for normalization rules.
+
+- Build `web` before the end-to-end suites, because the server embeds the built assets.
+- The end-to-end, desktop and installer suites honor `CARGO_TARGET_DIR`.
+- `test:desktop` runs `tauri:build` itself and fails while another app instance is open, since the single instance focuses it and the test copy exits.
+- Vitest fails when the working directory has a lowercase drive letter (`c:\…`, the Bash default). Run web commands from PowerShell or after `cd web`.
+- `test:installer` includes the release build, then installs and uninstalls on this machine. It stops without touching anything if a real installation exists. Run it at most once per change set.

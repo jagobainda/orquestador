@@ -11,3 +11,5 @@ Poll active files and discovery directories every 400 ms. Read from the last off
 ## Consequences
 
 A polling tick introduces bounded latency. Dedup by provider identity and stable event keys, using source-local offsets only as fallback. P-095 and related Codex stdout/metadata differ deliberately. Unknown formats still show bounded process status and text.
+
+[ADR 0025](0025-transcript-attribution-and-dedup.md) refines replacement detection, deduplication and the per-provider keys.

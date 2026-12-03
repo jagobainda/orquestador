@@ -11,3 +11,5 @@ The host passes the local app run ID and a private run-owned directory to descen
 ## Consequences
 
 The legacy meta and SQL schema stay compatible. Without the variables, orq behaves exactly like the Python tool. Unknown phase, files, motive or parent evidence remain null or empty. Only records under the approved run root and verified provider locations enter the viewer.
+
+The hosted orchestrator keeps its scratchpad in a subdirectory of `ORQ_APP_RUN_DIR`, never at its top level, because a scratch `plan.json` there would collide with the `validar-plan` projection. The skill states this rule.

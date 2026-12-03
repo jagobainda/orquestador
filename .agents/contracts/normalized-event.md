@@ -1,6 +1,6 @@
 # Normalized event contract
 
-The viewer emits a provider-neutral JSON tagged union. All fields in the envelope are required. Nullable fields represent unavailable data. A run UUID identifies the application run. Agent IDs and event IDs are opaque and run-scoped. `agentId` is `root`, `task:<task_id>` or `launch:<launchId>` and equals the `Worker.id` of the [hosted run handoff](data.md#hosted-run-handoff). The root agent's parent is null. The host resolves native or external children to an existing agent before publication. Unknown worker roles remain null until a task supplies one.
+The viewer emits a provider-neutral JSON tagged union. All fields in the envelope are required. Nullable fields represent unavailable data. A run UUID identifies the application run. Agent IDs and event IDs are opaque and run-scoped. `agentId` is `root`, `task:<task_id>` or `launch:<launchId>` and equals the `Worker.id` of the [hosted run handoff](data.md#hosted-run-handoff). The viewer scopes the adapter event IDs of a launched worker as `launch:<launchId>/<id>` so fallback IDs such as `stdout:<offset>` never collide between workers; root and native task event IDs are unchanged. The root agent's parent is null. The host resolves native or external children to an existing agent before publication. Unknown worker roles remain null until a task supplies one.
 
 ```text
 Event = {

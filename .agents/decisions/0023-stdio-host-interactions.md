@@ -11,3 +11,11 @@ Use `--permission-prompt-tool stdio` with the SDK-style `initialize` handshake. 
 ## Consequences
 
 The skill continues to use the native question tool. The app needs no MCP HTTP service, rmcp dependency or permanent permission writes. H1 did not exercise `control_cancel_request`, remembering permissions, queued interruption or a foreground-child permission. Verify these against synthetic protocol fixtures and capability checks. Treat 2.1.334 as the minimum supported host version and retain a regression case for the H1 echo and background-idle ordering.
+
+## Interaction details
+
+- A multi-select answer joins the selected labels with `", "`.
+- `sourceAgentId` is `task:<agent_id>` because H1 confirmed `task_id == agent_id`; it is null without `agent_id`.
+- `allowFreeText` is always true for Claude questions.
+- A request whose `input` is not an object, or whose questions break the contract bounds, is malformed: it gets a deny reply and opens no card.
+- A deny is sent without `interrupt`, which defaults to false.

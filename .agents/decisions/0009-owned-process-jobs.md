@@ -11,3 +11,7 @@ Use process-wrap Windows Jobs with kill-on-close and enrollment before execution
 ## Consequences
 
 Keep the legacy marker and meta contract. Fail closed if job enrollment or verified shim resolution fails. Test immediate child creation, exit races, nested hosted jobs, cleanup after callbacks, paths with spaces, UTF-8 and cancel. PID liveness checks are advisory only.
+
+## Waiting for a command
+
+`run` waits for the leader process and EOF on its pipes, not for the Job to empty, which matches Python's `communicate`. Detached descendants die when the Job closes. Interactive sessions drain stdout continuously so a full pipe never stalls the child. The real process and loopback I/O block the calling thread, so async callers use `spawn_blocking` or a dedicated thread.
