@@ -131,6 +131,7 @@ test("answers questions and permissions from the orchestrator and its subagents"
   await expect(open).toContainText("echo ok > ok.txt");
   await open.getByRole("button", { name: "Denegar" }).click();
 
+  await expect(cards.filter({ hasText: "Respondida" })).toHaveCount(2);
   await expect(open).toContainText("Herramienta: Bash");
   await open
     .getByRole("checkbox", { name: "Recordar este permiso durante la sesión" })
