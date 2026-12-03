@@ -1,5 +1,11 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+} from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -42,6 +48,18 @@ export function temporaryDirectory(prefix: string): {
   };
 }
 
+export function tree(root: string): string[] | null {
+  if (!existsSync(root)) {
+    return null;
+  }
+  return readdirSync(root, { recursive: true, encoding: "utf8" })
+    .sort()
+    .map((relative) => {
+      const stats = lstatSync(join(root, relative));
+      return `${relative} ${stats.isDirectory() ? "dir" : stats.size} ${stats.mtimeMs}`;
+    });
+}
+
 export async function freePort(): Promise<number> {
   return new Promise((done, fail) => {
     const server = createServer();
@@ -70,8 +88,9 @@ export function stopProcessTree(child: ChildProcess): void {
 
 export async function startServer(
   environment: NodeJS.ProcessEnv,
+  executable = binaries.server,
 ): Promise<{ launchUrl: string; process: ChildProcess }> {
-  const child = spawn(binaries.server, ["--port", "0"], {
+  const child = spawn(executable, ["--port", "0"], {
     env: environment,
     stdio: ["ignore", "pipe", "pipe"],
   });

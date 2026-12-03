@@ -1,6 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync } from "node:fs";
 
 const APP_GUID = "5F1ACB34-7DAA-4D4B-8687-B555705C4324";
 const UNINSTALL_SUBKEY = `Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{${APP_GUID}}_is1`;
@@ -126,22 +125,6 @@ export function commandsFromRegistryPath(
   );
 }
 
-export function closeMainWindow(pid: number): boolean {
-  return powershell(`(Get-Process -Id ${pid}).CloseMainWindow()`) === "True";
-}
-
 export function entryNames(root: string): string[] | null {
   return existsSync(root) ? readdirSync(root).sort() : null;
-}
-
-export function tree(root: string): string[] | null {
-  if (!existsSync(root)) {
-    return null;
-  }
-  return readdirSync(root, { recursive: true, encoding: "utf8" })
-    .sort()
-    .map((relative) => {
-      const stats = lstatSync(join(root, relative));
-      return `${relative} ${stats.isDirectory() ? "dir" : stats.size} ${stats.mtimeMs}`;
-    });
 }

@@ -1,24 +1,24 @@
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 
-import { chromium, expect, test, type Browser } from "@playwright/test";
+import { chromium, expect, test } from "@playwright/test";
 
 import {
   expectLinkedShell,
-  freePort,
   repoRoot,
+  startServer,
   stopProcessTree,
   temporaryDirectory,
+  tree,
 } from "../../fixtures/app";
+import { appPage, closeMainWindow, startDesktop } from "../../fixtures/desktop";
 import { createSandbox } from "../../fixtures/hosted";
 import {
   autostartValue,
-  closeMainWindow,
   commandsFromRegistryPath,
   entryNames,
   keyExists,
@@ -27,7 +27,6 @@ import {
   readUserPath,
   removeKey,
   sameDirectory,
-  tree,
   uninstallKeys,
   userUninstallKey,
   writeUserPath,
@@ -66,7 +65,6 @@ const claudeSyncedSkills = /^synced[\\ ]/;
 const appDataRoots = ["OrquestadorDesktop", "com.orquestador.desktop"].map(
   (name) => join(localAppData, name),
 );
-const appRoot = /^http:\/\/127\.0\.0\.1:\d+\/$/;
 const silent = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"];
 
 let savedPath: RegistryValue | null | undefined;
@@ -110,31 +108,6 @@ async function waitUntilUninstalled(directory: string): Promise<boolean> {
     await delay(500);
   }
   return true;
-}
-
-async function responds(endpoint: string): Promise<boolean> {
-  try {
-    return (await fetch(`${endpoint}/json/version`)).ok;
-  } catch {
-    return false;
-  }
-}
-
-function appPage(browser: Browser) {
-  return browser
-    .contexts()
-    .flatMap((context) => context.pages())
-    .find((page) => appRoot.test(page.url()));
-}
-
-async function launchUrl(server: ChildProcess): Promise<string> {
-  const lines = createInterface({ input: server.stdout! });
-  return new Promise<string>((done, fail) => {
-    server.once("exit", (code) =>
-      fail(new Error(`orq-server terminó con código ${code}`)),
-    );
-    lines.once("line", done);
-  });
 }
 
 test.afterAll(async () => {
@@ -264,22 +237,11 @@ test("silent per-user setup installs, runs and uninstalls without leaving traces
   const sandbox = createSandbox();
   try {
     await test.step("opens the installed desktop app with isolated data and closes it", async () => {
-      const debugPort = await freePort();
-      const endpoint = `http://127.0.0.1:${debugPort}`;
-      const app = spawn(join(directory, "OrquestadorDesktop.exe"), [], {
-        env: {
-          ...sandbox.environment,
-          WEBVIEW2_USER_DATA_FOLDER: join(dirname(sandbox.dataDir), "webview2"),
-          WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debugPort}`,
-        },
-        stdio: "ignore",
-      });
+      const { app, endpoint } = await startDesktop(
+        join(directory, "OrquestadorDesktop.exe"),
+        sandbox,
+      );
       try {
-        await expect
-          .poll(() => app.exitCode === null && responds(endpoint), {
-            timeout: 30_000,
-          })
-          .toBe(true);
         const browser = await chromium.connectOverCDP(endpoint);
         try {
           await expect.poll(() => Boolean(appPage(browser))).toBe(true);
@@ -302,19 +264,15 @@ test("silent per-user setup installs, runs and uninstalls without leaving traces
     });
 
     await test.step("starts the installed orq-server with isolated data", async () => {
-      const server = spawn(join(directory, "orq-server.exe"), ["--port", "0"], {
-        env: sandbox.environment,
-        stdio: ["ignore", "pipe", "pipe"],
-      });
+      const server = await startServer(
+        sandbox.environment,
+        join(directory, "orq-server.exe"),
+      );
       try {
-        const line = await launchUrl(server);
-        expect(line).toMatch(
-          /^URL: http:\/\/127\.0\.0\.1:\d+\/auth\?token=[0-9a-f]{32}$/,
-        );
-        const origin = new URL(line.replace(/^URL: /, "")).origin;
+        const origin = new URL(server.launchUrl).origin;
         expect((await fetch(`${origin}/api/v1/capabilities`)).status).toBe(401);
       } finally {
-        stopProcessTree(server);
+        stopProcessTree(server.process);
       }
     });
 

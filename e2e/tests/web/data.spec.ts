@@ -45,10 +45,5 @@ test("exports the portable data and imports it back after a preview", async ({
   await expect(panel.getByRole("status")).toHaveText(
     "Datos importados. Los anteriores se han guardado en una copia de seguridad.",
   );
-
-  await page
-    .getByRole("region", { name: "Proveedores" })
-    .getByRole("button", { name: "Actualizar" })
-    .click();
   await expect(toggle).toHaveAttribute("aria-checked", "true");
 });

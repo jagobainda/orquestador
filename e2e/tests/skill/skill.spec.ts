@@ -10,14 +10,13 @@ import { dirname, extname, join } from "node:path";
 
 import { expect, test } from "@playwright/test";
 
-import { binaries, repoRoot } from "../../fixtures/app";
+import { binaries, repoRoot, tree } from "../../fixtures/app";
 import {
   createSandbox,
   runOrq,
   seedConfiguration,
   type Sandbox,
 } from "../../fixtures/hosted";
-import { tree } from "../installer/windows";
 
 const skillDir = join(repoRoot, "skill", "orquestador");
 const helpCache = new Map<string, string>();
