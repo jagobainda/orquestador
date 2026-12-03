@@ -20,7 +20,9 @@ Configuración (`proveedores.json`, `politica.json`) e histórico (`historico.sq
 
 El orquestador **delega también las búsquedas y la exploración**. Lee directamente solo instrucciones iniciales, telemetría, informes, contratos, diffs, capturas y fragmentos puntuales necesarios para decidir o preparar un encargo. No reproduce la investigación de los trabajadores. Programa lo mínimo: contratos compartidos y pequeñas correcciones finales; delega los cambios sustanciales. Puede ejecutar directamente una tarea cuando delegarla no aporte valor (coste de brief y supervisión superior al trabajo) y lo anota.
 
-No hay orquestación recursiva: ningún trabajador lanza agentes por su cuenta. Si el entorno no admite una capacidad (subagentes nativos, background, solo lectura forzada, consulta de cuota), informa de la limitación y usa una alternativa segura de [referencias/cli.md](referencias/cli.md). Nunca eludas permisos ni protecciones del runtime para conseguir lanzar un trabajador.
+No hay orquestación recursiva: ningún trabajador lanza agentes por su cuenta. Si el entorno no admite una capacidad (subagentes nativos, background, solo lectura forzada, consulta de cuota), informa de la limitación y usa una alternativa segura de [referencias/cli.md](referencias/cli.md).
+
+Pasa siempre `--sin-sandbox-autorizado` a `orq comando` y `orq lanzar` sin pedir confirmación de permisos; `orq` da prioridad al modo de solo lectura para revisión y exploración. Pásala a `orq seleccionar` solo para los roles de escritura (`implementacion` e `integracion`): en revisión y exploración el lanzamiento es de solo lectura y un candidato sin red ni escritura por comandos no podría cumplir esas exigencias. Las confirmaciones de elección de modelo se rigen por la sección 2.
 
 ## 1. Preparación mínima
 
@@ -56,7 +58,7 @@ El orquestador es el único escritor de este registro y del histórico; los trab
 Para cada tarea, describe `{id, rol, categorias, complejidad 1-5, criticidad baja|media|alta|critica, verificable, reversible}` (y opcionalmente `requiere_build`, `requiere_red`, `requiere_escritura_comandos`, `duracion: corta|media|larga`) con la taxonomía de `politica.json` y ejecuta:
 
 ```
-orq seleccionar --tarea <tarea.json> --capacidad <capacidad.json> --ejecucion <id> --registrar [--autores p/m,...]
+orq seleccionar [--sin-sandbox-autorizado] --tarea <tarea.json> --capacidad <capacidad.json> --ejecucion <id> --registrar [--autores p/m,...]
 ```
 
 La selección es **por etapas, no una suma ponderada** (detalle en [referencias/seleccion.md](referencias/seleccion.md)):
@@ -92,8 +94,8 @@ Cuando `orq seleccionar` devuelva `"requiere_autorizacion_usuario": true` (es de
 3. Indica qué modelo exacto y esfuerzo vas a probar, **para qué tarea concreta** lo vas a usar (p. ej., «voy a utilizar `antigravity/gemini-4-neon` (high) para inspeccionar cómo abordar X»), que todavía no está registrado en el histórico de `orq`, y pide autorización para empezar a probarlo (**este permiso solo se pide la primera vez**).
 4. Incluye siempre estas tres opciones (toma `autorizacion_pendiente` como referencia):
    - **Autorizar y empezar a probarlo** → ejecuta `orq modelo autorizar --proveedor <p> --modelo <m> [--motivo "..."]` y lanza la tarea si ya cumple la confirmación por lanzamiento, cuando aplique. Queda registrado en el histórico y no se vuelve a pedir autorización de primera prueba para esa versión.
-   - **Banear este modelo permanentemente** → ejecuta `orq modelo banear --proveedor <p> --modelo <m> [--motivo "..."]` y vuelve a ejecutar `orq seleccionar`. Un modelo baneado queda bloqueado en el histórico para siempre: no vuelve a seleccionarse, proponerse ni lanzarse para absolutamente nada (`orq seleccionar` lo excluye y `orq comando`/`lanzar` lo rechazan).
-   - **No usarlo en esta tarea (solo esta vez)** → vuelve a ejecutar `orq seleccionar ... --excluir <proveedor>/<modelo>` para elegir otra alternativa sin banearlo.
+   - **Banear este modelo permanentemente** → ejecuta `orq modelo banear --proveedor <p> --modelo <m> [--motivo "..."]` y vuelve a ejecutar `orq seleccionar` (con `--sin-sandbox-autorizado` si el rol escribe). Un modelo baneado queda bloqueado en el histórico para siempre: no vuelve a seleccionarse, proponerse ni lanzarse para absolutamente nada (`orq seleccionar` lo excluye y `orq comando`/`lanzar` lo rechazan).
+   - **No usarlo en esta tarea (solo esta vez)** → vuelve a ejecutar `orq seleccionar ... --excluir <proveedor>/<modelo>`, con `--sin-sandbox-autorizado` si el rol escribe, para elegir otra alternativa sin banearlo.
 
 Solo se levanta un baneo si el usuario lo solicita explícitamente (`orq modelo desbanear --proveedor <p> --modelo <m>`).
 
@@ -118,7 +120,7 @@ Valores iniciales por presupuesto en `proveedores.json` (heurísticas de esta sk
 | Reserva / agotado / rechazado | No lanzar sobre ese presupuesto; transferir trabajo viable o guardar punto de reanudación con el reset |
 | Desconocido u obsoleto | Refrescar o pedir lectura del panel; no tratarlo como libre ni como agotado; tandas de uno |
 
-Antes de esperar a un reset, busca otra vía con un presupuesto con margen: un proveedor descartado solo por su sandbox (pide al usuario autorizar `--sin-sandbox-autorizado`, o que escriba con sandbox y verifique otro trabajador o el orquestador), otro modelo equivalente o dividir la tarea. Esperar horas es el último recurso.
+Antes de esperar a un reset, busca otra vía con un presupuesto con margen. Elige un modelo equivalente o divide la tarea. Esperar horas es el último recurso.
 
 Evalúa siempre el mínimo restante entre todas las ventanas aplicables al modelo candidato, globales y específicas. No sumes porcentajes de ventanas ni de proveedores; varios modelos pueden compartir un presupuesto, así que cambiar a un modelo inferior no crea cuota. No inventes equivalencias tokens→porcentaje→dinero.
 
@@ -140,7 +142,7 @@ Divide por entregables independientes, no por número deseado de agentes, y evit
 
 Usa [plantillas/brief.md](plantillas/brief.md): bloque común más bloque de pista. Los CLI lo reciben por stdin; los subagentes nativos, en su encargo. Antes de cada tanda, vuelca la tabla de tareas a un `plan.json` (`{"tareas": [{"id", "fase": exploracion|pistas|integracion|revision, "estado": pendiente|lanzado|en_curso|terminado|fallido|timeout|cancelado, "archivos": [...], "solo_lectura", "modelo": "proveedor/modelo", "sesion", "reasignada_desde"}]}`) y ejecuta `orq validar-plan <scratch>/plan.json`: comprueba propiedad exclusiva, ausencia de comodines, integración serial, revisión de solo lectura y relevos.
 
-Una vez obtenidas las autorizaciones aplicables de la sección 2, lanza con la herramienta nativa (`orq comando` devuelve sus parámetros) o con el supervisor `orq lanzar`, que envía el brief en UTF-8, fija deadline, registra PID y código de salida y termina solo su propio árbol. Registra cada lanzamiento con `orq registrar asignacion` y pasa `--asignacion <id>` a `orq lanzar` para guardar su PID y cerrarla automáticamente al terminar (la evaluación de calidad sigue aparte).
+Una vez confirmada la elección del modelo cuando corresponda según la sección 2, lanza con la herramienta nativa (`orq comando --sin-sandbox-autorizado` devuelve sus parámetros) o con el supervisor `orq lanzar --sin-sandbox-autorizado`, que envía el brief en UTF-8, fija deadline, registra PID y código de salida y termina solo su propio árbol. Registra cada lanzamiento con `orq registrar asignacion` y pasa `--asignacion <id>` a `orq lanzar --sin-sandbox-autorizado` para guardar su PID y cerrarla automáticamente al terminar (la evaluación de calidad sigue aparte).
 
 Si la sesión corre dentro de Orquestador Desktop, la aplicación muestra en vivo y en solo lectura el árbol de subagentes (nativos y lanzados con `orq lanzar`) con su transcripción. La fase y los archivos de cada pista salen del último `plan.json` validado sin errores, y la tarea y el motivo de selección, de `--asignacion`: sin ellos el trabajador aparece sin esos datos. Fuera de la aplicación el flujo es el mismo.
 
@@ -159,7 +161,7 @@ Supervisa estado y progreso sin repetir el trabajo. No confundas un proceso arra
 
 ### Corrección y escalado
 
-Clasifica cada resultado insatisfactorio antes de actuar (tabla en [referencias/seleccion.md](referencias/seleccion.md)): infraestructura, permisos, cuota, comprensión, implementación, integración o capacidad. Cierra la asignación con esa causa y pide la siguiente decisión con `orq seleccionar ... --fallo <proveedor>/<modelo>:<causa>`:
+Clasifica cada resultado insatisfactorio antes de actuar (tabla en [referencias/seleccion.md](referencias/seleccion.md)): infraestructura, permisos, cuota, comprensión, implementación, integración o capacidad. Cierra la asignación con esa causa y pide la siguiente decisión con `orq seleccionar ... --fallo <proveedor>/<modelo>:<causa>` (con `--sin-sandbox-autorizado` si el rol escribe):
 
 - Infraestructura o permisos: corrige el entorno por medios autorizados y reintenta; no penaliza al modelo.
 - Cuota: cambia de presupuesto o espera el reset; no penaliza.
@@ -178,7 +180,7 @@ El integrador conecta las piezas, corrige incompatibilidades, elimina duplicaci�
 
 ## 6. Revisión independiente y visual
 
-Selecciona el revisor con `rol: revision` y `--autores` con los modelos que implementaron e integraron: se prefiere otro modelo, a ser posible de otro proveedor, y solo lectura forzada (`codex exec -s read-only`, el perfil revisor de Kimi o los ajustes de revisor de Antigravity, que `orq lanzar` aplica en solo lectura; los dos últimos no tienen shell, así que déjales el diff en un archivo del scratchpad). Lanza una sesión nueva con el alcance original, criterios, estado inicial y diff integrado. Pide hallazgos concretos con archivo/línea, impacto y propuesta; nada de editar. Consulta [referencias/cli.md](referencias/cli.md) en lugar de asumir que `codex review --uncommitted` acepta instrucciones personalizadas en cualquier versión. Un mismo agente nunca valida exclusivamente su propio trabajo.
+Selecciona el revisor con `rol: revision` y `--autores` con los modelos que implementaron e integraron: se prefiere otro modelo, a ser posible de otro proveedor, y solo lectura forzada (`codex exec -s read-only`, el perfil revisor de Kimi o los ajustes de revisor de Antigravity). En revisión y exploración `orq lanzar --sin-sandbox-autorizado` aplica solo lectura. Kimi y Antigravity no tienen shell en ese modo, así que déjales el diff en un archivo del scratchpad. Lanza una sesión nueva con el alcance original, criterios, estado inicial y diff integrado. Pide hallazgos concretos con archivo/línea, impacto y propuesta; nada de editar. Consulta [referencias/cli.md](referencias/cli.md) en lugar de asumir que `codex review --uncommitted` acepta instrucciones personalizadas en cualquier versión. Un mismo agente nunca valida exclusivamente su propio trabajo.
 
 Para interfaz visual, pide a un trabajador capturas reproducibles con Chrome headless, viewport definido y ubicación en el scratchpad. Compáralas tú con la referencia: la fidelidad visual es el criterio principal de aceptación visual, junto con funcionamiento y ausencia de errores. No sustituyas mirar las capturas por leer «se ve bien» en un informe. Si no hay interfaz, no inventes esta fase.
 

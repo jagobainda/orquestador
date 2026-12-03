@@ -18,7 +18,7 @@ Implementación: `orq seleccionar`. Umbrales: `politica.json` de la carpeta de d
   - `requiere_build` (`bool`): exige `escritura_comandos` en el adaptador (igual que `rol: integracion`).
   - `requiere_escritura_comandos` (`bool`): exige `escritura_comandos` en el adaptador (p. ej. scripts que escriben evidencias).
   - `requiere_red` (`bool`): exige `red: true` en el adaptador (excluye sandboxes sin red como Codex `workspace-write` o Antigravity).
-  - `sin_sandbox_autorizado` (`bool`, o `seleccionar --sin-sandbox-autorizado`): el usuario autorizó lanzar sin sandbox; los requisitos anteriores dejan de excluir por el sandbox, el candidato sale con `sin_sandbox: true` y se lanza con `orq lanzar --sin-sandbox-autorizado` (nunca en solo lectura).
+  - La opción `sin_sandbox_autorizado` (`bool`, o `orq seleccionar --sin-sandbox-autorizado`) evita exclusiones por las restricciones del sandbox predeterminado. Cuando ese modo resuelve una restricción de la tarea, el candidato sale con `sin_sandbox: true`. La skill pasa siempre la bandera al preparar el comando y al lanzar, pero al seleccionar solo para `implementacion` e `integracion`: los roles de revisión y exploración se lanzan en solo lectura y deben elegirse con las restricciones del sandbox.
   - `duracion` (`corta` | `media` | `larga`): interactúa con presupuestos `perfil: "breve"` (`corta` permite incluso tareas complejas/difíciles en presupuesto breve; `larga` las excluye).
 
 ## Puntuación de una muestra
@@ -57,7 +57,7 @@ Si el candidato elegido no aparece aún en `historico.sqlite3` (ni en `autorizac
 
 - `autorizar` → `orq modelo autorizar --proveedor <p> --modelo <m>` registra la versión y evita volver a pedir la autorización de primera prueba en usos posteriores.
 - `banear` → `orq modelo banear --proveedor <p> --modelo <m>` bloquea el modelo permanentemente en todas sus versiones (etapa 1, `orq comando`, `orq lanzar` y `registrar asignacion`).
-- `rechazar_esta_vez` → re-ejecuta `orq seleccionar --excluir <proveedor>/<modelo>` sin banearlo.
+- `rechazar_esta_vez` → re-ejecuta `orq seleccionar --excluir <proveedor>/<modelo>` (con `--sin-sandbox-autorizado` si el rol escribe) sin banearlo.
 
 Para autorizar en lote al principio de una ejecución con histórico vacío, `orq modelo pendientes --capacidad <capacidad.json> [--criticidad baja|media|alta|critica]` devuelve todos los candidatos plausibles aún sin autorizar ni banear.
 
@@ -84,7 +84,7 @@ Comparar dos agentes sobre la misma tarea es una decisión explícita del orques
 | Causa | Penaliza | Acción por defecto |
 | --- | --- | --- |
 | `infraestructura` (CLI caído, red, proceso colgado, Chrome huérfano) | No | Corregir entorno y reintentar el mismo modelo |
-| `permisos` (herramienta denegada, sandbox) | No | Ajustar por mecanismos autorizados; nunca ampliar por cuenta propia |
+| `permisos` (herramienta denegada, sandbox) | No | Corregir el entorno o usar una integración compatible con el rol |
 | `cuota` (rechazo o aviso de límite) | No | Otro presupuesto o esperar reset |
 | `integracion` (piezas incompatibles por contrato) | No | Revisar contratos y briefs |
 | `comprension` (malinterpretó el encargo) | Sí | Una vez más al mismo trabajador con contexto adicional |

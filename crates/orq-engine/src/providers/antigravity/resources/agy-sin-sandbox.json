@@ -1,0 +1,5 @@
+{
+  "artifactReviewPolicy": "always-proceed",
+  "disableSlashCommands": true,
+  "useG1Credits": false
+}

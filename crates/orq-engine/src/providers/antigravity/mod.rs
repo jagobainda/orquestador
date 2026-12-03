@@ -9,16 +9,22 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use chrono::SecondsFormat;
-use orq_core::python::{python_text, python_truth};
 use orq_core::config::{Integration, MODEL};
 use orq_core::provider::{
     IntegrationDescriptor, IntegrationKind, ProviderDescriptor, ProviderFeature,
 };
+use orq_core::python::{python_text, python_truth};
 use orq_core::rounding::round_half_even;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
-use super::{AdapterError, Availability, CatalogModel, CommandRequest, LaunchRequest, LaunchSpec, ObservedEvent, ObservedRun, ProbeRequest, ProcessSpec, ProviderAdapter, ProviderIo, ProviderResource, QuotaSnapshot, SessionMetadata, StdinKind, TranscriptContext, TranscriptRecord, TranscriptSource, WorkerExit, WorkerOutcome, decode_trimmed, executable, json_lines, probe_version, utf8};
+use super::{
+    AdapterError, Availability, CatalogModel, CommandRequest, LaunchRequest, LaunchSpec,
+    ObservedEvent, ObservedRun, ProbeRequest, ProcessSpec, ProviderAdapter, ProviderIo,
+    ProviderResource, QuotaSnapshot, SessionMetadata, StdinKind, TranscriptContext,
+    TranscriptRecord, TranscriptSource, WorkerExit, WorkerOutcome, decode_trimmed, executable,
+    json_lines, probe_version, utf8,
+};
 
 pub struct Adapter;
 
@@ -35,6 +41,10 @@ const REVIEWER: (&str, &[u8]) = (
 const WORKER: (&str, &[u8]) = (
     "agy-trabajador.json",
     include_bytes!("resources/agy-trabajador.json"),
+);
+const UNSANDBOXED_WORKER: (&str, &[u8]) = (
+    "agy-sin-sandbox.json",
+    include_bytes!("resources/agy-sin-sandbox.json"),
 );
 
 static EFFORT_SUFFIX: LazyLock<Regex> =
@@ -123,6 +133,7 @@ fn process_spec(
         resources.push(resource(request, REVIEWER));
     } else if request.unsandboxed_authorized {
         args.push("--dangerously-skip-permissions".into());
+        resources.push(resource(request, UNSANDBOXED_WORKER));
     } else {
         args.extend(["--mode", "accept-edits", "--sandbox"].map(String::from));
         resources.push(resource(request, WORKER));
@@ -214,12 +225,11 @@ fn meter(name: &Value, limit_id: &str, bucket: &Value) -> Option<Map<String, Val
 
 fn parse_usage(stdout: &str, observed_at: String) -> QuotaSnapshot {
     let mut snapshot = snapshot(observed_at);
-    let envelope = json_lines(stdout)
-        .rfind(|entry| {
-            entry.as_object().is_some_and(|fields| {
-                fields.contains_key("command") || fields.contains_key("status")
-            })
-        });
+    let envelope = json_lines(stdout).rfind(|entry| {
+        entry
+            .as_object()
+            .is_some_and(|fields| fields.contains_key("command") || fields.contains_key("status"))
+    });
     let Some(envelope) = envelope else {
         snapshot.warnings.push(format!(
             "sin respuesta JSON de agy -p /usage: {UNKNOWN_QUOTA}"

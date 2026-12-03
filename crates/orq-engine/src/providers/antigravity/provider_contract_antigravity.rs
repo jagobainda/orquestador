@@ -5,7 +5,7 @@ use orq_core::config::Integration;
 use orq_core::event::TEXT_LIMIT;
 use serde_json::{Value, json};
 
-use super::{Adapter, REVIEWER, WORKER, parse_models, parse_usage};
+use super::{Adapter, REVIEWER, UNSANDBOXED_WORKER, WORKER, parse_models, parse_usage};
 use crate::providers::contract::{self, FakeIo, LAUNCH_ID, output, provider_contract};
 use crate::providers::{
     AdapterError, CatalogModel, CommandRequest, LaunchRequest, LaunchSpec, NativeSpec, ObservedRun,
@@ -153,7 +153,8 @@ fn launch_writes_with_sandbox_and_worker_settings_and_reviews_with_reviewer_sett
 }
 
 #[test]
-fn launch_without_sandbox_skips_settings_and_deduplicates_directories() {
+fn launch_without_sandbox_disables_paid_credits_and_deduplicates_directories() {
+    let input = b"{\"event\": \"user\", \"message\": {\"content\": \"x\"}}\n";
     let base = contract::launch_request(false);
     let extra = base.project.join("crates");
     let request = LaunchRequest {
@@ -167,8 +168,11 @@ fn launch_without_sandbox_skips_settings_and_deduplicates_directories() {
         ],
         ..base
     };
+    let (file, bytes) = UNSANDBOXED_WORKER;
+    let path = settings(&request, file);
     let mut args = base_args(false);
     args.push("--dangerously-skip-permissions".into());
+    args.extend(["--settings".into(), text(&path)]);
     args.push("--disable-slash-commands".into());
     args.extend(add_dirs(&[
         request.scratch.as_ref().unwrap(),
@@ -181,27 +185,28 @@ fn launch_without_sandbox_skips_settings_and_deduplicates_directories() {
         &request,
         &with_home(),
         "x",
-        &spec(args, Vec::new()),
-        b"{\"event\": \"user\", \"message\": {\"content\": \"x\"}}\n",
+        &spec(args, vec![ProviderResource { path, bytes }]),
+        input,
     );
     let read_only = LaunchRequest {
         scratch: None,
         unsandboxed_authorized: true,
         ..contract::launch_request(true)
     };
-    let Ok(LaunchSpec::Process(reviewer)) = Adapter.command(&cli(), &read_only, &with_home().io())
-    else {
-        panic!("antigravity lanza un proceso");
-    };
-    assert!(
-        !reviewer
-            .args
-            .iter()
-            .any(|arg| arg.starts_with("--dangerously") || arg == "--sandbox" || arg == "--mode")
-    );
-    assert_eq!(
-        reviewer.args[reviewer.args.len() - 2..],
-        add_dirs(&[&skills()])
+    let (file, bytes) = REVIEWER;
+    let path = settings(&read_only, file);
+    let mut args = base_args(true);
+    args.extend(["--settings".into(), text(&path)]);
+    args.push("--disable-slash-commands".into());
+    args.extend(add_dirs(&[&skills()]));
+    contract::assert_process_launch(
+        &Adapter,
+        &cli(),
+        &read_only,
+        &with_home(),
+        "x",
+        &spec(args, vec![ProviderResource { path, bytes }]),
+        input,
     );
 }
 
@@ -235,6 +240,15 @@ fn embedded_settings_keep_credits_off_and_deny_reviewer_writes() {
     let worker: Value = serde_json::from_slice(WORKER.1).unwrap();
     assert_eq!(worker["useG1Credits"], false);
     assert_eq!(worker["enableTerminalSandbox"], true);
+    let unsandboxed: Value = serde_json::from_slice(UNSANDBOXED_WORKER.1).unwrap();
+    assert_eq!(
+        unsandboxed,
+        json!({
+            "artifactReviewPolicy": "always-proceed",
+            "disableSlashCommands": true,
+            "useG1Credits": false,
+        }),
+    );
     let reviewer: Value = serde_json::from_slice(REVIEWER.1).unwrap();
     assert_eq!(reviewer["useG1Credits"], false);
     let denied = reviewer["permissions"]["deny"].as_array().unwrap();
@@ -769,7 +783,7 @@ fn normalize_stdout_tools_provisional_text_and_turn_result() {
             event(
                 &format!("tool:{call}"),
                 "tool_use",
-                json!({"callId": call, "name": "run_command", "inputSummary": "echo hola"}),
+                json!({"callId": call, "name": "run_command", "inputSummary": "echo hola", "console": null}),
             ),
             event(
                 &format!("tool:{call}:result"),
@@ -884,10 +898,10 @@ fn normalize_keys_updates_by_record_and_bounds_tool_and_text_content() {
             json!({"id": "step:c:0", "content": {"speaker": "assistant", "text": "Clave: ", "provisional": true}}),
             json!({"id": "step:c:0", "content": {"speaker": "assistant", "text": format!("Clave: {}", &secret[..12]), "provisional": true}}),
             json!({"id": "step:c:0", "content": {"speaker": "assistant", "text": "Clave: [redactado]", "provisional": false}}),
-            json!({"id": "tool:c:1", "content": {"callId": "c:1", "name": "write_file", "inputSummary": "{\"path\":\"a.rs\",\"content\":\"x\"}"}}),
-            json!({"id": "tool:c:1", "content": {"callId": "c:1", "name": "", "inputSummary": "a.rs"}}),
+            json!({"id": "tool:c:1", "content": {"callId": "c:1", "name": "write_file", "inputSummary": "{\"path\":\"a.rs\",\"content\":\"x\"}", "console": null}}),
+            json!({"id": "tool:c:1", "content": {"callId": "c:1", "name": "", "inputSummary": "a.rs", "console": null}}),
             json!({"id": "tool:c:1:result", "content": {"callId": "c:1", "output": "acción denegada", "isError": true}}),
-            json!({"id": "tool:c:2", "content": {"callId": "c:2", "name": "run_command", "inputSummary": ""}}),
+            json!({"id": "tool:c:2", "content": {"callId": "c:2", "name": "run_command", "inputSummary": "", "console": null}}),
             json!({"id": "tool:c:2:result", "content": {"callId": "c:2", "output": "{\"type\":\"x\"}", "isError": true}}),
             json!({"id": "step:c:4", "kind": "message"}),
             turn("mezcla:9", "failed"),

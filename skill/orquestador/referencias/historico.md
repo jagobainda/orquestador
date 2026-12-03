@@ -14,7 +14,7 @@ Ubicación: `historico.sqlite3` en la carpeta de datos de Orquestador Desktop, c
 
 El histórico de la versión anterior de la skill (`%LOCALAPPDATA%\orquestador\historico.sqlite3` o `ORQUESTADOR_HISTORICO`) solo se lee como origen de `orq migrar` ([proveedores.md](proveedores.md#carpeta-de-datos-y-primera-instalación)); `orq` nunca escribe en él.
 
-Los trabajadores no reciben esa ruta ni permisos sobre ella (el sandbox de Codex `workspace-write` no la incluye). Un código más antiguo que el esquema del archivo se niega a abrirlo.
+El histórico queda fuera del alcance asignado a cada trabajador. El orquestador y el supervisor gestionan sus escrituras. Un código más antiguo que el esquema del archivo se niega a abrirlo.
 
 ## Contenido
 

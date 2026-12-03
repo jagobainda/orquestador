@@ -122,7 +122,7 @@ Cada grupo expone `name`, `description` y `buckets[]`, y cada bucket trae `id`, 
 - `Gemini 4 Argon` → `limit_id: "gemini-4-argon"` → presupuesto `antigravity-argon` (ventana semanal separada en planes Google AI Pro; en Google AI Ultra Argon comparte el grupo `Gemini Models`, así que en Ultra conviene apuntar `gemini-4-argon` a `["antigravity-gemini"]`).
 - `Claude and GPT models` → `limit_id: "claude-and-gpt-models"` → presupuesto `antigravity-3p` (`claude-opus-5-5`, `claude-sonnet-5-5`, `gpt-oss-120b`; ventanas de 5 h y semanal).
 
-Cualquier grupo nuevo no declarado aparece como aviso. Los créditos extra de pago (`AI credits` / `useG1Credits` / `/credits`) son un presupuesto distinto, no cuota incluida; los ajustes `agy-trabajador.json` y `agy-revisor.json` que aplica `orq lanzar` fijan `useG1Credits: false`. Si la consulta falla o devuelve `status != "SUCCESS"` o sin grupos, la cuota queda desconocida, nunca libre.
+Cualquier grupo nuevo no declarado aparece como aviso. Los créditos extra de pago (`AI credits` / `useG1Credits` / `/credits`) tienen un presupuesto separado de la cuota incluida. Los perfiles `agy-sin-sandbox.json`, `agy-trabajador.json` y `agy-revisor.json` que aplica `orq lanzar` fijan `useG1Credits: false`. Si la consulta falla, devuelve `status != "SUCCESS"` o devuelve una respuesta sin grupos, la cuota queda desconocida.
 
 Alternativa manual: `/usage` (o `/quota`) en la TUI de `agy`, registrando cada grupo con `orq cuota --presupuesto antigravity-gemini --restante <pct> --fuente "agy /usage"` (y análogamente para `antigravity-argon` y `antigravity-3p`). Los campos `usage.*_tokens` del modo headless son tokens de ejecución, no porcentaje de cuota.
 
