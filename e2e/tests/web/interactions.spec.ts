@@ -7,6 +7,7 @@ import {
 } from "../../fixtures/fakeHost";
 import {
   capture,
+  chatDialog,
   conversation,
   expect,
   startRun,
@@ -98,8 +99,12 @@ test("answers questions and permissions from the orchestrator and its subagents"
   ]);
   await startRun(page, app, "Prepara la entrega.");
 
-  const runStatus = page.getByRole("status").filter({ hasText: "Ejecución:" });
-  const cards = page
+  const dialog = chatDialog(page);
+  await expect(dialog).toBeVisible();
+  const runStatus = dialog
+    .getByRole("status")
+    .filter({ hasText: "Ejecución:" });
+  const cards = dialog
     .getByRole("region", { name: "Preguntas y permisos" })
     .getByRole("article");
   const open = cards.filter({ hasText: "Pendiente de tu respuesta" });
@@ -109,7 +114,7 @@ test("answers questions and permissions from the orchestrator and its subagents"
     "Pregunta del orquestador",
   );
   await expect(runStatus).toHaveText(
-    "Ejecución: Esperando tu respuesta · 1 solicitud pendiente",
+    "Ejecución: Esperando tu respuesta · 1 pendiente",
   );
   await open
     .getByRole("group", { name: "Color" })

@@ -12,7 +12,11 @@ export default defineConfig({
       testDir: "tests/web",
       outputDir: "test-results/web",
       dependencies: ["build"],
-      use: { browserName: "chromium", trace: "retain-on-failure" },
+      use: {
+        browserName: "chromium",
+        trace: "retain-on-failure",
+        viewport: { width: 1440, height: 900 },
+      },
     },
     {
       name: "desktop",

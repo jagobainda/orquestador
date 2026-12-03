@@ -89,8 +89,9 @@ export function stopProcessTree(child: ChildProcess): void {
 export async function startServer(
   environment: NodeJS.ProcessEnv,
   executable = binaries.server,
+  args = ["--port", "0"],
 ): Promise<{ launchUrl: string; process: ChildProcess }> {
-  const child = spawn(executable, ["--port", "0"], {
+  const child = spawn(executable, args, {
     env: environment,
     stdio: ["ignore", "pipe", "pipe"],
   });

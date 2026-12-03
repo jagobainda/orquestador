@@ -4,26 +4,31 @@ import { fetchApi } from "../../fixtures/app";
 import { host } from "../../fixtures/fakeHost";
 import {
   capture,
+  chatDialog,
   conversation,
   expect,
+  openConversation,
   startRun,
   test,
 } from "../../fixtures/hosted";
 
 async function storedEvents(page: Page): Promise<string> {
-  const { activeRun } = (await fetchApi(page, "/active-run")).body as {
-    activeRun: { runId: string };
+  const { activeRuns } = (await fetchApi(page, "/active-runs")).body as {
+    activeRuns: { runId: string }[];
   };
   const stored = await fetchApi(
     page,
-    `/runs/${activeRun.runId}/events?after=0&limit=500`,
+    `/runs/${activeRuns[0].runId}/events?after=0&limit=500`,
   );
   return JSON.stringify((stored.body as { events: unknown[] }).events);
 }
 
 async function send(page: Page, text: string): Promise<void> {
-  await page.getByLabel("Mensaje para el orquestador").fill(text);
-  await page.getByRole("button", { name: "Enviar" }).click();
+  const dialog = chatDialog(page);
+  await dialog
+    .getByRole("textbox", { name: "Mensaje para el orquestador" })
+    .fill(text);
+  await dialog.getByRole("button", { name: "Enviar" }).click();
 }
 
 test("replays missed frames after a dropped socket and a reload without gaps or duplicates", async ({
@@ -61,6 +66,7 @@ test("replays missed frames after a dropped socket and a reload without gaps or 
   ];
 
   await startRun(page, app, "Inicia.");
+  await openConversation(page);
   await expect(messages).toHaveText(expected);
   await expect(page.getByTestId("socket-state")).toHaveText("Conectado");
 
@@ -82,6 +88,7 @@ test("replays missed frames after a dropped socket and a reload without gaps or 
   await expect(messages).toHaveText(expected);
 
   await page.reload();
+  await openConversation(page);
   await expect(messages).toHaveText(expected);
   await expect(page.getByTestId("socket-state")).toHaveText("Conectado");
   await send(page, "Mensaje 4.");

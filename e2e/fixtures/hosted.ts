@@ -17,7 +17,7 @@ import {
   stopProcessTree,
   temporaryDirectory,
 } from "./app";
-import { writeScript, type Step } from "./fakeHost";
+import { host, readHostLaunches, writeScript, type Step } from "./fakeHost";
 
 export { expect };
 
@@ -74,8 +74,15 @@ export interface Sandbox {
   projectDir: string;
   scriptPath: string;
   logPath: string;
+  argvPath: string;
   environment: NodeJS.ProcessEnv;
+  gate(name: string): Gate;
   remove(): void;
+}
+
+export interface Gate {
+  step: Step;
+  open(): void;
 }
 
 export function createSandbox(): Sandbox {
@@ -96,6 +103,7 @@ export function createSandbox(): Sandbox {
     projectDir,
     scriptPath: path("guion.txt"),
     logPath: path("stdin.jsonl"),
+    argvPath: path("argv.txt"),
     environment: {
       ...inherited,
       PATH: [dirname(binaries.host), dirname(binaries.orq)].join(delimiter),
@@ -104,12 +112,21 @@ export function createSandbox(): Sandbox {
       ORQ_SIMULATED_BIN: binaries.worker,
       ORQ_FAKE_HOST_SCRIPT: path("guion.txt"),
       ORQ_FAKE_HOST_LOG: path("stdin.jsonl"),
+      ORQ_FAKE_HOST_ARGV: path("argv.txt"),
       CLAUDE_CONFIG_DIR: path("vendor", "claude"),
       CODEX_HOME: path("vendor", "codex"),
       KIMI_CODE_HOME: path("vendor", "kimi"),
     },
+    gate: (name) => ({
+      step: host.gate(path(name)),
+      open: () => writeFileSync(path(name), ""),
+    }),
     remove: root.remove,
   };
+}
+
+export function hostLaunches(sandbox: Sandbox): string[][] {
+  return readHostLaunches(sandbox.argvPath);
 }
 
 export function seedConfiguration(dataDir: string): void {
@@ -170,14 +187,55 @@ export async function openProject(page: Page, path: string): Promise<void> {
   );
 }
 
+export function promptField(page: Page) {
+  return page.getByRole("textbox", { name: "Prompt del orquestador" });
+}
+
+export function modelField(page: Page) {
+  return page.getByRole("combobox", { name: "Modelo del orquestador" });
+}
+
+export function runTree(page: Page) {
+  return page.getByRole("tree", { name: "Árbol de subagentes" });
+}
+
+export function orchestratorButton(page: Page) {
+  return page.getByRole("button", {
+    name: /^Orquestador( \d+ pendientes?)?$/,
+  });
+}
+
+export function chatDialog(page: Page) {
+  return page.getByRole("dialog", { name: "Conversación del orquestador" });
+}
+
+export async function launchFromStart(
+  page: Page,
+  prompt: string,
+  model?: string,
+): Promise<void> {
+  await promptField(page).fill(prompt);
+  if (model !== undefined) {
+    await modelField(page).selectOption(model);
+  }
+  await page.getByRole("button", { name: "Iniciar orquestador" }).click();
+  await expect(runTree(page)).toBeVisible();
+}
+
 export async function startRun(
   page: Page,
   app: App,
   prompt: string,
+  model?: string,
 ): Promise<void> {
   await openProject(page, app.projectDir);
-  await page.getByLabel("Prompt para el orquestador").fill(prompt);
-  await page.getByRole("button", { name: "Iniciar orquestador" }).click();
+  await launchFromStart(page, prompt, model);
+}
+
+export async function openConversation(page: Page) {
+  await orchestratorButton(page).click();
+  await expect(chatDialog(page)).toBeVisible();
+  return chatDialog(page);
 }
 
 export function conversation(page: Page) {
@@ -185,8 +243,12 @@ export function conversation(page: Page) {
 }
 
 export async function capture(page: Page, name: string): Promise<void> {
+  const folder = process.env.ORQ_E2E_CAPTURES;
   await page.screenshot({
-    path: test.info().outputPath(`${name}.png`),
+    path:
+      folder === undefined
+        ? test.info().outputPath(`${name}.png`)
+        : join(folder, `${name}.png`),
     fullPage: true,
   });
 }

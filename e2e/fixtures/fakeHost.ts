@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 export type Step = string;
 
@@ -17,8 +17,44 @@ export interface ToolRequest {
   agent_id?: string;
 }
 
+export interface Subagent {
+  id: string;
+  type: string;
+  parent: Subagent | null;
+}
+
+export interface ShellCommand {
+  id: string;
+  command: string;
+  description: string | null;
+  background: boolean;
+}
+
+export type PermissionMode = "bypassPermissions" | "default";
+
 const SESSION = "{session}";
 const MODEL = "claude-falso";
+
+export function subagent(
+  id: string,
+  type: string,
+  parent: Subagent | null = null,
+): Subagent {
+  return { id, type, parent };
+}
+
+const agentCall = (agent: Subagent) => `toolu_${agent.id}`;
+
+const spawnDepth = (agent: Subagent): number =>
+  agent.parent === null ? 1 : spawnDepth(agent.parent) + 1;
+
+const shellTask = (shell: ShellCommand) => `tarea_${shell.id}`;
+
+function speaker(agent: Subagent | null): Record<string, unknown> {
+  return agent === null
+    ? { parent_tool_use_id: null }
+    : { parent_tool_use_id: agentCall(agent), agent_id: agent.id };
+}
 
 function emit(value: object): Step {
   return `emit ${JSON.stringify(value)}`;
@@ -37,17 +73,33 @@ function state(name: "running" | "requires_action" | "idle"): Step {
   });
 }
 
-function assistantContent(
-  content: object[],
-  extra: Record<string, unknown> = { parent_tool_use_id: null },
-): Step {
+function system(subtype: string, fields: object): Step {
+  return emit({
+    type: "system",
+    subtype,
+    ...fields,
+    uuid: randomUUID(),
+    session_id: SESSION,
+  });
+}
+
+function assistantContent(content: object[], agent: Subagent | null): Step {
   return emit({
     type: "assistant",
     uuid: randomUUID(),
     message: { model: MODEL, content },
     session_id: SESSION,
-    ...extra,
+    ...speaker(agent),
   });
+}
+
+function toolUse(
+  agent: Subagent | null,
+  id: string,
+  name: string,
+  input: object,
+): Step {
+  return assistantContent([{ type: "tool_use", id, name, input }], agent);
 }
 
 function replay(): Step {
@@ -64,17 +116,23 @@ function replay(): Step {
   });
 }
 
-function toolResult(callId: string, content: string, extra: object = {}): Step {
+function toolResult(
+  agent: Subagent | null,
+  callId: string,
+  content: string,
+  extra: object = {},
+): Step {
   return emit({
     type: "user",
     uuid: randomUUID(),
     message: {
       role: "user",
-      content: [{ type: "tool_result", tool_use_id: callId, content }],
+      content: [
+        { type: "tool_result", tool_use_id: callId, content, ...extra },
+      ],
     },
-    parent_tool_use_id: null,
     session_id: SESSION,
-    ...extra,
+    ...speaker(agent),
   });
 }
 
@@ -108,7 +166,10 @@ export const host = {
     ];
   },
 
-  firstTurn(reply: string): Step[] {
+  firstTurn(
+    reply: string,
+    permissionMode: PermissionMode = "bypassPermissions",
+  ): Step[] {
     return [
       expectLine(`"type":"user"`),
       emit({
@@ -117,7 +178,7 @@ export const host = {
         session_id: SESSION,
         model: MODEL,
         tools: ["Task", "Bash", "AskUserQuestion"],
-        permissionMode: "default",
+        permissionMode,
         claude_code_version: "2.1.334",
       }),
       state("running"),
@@ -147,8 +208,8 @@ export const host = {
     ];
   },
 
-  say(text: string): Step {
-    return assistantContent([{ type: "text", text }]);
+  say(text: string, agent: Subagent | null = null): Step {
+    return assistantContent([{ type: "text", text }], agent);
   },
 
   turnEnd(): Step[] {
@@ -185,65 +246,122 @@ export const host = {
     });
   },
 
+  useTool(
+    agent: Subagent | null,
+    id: string,
+    name: string,
+    input: object,
+  ): Step[] {
+    return [toolUse(agent, id, name, input), toolResult(agent, id, "Hecho")];
+  },
+
   launchWorker(command: string[]): Step[] {
     return [
-      assistantContent([
-        {
-          type: "tool_use",
-          id: "toolu_lanzar",
-          name: "Bash",
-          input: {
-            command: command.join(" "),
-            description: "Lanza un trabajador",
-          },
-        },
-      ]),
+      toolUse(null, "toolu_lanzar", "Bash", {
+        command: command.join(" "),
+        description: "Lanza un trabajador",
+      }),
       `run ${command.join("\t")}`,
     ];
   },
 
   awaitWorkers(): Step[] {
-    return ["wait", toolResult("toolu_lanzar", "Trabajador terminado")];
+    return ["wait", toolResult(null, "toolu_lanzar", "Trabajador terminado")];
+  },
+
+  startAgent(agent: Subagent, description: string): Step[] {
+    return [
+      toolUse(agent.parent, agentCall(agent), "Agent", {
+        description,
+        prompt: description,
+        subagent_type: agent.type,
+      }),
+      system("task_started", {
+        task_id: agent.id,
+        tool_use_id: agentCall(agent),
+        description,
+        subagent_type: agent.type,
+        is_backgrounded: false,
+        spawn_depth: spawnDepth(agent),
+        task_type: "local_agent",
+      }),
+    ];
+  },
+
+  finishAgent(agent: Subagent, summary: string): Step[] {
+    return [
+      system("task_notification", {
+        task_id: agent.id,
+        tool_use_id: agentCall(agent),
+        status: "completed",
+        summary,
+      }),
+      toolResult(agent.parent, agentCall(agent), summary),
+    ];
   },
 
   nativeAgent(taskId: string, description: string, lines: string[]): Step[] {
-    const callId = `toolu_${taskId}`;
-    const child = { parent_tool_use_id: callId, agent_id: taskId };
+    const agent = subagent(taskId, "general-purpose");
     return [
-      assistantContent([
-        {
-          type: "tool_use",
-          id: callId,
-          name: "Agent",
-          input: {
-            description,
-            prompt: description,
-            subagent_type: "general-purpose",
-          },
-        },
-      ]),
-      emit({
-        type: "system",
-        subtype: "task_started",
-        task_id: taskId,
-        tool_use_id: callId,
-        description,
-        task_type: "local_agent",
-        uuid: randomUUID(),
-        session_id: SESSION,
+      ...host.startAgent(agent, description),
+      ...lines.map((text) => host.say(text, agent)),
+      ...host.finishAgent(agent, lines.at(-1)!),
+    ];
+  },
+
+  shell(agent: Subagent | null, shell: ShellCommand): Step[] {
+    const use = toolUse(agent, shell.id, "Bash", {
+      command: shell.command,
+      ...(shell.description === null ? {} : { description: shell.description }),
+      ...(shell.background ? { run_in_background: true } : {}),
+    });
+    if (!shell.background) {
+      return [use];
+    }
+    return [
+      use,
+      system("task_started", {
+        task_id: shellTask(shell),
+        tool_use_id: shell.id,
+        description: shell.description ?? shell.command,
+        is_backgrounded: true,
+        task_type: "local_bash",
       }),
-      ...lines.map((text) => assistantContent([{ type: "text", text }], child)),
-      emit({
-        type: "system",
-        subtype: "task_notification",
-        task_id: taskId,
-        tool_use_id: callId,
+      toolResult(
+        agent,
+        shell.id,
+        `Command running in background with ID: ${shellTask(shell)}.`,
+      ),
+    ];
+  },
+
+  shellResult(
+    agent: Subagent | null,
+    shell: ShellCommand,
+    output: string,
+    isError = false,
+  ): Step {
+    return toolResult(agent, shell.id, output, { is_error: isError });
+  },
+
+  backgroundEnded(shell: ShellCommand, durationMs: number): Step[] {
+    return [
+      system("task_updated", {
+        task_id: shellTask(shell),
+        patch: { status: "completed", end_time: Date.now() },
+      }),
+      system("task_notification", {
+        task_id: shellTask(shell),
+        tool_use_id: shell.id,
         status: "completed",
-        summary: lines.at(-1),
-        uuid: randomUUID(),
-        session_id: SESSION,
+        summary: `Background command "${shell.description ?? shell.command}" completed (exit code 0)`,
+        duration_ms: durationMs,
       }),
     ];
+  },
+
+  gate(path: string): Step {
+    return `gate ${path}`;
   },
 
   stayOpen(): Step[] {
@@ -270,6 +388,16 @@ export function readHostLog(path: string): HostLine[] {
     .split("\n")
     .filter((line) => line !== "")
     .map((line) => JSON.parse(line) as HostLine);
+}
+
+export function readHostLaunches(path: string): string[][] {
+  if (!existsSync(path)) {
+    return [];
+  }
+  return readFileSync(path, "utf8")
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => line.split("\t"));
 }
 
 export function controlReply(

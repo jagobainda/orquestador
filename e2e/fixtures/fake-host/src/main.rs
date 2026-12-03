@@ -1,10 +1,15 @@
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, Write};
+use std::path::Path;
 use std::process::{self, Child, Command, Stdio};
+use std::thread;
+use std::time::Duration;
 
 const SCRIPT_ENV: &str = "ORQ_FAKE_HOST_SCRIPT";
 const LOG_ENV: &str = "ORQ_FAKE_HOST_LOG";
+const ARGV_ENV: &str = "ORQ_FAKE_HOST_ARGV";
+const GATE_POLL: Duration = Duration::from_millis(50);
 const STDIN_CLOSED: i32 = 3;
 
 fn main() {
@@ -15,6 +20,12 @@ fn main() {
         .map(|pair| pair[1].clone())
         .unwrap_or_default();
     let script = fs::read_to_string(env::var_os(SCRIPT_ENV).unwrap()).unwrap();
+    let mut launches = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(env::var_os(ARGV_ENV).unwrap())
+        .unwrap();
+    writeln!(launches, "{}", args.join("\t")).unwrap();
     let mut log = OpenOptions::new()
         .create(true)
         .append(true)
@@ -64,6 +75,11 @@ fn main() {
             "wait" => {
                 for mut child in children.drain(..) {
                     child.wait().unwrap();
+                }
+            }
+            "gate" => {
+                while !Path::new(argument).exists() {
+                    thread::sleep(GATE_POLL);
                 }
             }
             "eof" => {
