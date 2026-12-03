@@ -4,6 +4,7 @@ import {
   conversation,
   expect,
   openConversation,
+  orchestratorButton,
   runTree,
   startRun,
   test,
@@ -32,6 +33,7 @@ test("moves between sections from the sidebar without losing the live run", asyn
   });
   await message.fill("Sigue.");
   await dialog.getByRole("button", { name: "Cerrar" }).click();
+  await expect(orchestratorButton(page)).toBeFocused();
 
   await link("Proveedores").focus();
   await page.keyboard.press("Enter");

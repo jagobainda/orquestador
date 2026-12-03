@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type RefObject } from "react";
+import { useCallback, useEffect, useId, useRef, type RefObject } from "react";
 
 import { api } from "../../api/client";
 import {
@@ -36,6 +36,7 @@ function useOpenOnArrival(
   interactions: PendingInteraction[],
   visible: boolean,
   dialog: RefObject<HTMLDialogElement | null>,
+  open: () => void,
 ) {
   const known = useRef<ReadonlySet<string>>(new Set());
   const target = useRef<string | null>(null);
@@ -45,10 +46,10 @@ function useOpenOnArrival(
     const arrived = current.find((id) => !known.current.has(id));
     known.current = new Set(current);
     if (arrived !== undefined && visible && dialog.current?.open === false) {
-      dialog.current.showModal();
+      open();
       target.current = arrived;
     }
-  }, [ids, visible, dialog]);
+  }, [ids, visible, dialog, open]);
   useEffect(() => {
     if (target.current === null || dialog.current?.open !== true) {
       target.current = null;
@@ -84,11 +85,26 @@ interface LoadedRunProps {
 function LoadedRun({ projection, visible, onNew }: LoadedRunProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const opener = useRef<Element | null>(null);
   const titleId = useId();
   const { message, fail } = useFailure();
   const { run, interactions } = projection;
   const pending = interactions.length;
-  useOpenOnArrival(interactions, visible, dialogRef);
+  const openDialog = useCallback(() => {
+    opener.current = document.activeElement;
+    dialogRef.current?.showModal();
+  }, []);
+  const returnFocus = () => {
+    const active = document.activeElement;
+    if (
+      active === null ||
+      active === document.body ||
+      active === opener.current
+    ) {
+      buttonRef.current?.focus();
+    }
+  };
+  useOpenOnArrival(interactions, visible, dialogRef, openDialog);
   useCloseWhenHidden(visible, dialogRef);
 
   return (
@@ -98,7 +114,7 @@ function LoadedRun({ projection, visible, onNew }: LoadedRunProps) {
           ref={buttonRef}
           type="button"
           className={buttonClass}
-          onClick={() => dialogRef.current?.showModal()}
+          onClick={openDialog}
         >
           Orquestador
           {pending > 0 && (
@@ -118,7 +134,7 @@ function LoadedRun({ projection, visible, onNew }: LoadedRunProps) {
       <dialog
         ref={dialogRef}
         aria-labelledby={titleId}
-        onClose={() => buttonRef.current?.focus()}
+        onClose={returnFocus}
         className="m-auto max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-card bg-surface p-8 text-ink shadow-raised backdrop:bg-shade/80 open:flex open:flex-col open:gap-6"
       >
         <div className="flex flex-wrap items-center justify-between gap-4">
