@@ -25,6 +25,8 @@ The authoritative oracle is the `.claude` clone of the skill and the Phase 2 mat
 
 `R` is one of `exploracion, implementacion, integracion, revision`. `CRIT` is `baja, media, alta, critica`, default `media`. Preserve the exact absence/null conventions, pretty JSON with order and UTF-8, numeric shapes and the legacy text tables per P-007–010 and P-027. Legacy timestamps are UTC ISO 8601 with `+00:00`, without fractions except where P-026 preserves them.
 
+CLI defaults remain unchanged. The `orquestador` skill always passes `--sin-sandbox-autorizado` to `comando` and `lanzar`, and to `seleccionar` only for the writing roles `implementacion` and `integracion`. Read-only launches retain precedence over bypass, so selecting a read-only role with the flag could choose a candidate that lacks the network or command writes the task requires. See [ADR 0031](../decisions/0031-hosted-runs-and-workers-bypass-permissions.md).
+
 ### Exit codes
 
 - `0` means success, including no selection and successful diagnostic output for `comprobar`. `lanzar` requires `terminado`. An unknown normalized quota may still have code 0.

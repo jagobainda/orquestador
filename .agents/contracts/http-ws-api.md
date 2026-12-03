@@ -4,13 +4,15 @@ Axum serves the UI and same-origin versioned API. JSON uses UTF-8 and camelCase.
 
 ## Server startup
 
-`orq-server [--port <u16>]` serves the data root resolved by the [data contract](data.md#paths-and-coordination). The port comes from `--port`, then `ORQ_PORT`, then `4317`. `0` binds an ephemeral port. An invalid value exits with code 2. A port in use or a `server.lock` held by another server exits with code 1 and a Spanish diagnostic on stderr. After binding, stdout receives exactly one LF-terminated line and is flushed. Nothing else is written to stdout:
+`orq-server [--port <u16>]` serves the data root resolved by the [data contract](data.md#paths-and-coordination). An explicit `--port` takes precedence over `ORQ_PORT`. With neither set, bind `127.0.0.1:4317` and retry with port `0` only on `AddrInUse`. Port `0` requests an ephemeral port. An invalid value exits with code 2. An explicit port in use or any other bind failure exits with code 1 and a Spanish diagnostic on stderr.
+
+A server checks `server.lock` before binding. If another server holds the lock for the same data root, exit with code 1 and write «Ya hay un servidor de Orquestador Desktop usando esta carpeta de datos. Para trabajar en varios proyectos a la vez, usa la instancia abierta.» to stderr. After binding, stdout receives exactly one LF-terminated line and is flushed. Nothing else is written to stdout:
 
 ```text
 URL: http://127.0.0.1:<port>/auth?token=<token>
 ```
 
-`<port>` is the bound port and `<token>` is the one-time launch secret. Diagnostics use stderr and never contain the token. The desktop binary runs the same server in process on an ephemeral port, prints nothing and opens its webview at that link.
+`<port>` is the actual bound port, also used to validate Host and Origin, and `<token>` is the one-time launch secret. Diagnostics use stderr and never contain the token. The desktop binary runs the same server in process on an ephemeral port, prints nothing and opens its webview at that link.
 
 ## Authentication
 
@@ -35,25 +37,30 @@ All routes below begin `/api/v1`. An empty response has status 204. List orderin
 | Method and path | Request | Success |
 | --- | --- | --- |
 | GET `/capabilities` | — | 200 `{nativeFolderPicker:boolean}`. |
-| GET `/active-run` | — | 200 `{activeRun:ActiveRun|null}`. At most one hosted run is active per server. |
+| GET `/active-runs` | — | 200 `{activeRuns:ActiveRun[]}` in reservation order, which is ascending `startedAt`. The array is empty when there are no active runs. |
 | GET `/projects` | — | 200 `{projects:Project[]}`, most recent first. |
 | POST `/projects` | `{path:string}` | 200 `{project:Project}`, reopen or record canonical existing local directory. |
 | POST `/projects/pick` | Empty | 200 `{project:Project|null}`. Null means cancel. 404 when native picker unavailable. |
 | GET `/projects/{projectId}/runs` | — | 200 `{runs:Run[]}`, newest first. |
-| POST `/runs` | `{projectId,prompt:string}` | 201 `{run:Run}`, initial start record. A server-owned task reserves, starts and supervises the run, so a canceled request never leaves an unsupervised run. Startup failures after creation become run status events. 409 `host_busy` while another run is active. |
+| POST `/runs` | `{projectId:uuid,prompt:string,model:string}` | 201 `{run:Run}`, initial start record. 400 `invalid_model` when the model is unavailable. 409 `project_busy` when that project already has an active run. |
 | GET `/runs/{runId}` | — | 200 `{run:Run,workers:Worker[],interactions:Interaction[],cursor:uint}`. Snapshot and watermark are from one read transaction with the host's synchronized pending state. |
 | GET `/runs/{runId}/events?after=0&limit=200` | Sequence cursor and page size 1–500 | 200 `{events:Frame[],next:uint,hasMore:boolean}` in ascending sequence. `next` is the `after` of the following page: the last returned sequence, or `after` for an empty page. |
 | POST `/runs/{runId}/messages` | `{messageId:uuid,text:string}` | 202 `{messageId}`, accepted into the root host queue. An identical retry with the same ID returns 202 again. The same ID with different text returns 409 `message_conflict`. An inactive or still `starting` run returns 409 `run_inactive`. A full host queue returns 500 `internal_error`. |
 | POST `/runs/{runId}/stop` | `{confirmed:true}` | 202 `{state:"stopping"}`. Repeated calls during stopping return the same state. An ended run returns 409 `run_inactive`. |
 | POST `/runs/{runId}/interactions/{interactionId}/answer` | `Answer` in the [interaction contract](questions-permissions.md) | 204 when accepted. A duplicate, stale or closed interaction returns 409 `interaction_stale`. An inactive or still `starting` run returns 409 `run_inactive`. |
+| GET `/orchestrator-models` | — | 200 `{models:OrchestratorModel[],defaultModel:string\|null}`. Models are in configured order. `defaultModel` is the first model ID or null for an empty list. |
 | GET `/providers` | — | 200 `{providers:Provider[]}` with strong `ETag`. Configured order. Reads cached observations only. |
 | PATCH `/providers/{providerId}` | `If-Match: <etag>`, `{enabled:boolean}` | 200 `{provider:Provider}` with new `ETag`. A stale revision returns 409 `revision_conflict`. |
 | GET `/stats` | Optional `provider`, `model`, `category` | 200 `{rows:Stat[]}`, the P-174 rows in the same order. |
 | GET `/data/export` | — | 200 `application/zip` attachment, no-store. |
 | POST `/data/import/preview` | `Content-Type: application/zip`, ZIP bytes | 200 `{importId:uuid,willReplace:boolean,sqliteUserVersion:uint}`; preview expires in 10 minutes. |
-| POST `/data/import/{importId}/commit` | `{confirmed:true}` | 204 after backup and replacement. An expired preview or changed base revision returns 409 `import_stale`. An active run returns 409 `host_busy`. The commit and a run start reservation exclude each other. |
+| POST `/data/import/{importId}/commit` | `{confirmed:true}` | 204 after backup and replacement. An expired preview or changed base revision returns 409 `import_stale`. Any active run returns 409 `host_busy` with «Hay ejecuciones activas. Espera a que terminen para importar.» The commit and every run start reservation exclude each other. |
 
-`Project`, `Run`, `Worker`, `RunEventFrame` (`Frame` below) and their state and role enums are neutral projection types in `orq-core`, serialized with serde in camelCase. `orq-engine::store::app` and `orq-server` both use them. `ActiveRun`, `Provider` and `Stat` are server response types.
+`POST /runs` requires `model` to match the exact ID of a model in the [effective orchestrator catalog](data.md#configuration-v1). Validate it before reserving a project or creating a run or process. An unavailable ID returns `400 {"error":{"code":"invalid_model","message":"El modelo «<id>» no está habilitado para el orquestador."}}`. If the project is already active, return 409 `project_busy` with «Este proyecto ya tiene un orquestador activo. Detenlo o espera a que termine.» Runs in other projects may proceed concurrently.
+
+A server-owned task reserves, starts and supervises each run, so a canceled request never leaves an unsupervised run. Startup failures after creation become run status events. Run-scoped endpoints and WebSocket subscriptions stay bound to the supplied `runId`. On shutdown the server stops all active runs and waits for every driver.
+
+`Project`, `Run`, `Worker`, `RunEventFrame` (`Frame` below) and their state and role enums are neutral projection types in `orq-core`, serialized with serde in camelCase. `orq-engine::store::app` and `orq-server` both use them. `ActiveRun`, `OrchestratorModel`, `Provider` and `Stat` describe server responses.
 
 ```text
 Project = {id, path:string, lastOpenedAt:timestamp}
@@ -61,6 +68,7 @@ Run = {id, projectId, state:RunState, startedAt:timestamp, endedAt:timestamp|nul
        hostSessionId:string|null, resumeCommand:string|null}
 RunState = starting|running|idle|awaiting_input|stopping|completed|failed|canceled|interrupted
 ActiveRun = {runId:uuid, projectId:uuid, state:RunState, pendingInteractions:uint}
+OrchestratorModel = {id:string, name:string}
 Worker = {id:string, parentId:string|null, phase:string|null, role:WorkerRole|null, provider:string, model:string|null,
           effort:string|null, selectionReason:string|null, state:WorkerState, startedAt:timestamp|null,
           durationMs:uint|null, exitCode:int|null, assignedFiles:string[], report:string|null}
@@ -75,12 +83,13 @@ Stat = {provider:string, model:string, version:string|null, category:string, tas
 
 - The `root` worker stays `running` while the run is `idle` or `awaiting_input`; `Run.state` carries the turn status.
 - `Worker.id` equals the `agentId` of the worker's normalized events: `root`, `task:<task_id>` or `launch:<launchId>` ([hosted run handoff](data.md#hosted-run-handoff)). The root worker has role `orchestrator`. Legacy Spanish roles map `exploracion → exploration`, `implementacion → implementation`, `integracion → integration`, `revision → review`, and other values to null. Legacy states map `en_curso`/`lanzado → running`, `terminado → completed`, `fallido → failed`, `timeout → timed_out`, `cancelado → canceled`, and anything else to `unknown`.
+- `OrchestratorModel.name` equals `id` today, because the configuration schema has no model display name. The catalog is empty when `claude` is disabled or has no enabled models.
 - `Provider.quotas` lists every budget configured for the provider in configured order. A budget without an observation has `remainingPct:null, blocked:false, observedAt:null, source:null`. The list is empty only when the provider has no budgets.
 - `Stat` maps P-174 one to one: `proveedor → provider`, `modelo → model`, `version`, `categoria → category`, `tareas → tasks`, `n_eff → nEff`, `media → mean`, `lcb`, `fiabilidad → reliability`, `duracion_mediana_s → medianDurationS`, `cuota_mediana → medianQuota`, `complejidad_media → averageComplexity`, `contradicciones → contradictions`, `fuentes → sources`, `fallos_operativos → operationalFailures`. Operational-only rows use the values fixed in [ADR 0012](../decisions/0012-deliberate-python-differences.md) (P-191).
 
 Open project paths are absolute and canonicalized from an existing directory on a local drive letter. Reject UNC paths (`\\server\share`, `\\?\UNC\…`), device paths (`\\.\…` and `\\?\` without a drive letter), alternate streams and reparses that resolve to any of those. Allow the `\\?\C:\` drive prefix produced internally by canonicalization of a verified local path. Revalidate stored project and source roots at use. There are no arbitrary-file read endpoints. An imported archive cannot control a filesystem target. Bound prompt/message body, response and live queues. Use 1 MiB for text mutations unless the archive route explicitly provides its own cap.
 
-Errors use `400 invalid_request` for malformed bodies, `401 authentication_required`, `403 forbidden_origin`, `404 not_found`, `409 revision_conflict|run_inactive|interaction_stale|import_stale|host_busy|message_conflict` as listed per endpoint, `413 body_too_large`, `421 invalid_host`, `422 invalid_path|invalid_data|provider_unverified`, `428 revision_required`, and `500 internal_error` with a safe message. Refetch the provider list on a revision conflict. The UI displays the scope of a toggle when `GET /active-run` reports an active run. The server rejects worker-addressed messages, permissions and cancellation.
+Errors use `400 invalid_request` for malformed bodies, `400 invalid_model`, `401 authentication_required`, `403 forbidden_origin`, `404 not_found`, `409 revision_conflict|run_inactive|interaction_stale|import_stale|host_busy|project_busy|message_conflict` as listed per endpoint, `413 body_too_large`, `421 invalid_host`, `422 invalid_path|invalid_data|provider_unverified`, `428 revision_required`, and `500 internal_error` with a safe message. Refetch the provider list on a revision conflict. The UI displays the scope of a toggle when `GET /active-runs` reports any active runs. The server rejects worker-addressed messages, permissions and cancellation.
 
 ## WebSocket
 

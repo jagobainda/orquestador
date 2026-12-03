@@ -4,12 +4,12 @@
 
 # Orquestador Desktop
 
-A Windows desktop app and local web app that host the Claude **orquestador**
-session, plus the `orq` CLI that runs its deterministic tools.
+A Windows desktop app and local web app that host Claude **orquestador**
+sessions, plus the `orq` CLI that runs their deterministic tools.
 
-Pick a project, write a prompt and follow the run live: a read-only tree of
-subagents, each worker's transcript, and the questions and permission requests
-from the orchestrator, answered from its chat.
+Pick a project, choose an enabled Claude model and write a prompt. Follow
+subagents and console actions in the live tree, and answer questions or
+permission requests in the «Orquestador» dialog.
 
 </div>
 
@@ -51,6 +51,13 @@ Setup always installs to `%LOCALAPPDATA%\Programs\OrquestadorDesktop`:
 `OrquestadorDesktop.exe`, `orq.exe` and `orq-server.exe`. It adds that folder
 to your user `PATH`, so open a new terminal before running `orq` or
 `orq-server`.
+
+During the user-confirmed cutover, the runtime skill is copied manually from
+[skill/orquestador](skill/orquestador/) to the ordinary directories
+`%USERPROFILE%\.claude\skills\orquestador` and
+`%USERPROFILE%\.agents\skills\orquestador`. Setup packages only the three
+executables. Both installed skill directories also hold the `evals/` fixtures
+described in [ADR 0020](.agents/decisions/0020-runtime-skill-and-evals.md).
 
 To uninstall, open **Windows Settings → Apps → Installed apps**, find
 **Orquestador Desktop** and select **Uninstall**. The uninstaller removes the
@@ -94,9 +101,9 @@ replaces it after saving a backup in `backups\` inside the data folder.
 
 ### Desktop mode
 
-Open **Orquestador Desktop** from the Start menu. Closing the window during an
-active run hides it in the tray. The tray offers only showing the window and
-quitting. Quitting with an active run asks for confirmation first.
+Open **Orquestador Desktop** from the Start menu. Closing the window while any
+project has an active run hides it in the tray. The tray offers only showing
+the window and quitting. Quitting with active runs asks for confirmation.
 
 ### Web mode
 
@@ -104,18 +111,22 @@ quitting. Quitting with an active run asks for confirmation first.
 orq-server
 ```
 
-The server listens on `127.0.0.1:4317` and prints a single launch line:
+With no `--port` or `ORQ_PORT`, the server tries `127.0.0.1:4317` and uses a
+free loopback port if `4317` is occupied. It prints a single launch line with
+the port it bound.
 
 ```text
 URL: http://127.0.0.1:4317/auth?token=...
 ```
 
-Open that URL in your browser. Each launch URL works once; if the page asks for
-it again, restart `orq-server` and open the new URL. Choose another port with
-`--port <port>` or `ORQ_PORT`, or `--port 0` for any free port. Stop the server
-with `Ctrl+C`. Closing a browser tab leaves the run active.
+Open the printed URL in your browser. Each launch URL works once. If the page
+asks for it again, restart `orq-server` and open the new URL. An occupied port
+explicitly selected through `--port <port>` or `ORQ_PORT` causes startup to fail.
+Pass `--port 0` to request any free port. Stop the server with `Ctrl+C`. Closing
+a browser tab leaves runs active.
 
-Only one server, desktop or web, can use the same data folder at a time.
+In both modes, one instance can run several projects at once, with one active
+orchestrator per project. Starting a second server on the same data folder fails.
 
 ## Use `orq`
 
@@ -154,8 +165,8 @@ logs and app run records stay on the machine.
 To import, choose a ZIP exported by the app. The app validates it and shows a
 preview before changing anything. Select **Confirmar importación** to replace
 the current configuration and history; a backup of the current data is saved
-first. The preview expires after 10 minutes, and import waits until no run is
-active.
+first. The preview expires after 10 minutes. Confirm the import once all
+projects' active runs have ended.
 
 ## How it is tested
 

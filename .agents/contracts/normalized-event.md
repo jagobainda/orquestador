@@ -8,12 +8,14 @@ Event = {
   role: orchestrator | exploration | implementation | integration | review | null,
   provider: string, model: string | null, effort: string | null,
   timestamp: RFC3339, receivedAt: RFC3339, timestampSource: provider | received,
-  kind: message | tool_use | tool_result | result | status,
-  content: Message | ToolUse | ToolResult | Result | Status
+  kind: message | tool_use | tool_result | console_ended | result | status,
+  content: Message | ToolUse | ToolResult | ConsoleEnded | Result | Status
 }
 Message = { speaker: user | assistant | system, text: string, provisional: boolean }
-ToolUse = { callId: string, name: string, inputSummary: string }
+ToolUse = { callId: string, name: string, inputSummary: string, console: Console | null }
+Console = { command: string, description: string | null, background: boolean }
 ToolResult = { callId: string, output: string, isError: boolean }
+ConsoleEnded = { callId: string, outcome: succeeded | failed | canceled | unknown, exitCode: integer | null, durationMs: integer | null }
 Result = { scope: turn | worker, outcome: succeeded | failed | timed_out | canceled, summary: string | null, exitCode: integer | null }
 Status = { state: starting | running | idle | awaiting_input | completed | failed | timed_out | canceled | interrupted | unknown, detail: string | null }
 ```
@@ -29,7 +31,7 @@ Example full event:
 | Source example | Normalized fields and join |
 | --- | --- |
 | Hosted Claude stream `assistant.message.content[]` text | `message {speaker:"assistant",text:"Inicio el trabajo.",provisional:false}` for root, envelope UUID + block index. Replay echoes dedup by UUID. |
-| Native Claude subagent `Read` block | `tool_use {callId:"tool_read",name:"Read",inputSummary:"README.md"}`. Link sidecar `toolUseId` to Agent call, or stream `parent_tool_use_id`. Join the tool result by call ID. Use `run_id` for repeated native task activity when provided. |
+| Native Claude subagent `Read` block | `tool_use {callId:"tool_read",name:"Read",inputSummary:"README.md",console:null}`. Link sidecar `toolUseId` to Agent call, or stream `parent_tool_use_id`. Join the tool result by call ID. Use `run_id` for repeated native task activity when provided. |
 | Claude CLI worker `system/init` then `result` | `status {state:"running",detail:null}`, then `result {scope:"turn",outcome:"succeeded",summary:"Listo",exitCode:null}` for the worker UUID. Join worker-owned session from `session_id`. |
 | Codex rollout `response_item.function_call_output` | `tool_result {callId:"call_1",output:"Hecho",isError:false}`. Join rollout `session_meta.payload.id` to stdout thread ID. Prefer stdout in the live view and collapse alternative projections by verified native IDs. |
 | Kimi stdout `role:"assistant"`, then wire `tool.result` | `message {speaker:"assistant",text:"Reviso los datos.",provisional:false}` then a correlated tool result when available. Locate wire after `session.resume_hint.session_id`. |
@@ -37,6 +39,14 @@ Example full event:
 | Unregistered worker stdout | `message {speaker:"system",text:"Salida del trabajador",provisional:false}`. Attach by the supervisor launch ID. |
 
 Transcripts use polling with offsets and validated source identities. When a stable event ID is missing, use source identity and byte offset for that source. Never merge across sources on text similarity. Serve canonical provider IDs first, use a secondary source to fill gaps or enrich metadata, and keep the live source as the sole content projection when the secondary lacks stable cross-source keys. A process exit is the terminal worker authority. A provider result closes a turn. Native task notifications or sidecars close native tasks. Unknown source records are ignored with bounded diagnostics. See [ADR 0010](../decisions/0010-jsonl-tail-and-correlation.md).
+
+## Console actions
+
+`ToolUse.console` defaults to null, including historical events with the field omitted or null. Claude `Bash` and, when available, `PowerShell` tool calls use `input.command` redacted and bounded to 4 KiB, `input.description` when present, and `background` set when `input.run_in_background == true`. This applies to the hosted root, native subagents and CLI workers. Codex `command_execution` provides `command`, `description:null` and `background:false`. Other providers leave `console` null.
+
+Emit `console_ended` only for Claude background commands. For `system/task_started` with `task_type:"local_bash"`, link the task to the original `tool_use` by matching `tool_use_id` to `callId`. Use terminal `system/task_updated` (`completed`, `failed`, `killed`) or `system/task_notification` for the correlated `local_bash` task. Map `completed` to `succeeded`, `failed` to `failed`, and `killed` or `stopped` to `canceled`. Records with another or missing status emit nothing, so the frontend's `unknown` rule applies. Reuse the original `agentId` and emit once per `callId` even if both terminal records arrive. Claude sends the terminal `task_updated` first and the `task_notification` with the real `duration_ms` and `exit_code` next, so the adapter holds the ending built from `task_updated` until the following record. When that record is the notification, it completes the held ending with those values; any other record releases it unchanged. The adapter keeps open background calls and `local_bash` tasks apart from subagent correlation and forgets them once the task notification arrives, so shell tasks never become `task:<id>` agents.
+
+The frontend creates a child of the owning `agentId` for each `tool_use` with console metadata, keyed by `agentId` and `callId`. The node starts at the `tool_use.timestamp`. For a foreground command, the `tool_result` with the same agent and `callId` ends the node as `failed` when `isError` is true and `succeeded` otherwise. A background command stays open through the initial `tool_result` and ends on the matching `console_ended`. Use `durationMs` when supplied or subtract the start timestamp from the finish timestamp. A node without a finish stays `running` with an elapsed timer while the run and its owning agent are live, and becomes `unknown`, without a timer, once either has ended. Show `description` or fall back to `command`, on one visually truncated line with the full command accessible.
 
 ## Provider source locations
 

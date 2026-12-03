@@ -21,17 +21,23 @@ pub trait HostSession: Send + Sync {
 }
 ```
 
-`HostFuture<T>` is an owned boxed Send future returning `Result<T, HostError>`. `HostStart` provides the app run UUID, canonical working directory, private run directory and launch context of the [hosted run handoff](data.md#hosted-run-handoff), and initial prompt. `SessionRef` holds the host kind and confirmed external session ID. `HostObservation` describes normalized messages, tool observations, native task relationships, state, pending interactions, interaction close and terminal exit. Use a single bounded writer queue and prioritize protocol responses and stop. A saturated queue returns a stable, safe error. One active hosted session per process is enough for v1. Keep session state independent of browser connections.
+`HostFuture<T>` is an owned boxed Send future returning `Result<T, HostError>`. `HostStart` provides the app run UUID, canonical working directory, private run directory, launch context, initial prompt and validated `model: String`. `SessionRef` holds the host kind and confirmed external session ID. `HostObservation` describes normalized messages, tool observations, native task relationships, state, pending interactions, interaction close and terminal exit. Use a single bounded writer queue per session and prioritize protocol responses and stop. A saturated queue returns a stable, safe error. A server can host several sessions at once, one active run per project. Each run has its own host, viewer, run directory and [handoff context](data.md#hosted-run-handoff). Keep session state independent of browser connections.
 
 ## Hosted Claude in v1
 
-Resolve the actual CLI through the engine. Use the verified version and discover capabilities with the SDK-style initialization handshake. Spawn in the canonical project with `-p --input-format stream-json --output-format stream-json --verbose --replay-user-messages --forward-subagent-text --session-id <uuid> --permission-mode default` plus `--permission-prompt-tool stdio`. Require Claude Code 2.1.334 or newer. The child environment is the server's environment with these changes:
+Resolve the actual CLI through the engine. Use the verified version and discover capabilities with the SDK-style initialization handshake. Spawn in the canonical project with `-p --input-format stream-json --output-format stream-json --verbose --replay-user-messages --forward-subagent-text --session-id <uuid> --permission-mode bypassPermissions --permission-prompt-tool stdio --model <id>`. Pass `--model` and the validated ID as separate argument vector elements. Use direct process spawning without a shell or `--dangerously-*` flags. Require Claude Code 2.1.334 or newer. The child environment is the server's environment with these changes:
 
 - Remove every inherited variable whose name starts with `CLAUDE`, except the exact allowlist `["CLAUDE_CONFIG_DIR"]`.
 - Set `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1`.
 - Set `ORQ_DATA_DIR`, `ORQ_APP_RUN_ID` and `ORQ_APP_RUN_DIR` as defined by the [hosted run handoff](data.md#hosted-run-handoff).
 
 Advertised capabilities and version control optional behavior. The project is trusted only after user selection and launch. The UI explains that the chosen project can supply Claude hooks and MCP tooling.
+
+Native subagents inherit the permission mode. `AskUserQuestion` still arrives through `can_use_tool` over stdio. Claude's `permissions.disableBypassPermissionsMode` policy can silently fall back to `default`. If the root session's `system/init` (its own `session_id`, no `parent_tool_use_id`) reports a `permissionMode` other than `bypassPermissions`, publish the following message once in the root conversation. An `init` without `permissionMode` does not count. Continue serving any permission cards the CLI requests through the [interaction broker](questions-permissions.md).
+
+```json
+{"kind":"message","content":{"speaker":"system","provisional":false,"text":"El modo sin confirmaciones está deshabilitado por una política de Claude Code; esta sesión pedirá permisos."}}
+```
 
 Check `orquestador` in the initialization command/skill list before dispatch. Send the first user message as `/orquestador <prompt>` unless the pasted text already starts with that command. Keep stdin open across turns. Follow-ups are serialized and correlated by client UUID to replays. User text travels in NDJSON on stdin.
 

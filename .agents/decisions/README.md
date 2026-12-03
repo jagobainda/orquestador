@@ -34,3 +34,7 @@ Each ADR records one non-obvious decision. Add the next number and a row here wh
 | [0028](0028-data-integrity-guards.md) | Data integrity guards |
 | [0029](0029-hosted-run-coordination.md) | Hosted run coordination |
 | [0030](0030-origin-bound-session.md) | Origin-bound session |
+| [0031](0031-hosted-runs-and-workers-bypass-permissions.md) | Hosted runs and workers bypass permissions |
+| [0032](0032-one-active-run-per-project.md) | One active run per project |
+| [0033](0033-automatic-default-port.md) | Automatic default port |
+| [0034](0034-selectable-orchestrator-model.md) | Selectable orchestrator model |

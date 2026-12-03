@@ -2,6 +2,8 @@
 
 H1 confirmed Claude stdio for v1. The UI sees host-neutral cards in the authenticated root conversation. A child-origin permission may show source attribution on its card. The response still goes to the orchestrator's permission broker. There is no worker interaction endpoint.
 
+Hosted Claude requests `bypassPermissions`. The broker handles native questions and any permissions the CLI still requires, including explicit `ask` rules, protected paths or requests after a policy disables bypass. The host checks and reports the [effective permission mode](orchestrator-host.md#hosted-claude-in-v1).
+
 ```text
 Interaction = Question | Permission
 Question = {kind:"question", id:uuid, sourceAgentId:string|null, createdAt:timestamp,
@@ -30,7 +32,7 @@ Examples:
 {"kind":"permission","decision":"allow","remember":true}
 ```
 
-The app maps the opaque interaction ID to the pending host request in memory. Publish promptly, including `awaiting_input`, and show pending counts across reconnect or a hidden Tauri window from `pendingInteractions` in [`GET /active-run`](http-ws-api.md#http-endpoints). A successful answer consumes the request exactly once. The host reserves its outgoing capacity before consuming the request and enqueues the reply under the lock that closes and withdraws requests, so an accepted answer reaches the CLI before stdin closes and a concurrent close or withdrawal makes the answer stale. Duplicate or stale answers return 409 `interaction_stale`. On provider withdrawal, stop, process exit or backend restart, close the card and reject subsequent responses. Closure outcomes are `answered`, `withdrawn` or `expired`. A disconnected browser leaves pending requests visible on reconnect. No UI timeout applies while the session is healthy.
+Each run maps opaque interaction IDs to its own pending host requests in memory. Publish promptly, including `awaiting_input`, and show each run's pending count across reconnect or a hidden Tauri window from `pendingInteractions` in [`GET /active-runs`](http-ws-api.md#http-endpoints). A successful answer consumes the request exactly once. The host reserves its outgoing capacity before consuming the request and enqueues the reply under the lock that closes and withdraws requests, so an accepted answer reaches the CLI before stdin closes and a concurrent close or withdrawal makes the answer stale. Duplicate or stale answers return 409 `interaction_stale`. On provider withdrawal, stop, process exit or backend restart, close the card and reject subsequent responses. Closure outcomes are `answered`, `withdrawn` or `expired`. A disconnected browser leaves pending requests visible on reconnect. No UI timeout applies while the session is healthy.
 
 ## Claude stdio mapping
 

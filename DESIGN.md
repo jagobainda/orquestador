@@ -65,10 +65,15 @@ Normal text needs 4.5:1 and meaningful controls 3:1. Under `@media (prefers-cont
 
 ## Layout
 
-- A fixed left sidebar (`aside`, card material, `w-80`, 2rem gutters) holds the app name, the connection status, the section navigation and the project picker with its recent projects.
+- A fixed left sidebar (`aside`, card material, `w-80`, 2rem gutters) holds the app name, the connection status, the section navigation and the project picker with its recent projects. Each active project shows «En curso» and, when there are pending interactions, «N pendiente(s)» as text.
 - Section navigation is a `nav` labelled «Secciones» with one link per section. The current link has `aria-current="page"`, `font-semibold`, `inset-shadow-control` and a 2 px `ring-accent-strong`; the others are flat and raise with `shadow-control` on hover. The URL fragment (`#conversacion`, `#proveedores`, `#historico`, `#datos`) keeps the section across reloads; any other fragment opens the conversation.
 - Sections that are not shown stay mounted with the `hidden` attribute, so the live run, drafts and scroll positions survive navigation.
-- The conversation view places the chat and the worker panel side by side from `lg` (3fr/2fr), each card scrolling internally, with the chat log filling the remaining height and the composer at the bottom. Below `lg` they stack and the log caps at 60vh. Other sections are capped at `max-w-5xl`.
+- The conversation section keeps one view mounted per visited project or project with a run, hiding the others with `hidden`. Other sections are capped at `max-w-5xl`.
+- Without a run, the view is a single `cardClass` card titled «Orquestador». Its full-width textarea has the accessible name «Prompt del orquestador» and no visible label, and uses `field-sizing-content min-h-16 resize-none`. Card and form are `min-h-0` flex columns, so the textarea grows up to the height of `main` and then scrolls internally. Below it, a `justify-between` row holds the «Modelo del orquestador» `select` (`max-w-xs`) at the left and «Iniciar orquestador» at the right. With no project, show «Elige un proyecto en la barra lateral.» With no enabled models, show «No hay modelos de Claude habilitados.» Disable the start button in either case.
+- With a run, a top bar holds the «Orquestador» button, which adds «N pendiente(s)» in `accent-strong` when applicable, and «Nueva ejecución» once the run ends; it returns to that project's initial view. The rest of `main` is the «Árbol de subagentes» (`ul role="tree"`, `flex-1 overflow-auto`) with the root «Orquestador».
+- Each agent node is a `flex-1 basis-0` column. Its own block (`min-w-96 contain-inline-size`) holds the `rounded-control` header and, for subagents, the details, report and transcript (`logClass max-h-[50vh]`). Its console nodes follow as a vertical list, then its children in a `ul role="group"` row with `gap-6`. A column is at least as wide as its children, so horizontal scrolling appears only when they do not fit. Every node shows its elapsed time as `mm:ss` or `h:mm:ss`, live while it runs.
+- A console node is a `rounded-control` row with «Consola», the `truncate` label (full text in `title`), its state («En curso», «Completado», «Fallido», «Cancelado» or «Desconocido», the last one without time when the run or its agent ended without a finish) and its time, plus the truncated `font-mono` command when a description is the label.
+- The «Orquestador» button opens a modal `<dialog>` named «Conversación del orquestador» (`max-w-4xl max-h-[90vh] overflow-y-auto rounded-card shadow-raised backdrop:bg-shade/80`, `open:flex` so the native `display:none` still applies when closed). It holds the run status, «Detener orquestador», the transcript, interaction cards, the composer and «Cerrar». It opens by itself only when a new pending interaction arrives in the visible project, then scrolls to and focuses that interaction card. It closes when its project view is hidden.
 
 ## Typography and spacing
 
@@ -80,7 +85,8 @@ Normal text needs 4.5:1 and meaningful controls 3:1. Under `@media (prefers-cont
 ## Interaction and accessibility
 
 - Focus: a 2 px `accent-strong` outline with a 4 px offset on `:focus-visible`, applied through the shared `focusRing` class.
-- Keyboard access for every action. The worker tree follows the ARIA tree pattern (`tree`/`treeitem`, arrows, Home/End).
+- Keyboard access for every action. The subagent tree follows the nested ARIA tree pattern (`tree`/`treeitem`/`group`, arrows, Home/End) with console nodes as leaves and console and agent siblings numbered as separate sets; the selected node uses `inset-shadow-control ring-2 ring-accent-strong`.
+- Esc and «Cerrar» close the conversation dialog and return focus to the «Orquestador» button.
 - Switches show a text label and a visible state (`Activado`/`Desactivado`), not only position or color.
 - Motion: 180 ms `ease-control` shadow transitions, disabled with `motion-reduce:`.
 - Native form controls use `accent-accent-strong`.

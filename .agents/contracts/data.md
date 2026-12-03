@@ -118,7 +118,7 @@ App schema 1 stores the neutral projection types of `orq-core` (`Project`, `Run`
 
 ## Hosted run handoff
 
-This private contract links the hosted orchestrator, `orq lanzar`, `orq validar-plan` and the viewer. See [ADR 0021](../decisions/0021-hosted-worker-handoff.md). The [host](orchestrator-host.md#hosted-claude-in-v1) injects exactly these variables into the hosted child, and every `orq` process it starts inherits them:
+This private contract links the hosted orchestrator, `orq lanzar`, `orq validar-plan` and the viewer. See [ADR 0021](../decisions/0021-hosted-worker-handoff.md). Each hosted run has its own directory, host and viewer. The viewer reads handoff records for its own run. The [host](orchestrator-host.md#hosted-claude-in-v1) injects exactly these variables into the hosted child, and every `orq` process it starts inherits them:
 
 | Variable | Value |
 | --- | --- |
@@ -166,6 +166,8 @@ The exact field validation, required keys, enum values, ordering and diagnostic 
 
 Toggle accepts an existing ID and a boolean. Enabling requires `estado_verificacion == "verificado"`. Validate the candidate pair before replacing the provider file. The API sends a strong ETag over current configuration bytes, including policy. The CLI captures the same revision when reading. Recheck under the exclusive lock immediately before replacing the file via a sibling temporary. A stale revision yields a conflict and fresh state on reload. Toggling changes only `habilitado` and future launches and selections.
 
+The [orchestrator catalog](http-ws-api.md#http-endpoints) comes from effective configuration for the server's data root. It lists enabled models of the enabled `claude` provider in configured order, with the model ID as the display name, since configured models have no name field. The first entry supplies the default. A disabled provider or an empty enabled list yields an empty catalog and a null default. Hosted launches validate the exact model ID against this same catalog.
+
 Default configuration: the sanitized `crates/orq-engine/defaults/` files are installed atomically, without overwriting, only by the server on startup when the default data root has neither `proveedores.json` nor `politica.json`. Under the exclusive lock it records `defaults.pending` beside them, stages both files, publishes each without overwriting and removes the marker. A marker left by an interruption makes the next startup publish whichever default is still missing. `orq` never installs them implicitly; on a root without configuration it fails with code 1 and a Spanish hint to run `orq migrar --desde <skill>` or open the app. `orq migrar` imports the real configuration as described in Migration source.
 
 ## Portable archive
@@ -179,6 +181,8 @@ The archive has exactly four regular entries at the ZIP root. Use deflate and al
 That object is `manifest.json`. The other entries are `proveedores.json`, `politica.json` and `historico.sqlite3`. App activity, transcripts, credentials, operational logs, scratchpads, backup copies and WebView2 data stay local. Export only after validating both JSON documents and the database for known secret keys and patterns. Inspect the snapshot before writing the download and fail with a redacted diagnostic if unsafe material is detected. `VACUUM INTO` produces the compact SQLite snapshot while the lock protects the config/DB boundary. Never ship SQLite sidecars.
 
 Import uses the exact names as keys to staged files, rejects traversal, duplicates, links, encrypted entries and unexpected names, enforces a 100 MiB compressed limit and 256 MiB decompressed total, and rejects schema drift or broken foreign keys. Validate content, manifest version and `user_version`, run integrity and foreign-key checks, and migrate a supported older schema in staging. Preview is bound to the exact staged bytes, authenticated browser session and base revision. The base revision is the configuration revision plus a digest of the logical content of `historico.sqlite3` read through SQLite, so committed WAL transactions count. Commit requires explicit confirmation, a current revision and a validated backup. Under the exclusive root lock, stage replacements on the same volume, close connections, record recovery intent, replace files with atomic renames, and record completion. On failure roll back from backup. After interruption restore the last complete generation before another operation proceeds. Apply the same replacement primitive to migration.
+
+The server serializes import commits and run start reservations with the same import mutex. A commit returns `409 host_busy` while any hosted run is active in any project. See [ADR 0032](../decisions/0032-one-active-run-per-project.md).
 
 ## Migration source
 
