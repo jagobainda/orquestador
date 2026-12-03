@@ -41,7 +41,7 @@ fn case() -> Case {
             &base,
             key("item_1"),
             "tool_use",
-            json!({"callId": "item_1", "name": "command_execution", "inputSummary": "cat src/main.rs"}),
+            json!({"callId": "item_1", "name": "command_execution", "inputSummary": "cat src/main.rs", "console": {"command": "cat src/main.rs", "description": null, "background": false}}),
         ),
         event(
             &base,

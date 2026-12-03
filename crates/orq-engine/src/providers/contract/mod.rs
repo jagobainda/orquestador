@@ -370,6 +370,8 @@ pub fn transcript_context(provider: &str) -> TranscriptContext {
         effort: Some("high".into()),
         received_at: now(),
         correlation: HashMap::new(),
+        consoles: HashMap::new(),
+        held: Vec::new(),
     }
 }
 
@@ -894,15 +896,26 @@ fn assert_event(observed: &ObservedEvent, context: &TranscriptContext) {
 fn event_texts(body: &EventBody) -> Vec<(&str, usize)> {
     match body {
         EventBody::Message(message) => vec![(message.text.as_str(), TEXT_LIMIT)],
-        EventBody::ToolUse(tool) => vec![
+        EventBody::ToolUse(tool) => [
             (tool.call_id.as_str(), TEXT_LIMIT),
             (tool.name.as_str(), TEXT_LIMIT),
             (tool.input_summary.as_str(), INPUT_SUMMARY_LIMIT),
-        ],
+        ]
+        .into_iter()
+        .chain(tool.console.iter().flat_map(|console| {
+            std::iter::once((console.command.as_str(), INPUT_SUMMARY_LIMIT)).chain(
+                console
+                    .description
+                    .as_deref()
+                    .map(|text| (text, TEXT_LIMIT)),
+            )
+        }))
+        .collect(),
         EventBody::ToolResult(tool) => vec![
             (tool.call_id.as_str(), TEXT_LIMIT),
             (tool.output.as_str(), TEXT_LIMIT),
         ],
+        EventBody::ConsoleEnded(ended) => vec![(ended.call_id.as_str(), TEXT_LIMIT)],
         EventBody::Result(result) => result
             .summary
             .iter()

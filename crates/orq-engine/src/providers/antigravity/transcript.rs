@@ -1,15 +1,18 @@
 use std::path::{Path, PathBuf};
 
-use orq_core::python::python_truth;
-use orq_core::secrets::bounded_text;
 use orq_core::event::{
     EventBody, INPUT_SUMMARY_LIMIT, Message, ResultOutcome, ResultScope, Speaker, Status,
     StatusState, TEXT_LIMIT, ToolResult, ToolUse, TurnResult,
 };
+use orq_core::python::python_truth;
+use orq_core::secrets::bounded_text;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use crate::providers::{AdapterError, ObservedEvent, ObservedRun, ProviderIo, RecordPayload, SessionMetadata, TranscriptContext, TranscriptLocation, TranscriptRecord, TranscriptSource, json_lines};
+use crate::providers::{
+    AdapterError, ObservedEvent, ObservedRun, ProviderIo, RecordPayload, SessionMetadata,
+    TranscriptContext, TranscriptLocation, TranscriptRecord, TranscriptSource, json_lines,
+};
 use crate::store::open_immutable;
 
 const STDOUT_LIMIT: u64 = 64 << 20;
@@ -25,7 +28,10 @@ const TOKEN_KEYS: [(&str, &str); 5] = [
 ];
 
 fn stdout_entries(run: &ObservedRun, io: &ProviderIo) -> Result<Vec<Value>, AdapterError> {
-    Ok(json_lines(&String::from_utf8_lossy(&io.files.read(&run.stdout, STDOUT_LIMIT)?)).collect())
+    Ok(json_lines(&String::from_utf8_lossy(
+        &io.files.read(&run.stdout, STDOUT_LIMIT)?,
+    ))
+    .collect())
 }
 
 fn copy_truthy(fields: &mut Map<String, Value>, key: &str, value: &Value) {
@@ -174,6 +180,7 @@ fn tool_events(step: &Value, call_id: &str, done: bool) -> Vec<(String, EventBod
                 call_id: bounded_text(call_id, TEXT_LIMIT),
                 name: bounded_text(name.unwrap_or_default(), TEXT_LIMIT),
                 input_summary: bounded_text(&summary(&info["parameters"]), INPUT_SUMMARY_LIMIT),
+                console: None,
             }),
         ));
     }

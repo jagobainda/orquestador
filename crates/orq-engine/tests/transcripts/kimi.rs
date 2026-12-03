@@ -26,7 +26,7 @@ fn case() -> Case {
             &base,
             "tool:call_demo_kimi",
             "tool_use",
-            json!({"callId": "call_demo_kimi", "name": "Read", "inputSummary": "src/main.rs"}),
+            json!({"callId": "call_demo_kimi", "name": "Read", "inputSummary": "src/main.rs", "console": null}),
         ),
         event(
             &base,

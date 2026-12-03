@@ -1,16 +1,21 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
+use orq_core::event::{
+    Console, ConsoleEnded, ConsoleOutcome, EventBody, INPUT_SUMMARY_LIMIT, Message, ResultOutcome,
+    ResultScope, Speaker, Status, StatusState, TEXT_LIMIT, ToolResult, ToolUse, TurnResult,
+};
 use orq_core::projection::task_agent_id;
 use orq_core::secrets::bounded_text;
-use orq_core::event::{
-    EventBody, INPUT_SUMMARY_LIMIT, Message, ResultOutcome, ResultScope, Speaker, Status,
-    StatusState, TEXT_LIMIT, ToolResult, ToolUse, TurnResult,
-};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::providers::{AdapterError, ObservedEvent, ObservedRun, ProviderIo, RecordPayload, SessionMetadata, TranscriptContext, TranscriptLocation, TranscriptRecord, TranscriptSource, content_text, json_lines, summary};
+use crate::providers::{
+    AdapterError, ObservedEvent, ObservedRun, ProviderIo, RecordPayload, SessionMetadata,
+    TranscriptContext, TranscriptLocation, TranscriptRecord, TranscriptSource, content_text,
+    json_lines, summary,
+};
 
 const STDOUT_LIMIT: u64 = 64 << 20;
 const SLUG_LIMIT: usize = 200;
@@ -18,6 +23,7 @@ const SUBAGENT_LIMIT: usize = 64;
 pub(super) const CORRELATION_LIMIT: usize = 4096;
 pub const SUBAGENT_TOOLS: [&str; 2] = ["Agent", "Task"];
 const TASK_EVENTS: [&str; 2] = ["task_started", "task_notification"];
+const CONSOLE_TOOLS: [&str; 2] = ["Bash", "PowerShell"];
 
 struct Child {
     agent_id: String,
@@ -148,17 +154,17 @@ fn key(kind: &str, call: &str) -> String {
     format!("{kind}:{call}")
 }
 
-fn remember(context: &mut TranscriptContext, key: String, value: &str) {
-    if context.correlation.len() < CORRELATION_LIMIT || context.correlation.contains_key(&key) {
-        context.correlation.insert(key, value.to_owned());
+fn remember(map: &mut HashMap<String, String>, key: String, value: &str) {
+    if map.len() < CORRELATION_LIMIT || map.contains_key(&key) {
+        map.insert(key, value.to_owned());
     }
 }
 
 fn link(context: &mut TranscriptContext, call: &str, task: &str) {
-    remember(context, key("task", call), task);
+    remember(&mut context.correlation, key("task", call), task);
     let spawning_call = key("agent", task);
     if !context.correlation.contains_key(&spawning_call) {
-        remember(context, spawning_call, call);
+        remember(&mut context.correlation, spawning_call, call);
     }
 }
 
@@ -194,14 +200,124 @@ fn message(speaker: Speaker, text: &str) -> Option<EventBody> {
 fn tool_use(block: &Value, caller: &str, context: &mut TranscriptContext) -> Option<EventBody> {
     let call_id = block["id"].as_str()?;
     let name = block["name"].as_str().unwrap_or_default();
+    let input = &block["input"];
     if SUBAGENT_TOOLS.contains(&name) {
-        remember(context, key("caller", call_id), caller);
+        remember(&mut context.correlation, key("caller", call_id), caller);
+    }
+    let call_id = bounded_text(call_id, TEXT_LIMIT);
+    let console = CONSOLE_TOOLS.contains(&name).then(|| Console {
+        command: bounded_text(
+            input["command"].as_str().unwrap_or_default(),
+            INPUT_SUMMARY_LIMIT,
+        ),
+        description: input["description"]
+            .as_str()
+            .map(|text| bounded_text(text, TEXT_LIMIT)),
+        background: input["run_in_background"] == true,
+    });
+    if console.as_ref().is_some_and(|console| console.background) {
+        remember(&mut context.consoles, key("console", &call_id), caller);
     }
     Some(EventBody::ToolUse(ToolUse {
-        call_id: bounded_text(call_id, TEXT_LIMIT),
+        call_id,
         name: bounded_text(name, TEXT_LIMIT),
-        input_summary: bounded_text(&summary(&block["input"]), INPUT_SUMMARY_LIMIT),
+        input_summary: bounded_text(&summary(input), INPUT_SUMMARY_LIMIT),
+        console,
     }))
+}
+
+fn console_task(
+    entry: &Value,
+    timestamp: Option<DateTime<Utc>>,
+    held: &mut Vec<ObservedEvent>,
+    context: &mut TranscriptContext,
+) -> Option<Vec<ObservedEvent>> {
+    if entry["type"] != "system" {
+        return None;
+    }
+    let subtype = entry["subtype"].as_str()?;
+    let task = entry["task_id"].as_str()?;
+    let shell_task = key("shell_task", task);
+    if subtype == "task_started" && entry["task_type"] == "local_bash" {
+        if let Some(call) = entry["tool_use_id"].as_str() {
+            remember(
+                &mut context.consoles,
+                shell_task,
+                &bounded_text(call, TEXT_LIMIT),
+            );
+        }
+        return Some(Vec::new());
+    }
+    let Some(call) = context.consoles.get(&shell_task).cloned() else {
+        return (entry["task_type"] == "local_bash").then(Vec::new);
+    };
+    let ended = match subtype {
+        "task_updated" => {
+            let ended = end_console(entry, &entry["patch"], call, timestamp, context);
+            context.held.extend(ended);
+            None
+        }
+        "task_notification" => {
+            context.consoles.remove(&shell_task);
+            let ended = key("console_ended", &call);
+            match held.iter().position(|item| item.dedup_key == ended) {
+                Some(index) => Some(with_notification(held.remove(index), entry)),
+                None => end_console(entry, entry, call, timestamp, context),
+            }
+        }
+        _ => None,
+    };
+    Some(ended.into_iter().collect())
+}
+
+fn end_console(
+    entry: &Value,
+    details: &Value,
+    call_id: String,
+    timestamp: Option<DateTime<Utc>>,
+    context: &mut TranscriptContext,
+) -> Option<ObservedEvent> {
+    let outcome = match details["status"].as_str()? {
+        "completed" => ConsoleOutcome::Succeeded,
+        "failed" => ConsoleOutcome::Failed,
+        "killed" | "stopped" => ConsoleOutcome::Canceled,
+        _ => return None,
+    };
+    let owner = context.consoles.remove(&key("console", &call_id))?;
+    let id = key("console_ended", &call_id);
+    let timestamp = timestamp.or_else(|| entry["written_at"].as_str().and_then(parse_timestamp));
+    let mut event = context.event(
+        id.clone(),
+        timestamp,
+        EventBody::ConsoleEnded(ConsoleEnded {
+            call_id,
+            outcome,
+            exit_code: details["exit_code"].as_i64(),
+            duration_ms: details["duration_ms"].as_u64(),
+        }),
+    );
+    if owner != context.agent_id {
+        event.parent_agent_id = owner
+            .strip_prefix("task:")
+            .and_then(|task| child(Some(task), None, context))
+            .map(|child| child.parent_agent_id);
+        event.agent_id = owner;
+        event.role = None;
+        event.model = None;
+        event.effort = None;
+    }
+    Some(ObservedEvent {
+        dedup_key: id,
+        event,
+    })
+}
+
+fn with_notification(mut ended: ObservedEvent, notification: &Value) -> ObservedEvent {
+    if let EventBody::ConsoleEnded(body) = &mut ended.event.body {
+        body.exit_code = notification["exit_code"].as_i64().or(body.exit_code);
+        body.duration_ms = notification["duration_ms"].as_u64().or(body.duration_ms);
+    }
+    ended
 }
 
 fn tool_result(entry: &Value, block: &Value, context: &mut TranscriptContext) -> Option<EventBody> {
@@ -295,6 +411,17 @@ pub(super) fn normalize(
     record: &TranscriptRecord,
     context: &mut TranscriptContext,
 ) -> Vec<ObservedEvent> {
+    let mut held = std::mem::take(&mut context.held);
+    let events = record_events(record, &mut held, context);
+    held.extend(events);
+    held
+}
+
+fn record_events(
+    record: &TranscriptRecord,
+    held: &mut Vec<ObservedEvent>,
+    context: &mut TranscriptContext,
+) -> Vec<ObservedEvent> {
     let RecordPayload::Json(entry) = &record.payload else {
         return Vec::new();
     };
@@ -305,10 +432,10 @@ pub(super) fn normalize(
             || format!("{}:{}", record.source, record.offset),
             |uuid| uuid.to_string(),
         );
-    let timestamp = entry["timestamp"]
-        .as_str()
-        .and_then(|time| DateTime::parse_from_rfc3339(time).ok())
-        .map(|time| time.with_timezone(&Utc));
+    let timestamp = entry["timestamp"].as_str().and_then(parse_timestamp);
+    if let Some(events) = console_task(entry, timestamp, held, context) {
+        return events;
+    }
     let (task, call) = match entry["subtype"].as_str() {
         Some(subtype) if TASK_EVENTS.contains(&subtype) => {
             (entry["task_id"].as_str(), entry["tool_use_id"].as_str())
@@ -357,4 +484,10 @@ pub(super) fn normalize(
             }
         })
         .collect()
+}
+
+fn parse_timestamp(value: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(value)
+        .ok()
+        .map(|time| time.with_timezone(&Utc))
 }

@@ -698,6 +698,8 @@ pub struct TranscriptContext {
     pub effort: Option<String>,
     pub received_at: DateTime<Utc>,
     pub correlation: HashMap<String, String>,
+    pub consoles: HashMap<String, String>,
+    pub held: Vec<ObservedEvent>,
 }
 
 impl TranscriptContext {

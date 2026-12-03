@@ -610,8 +610,10 @@ fn thread_key(native: &str) -> String {
 
 #[test]
 fn normalize_exec_json_stdout() {
-    let read =
-        json!({"callId": "item_1", "name": "command_execution", "inputSummary": "cat src/main.rs"});
+    let read = json!({
+        "callId": "item_1", "name": "command_execution", "inputSummary": "cat src/main.rs",
+        "console": {"command": "cat src/main.rs", "description": null, "background": false},
+    });
     let turn_end = EXEC.find(r#"{"type":"turn.completed""#).unwrap();
     contract::assert_normalized(
         &Adapter,
@@ -654,7 +656,7 @@ fn normalize_rollout_skips_duplicate_projections() {
             event(
                 &thread_key("4"),
                 "tool_use",
-                json!({"callId": "call_demo_codex", "name": "read_file", "inputSummary": "src/main.rs"}),
+                json!({"callId": "call_demo_codex", "name": "read_file", "inputSummary": "src/main.rs", "console": null}),
             ),
             event(
                 &thread_key("5"),
@@ -703,7 +705,11 @@ fn normalize_tool_items_failures_and_unknown_events() {
         .enumerate()
         .map(|(offset, line)| contract::record("stdout", offset as u64, line))
         .collect();
-    let tool = |id: &str, name: &str, input: &str| json!({"callId": id, "name": name, "inputSummary": input});
+    let tool = |id: &str, name: &str, input: &str| {
+        let console = (name == "command_execution")
+            .then(|| json!({"command": input, "description": null, "background": false}));
+        json!({"callId": id, "name": name, "inputSummary": input, "console": console})
+    };
     let output = |id: &str, output: &str, error: bool| json!({"callId": id, "output": output, "isError": error});
     let said = |speaker: &str, text: &str, provisional: bool| json!({"speaker": speaker, "text": text, "provisional": provisional});
     contract::assert_normalized(

@@ -646,7 +646,7 @@ fn event(id: &str, kind: &str, content: Value) -> Value {
 }
 
 fn read_call() -> Value {
-    json!({"callId": "call_demo_kimi", "name": "Read", "inputSummary": "src/main.rs"})
+    json!({"callId": "call_demo_kimi", "name": "Read", "inputSummary": "src/main.rs", "console": null})
 }
 
 fn read_output() -> Value {
@@ -727,8 +727,8 @@ fn normalize_tool_variants_failures_and_bounds() {
         &records,
         &[
             json!({"id": "mezcla:0", "kind": "message"}),
-            json!({"id": "tool:call_a", "content": {"callId": "call_a", "name": "Shell", "inputSummary": "ls -la"}}),
-            json!({"id": "tool:call_b", "content": {"callId": "call_b", "name": "Glob", "inputSummary": "{\"pattern\":\"*.rs\",\"path\":\"src\"}"}}),
+            json!({"id": "tool:call_a", "content": {"callId": "call_a", "name": "Shell", "inputSummary": "ls -la", "console": null}}),
+            json!({"id": "tool:call_b", "content": {"callId": "call_b", "name": "Glob", "inputSummary": "{\"pattern\":\"*.rs\",\"path\":\"src\"}", "console": null}}),
             json!({"id": "tool:call_a:result", "content": {"callId": "call_a", "output": "clave [redactado]", "isError": false}}),
             json!({"id": "tool:call_b:result", "content": {"callId": "call_b", "output": "denegado", "isError": true}}),
             turn("mezcla:8", "canceled"),

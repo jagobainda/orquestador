@@ -203,6 +203,7 @@ impl ProviderAdapter for Fictional {
                     call_id: bounded_text(call_id, TEXT_LIMIT),
                     name: text("nombre").unwrap_or_default(),
                     input_summary: bounded_text(&event["entrada"].to_string(), INPUT_SUMMARY_LIMIT),
+                    console: None,
                 })
             }),
             Some("resultado") => Some(EventBody::Result(TurnResult {
@@ -394,7 +395,7 @@ fn provider_contract_fictional_report_and_transcript() {
         &super::records("stdout", stdout),
         &[
             json!({"id": "stdout:0", "timestamp": "2026-12-02T17:59:00Z", "timestampSource": "provider", "kind": "message", "content": {"speaker": "assistant", "text": "Reviso los datos.", "provisional": false}}),
-            json!({"id": "stdout:77", "timestampSource": "received", "kind": "tool_use", "content": {"callId": "call_1", "name": "Leer", "inputSummary": "{\"ruta\":\"README.md\"}"}}),
+            json!({"id": "stdout:77", "timestampSource": "received", "kind": "tool_use", "content": {"callId": "call_1", "name": "Leer", "inputSummary": "{\"ruta\":\"README.md\"}", "console": null}}),
             json!({"id": "stdout:179", "kind": "result", "content": {"scope": "turn", "outcome": "succeeded", "summary": "Listo", "exitCode": null}}),
         ],
     );

@@ -126,6 +126,8 @@ pub fn context(provider: &str, agent: &str, role: WorkerRole, model: &str) -> Tr
         effort: Some("high".into()),
         received_at: RECEIVED.parse().unwrap(),
         correlation: HashMap::new(),
+        consoles: HashMap::new(),
+        held: Vec::new(),
     }
 }
 
@@ -366,14 +368,26 @@ pub fn assert_bounded_and_redacted(observed: &[ObservedEvent]) {
     for item in observed {
         let texts: Vec<(&str, usize)> = match &item.event.body {
             EventBody::Message(message) => vec![(&message.text, TEXT_LIMIT)],
-            EventBody::ToolUse(tool) => vec![
+            EventBody::ToolUse(tool) => [
                 (&tool.call_id, TEXT_LIMIT),
                 (&tool.name, TEXT_LIMIT),
                 (&tool.input_summary, INPUT_SUMMARY_LIMIT),
-            ],
+            ]
+            .into_iter()
+            .map(|(text, limit)| (text.as_str(), limit))
+            .chain(tool.console.iter().flat_map(|console| {
+                std::iter::once((console.command.as_str(), INPUT_SUMMARY_LIMIT)).chain(
+                    console
+                        .description
+                        .as_deref()
+                        .map(|text| (text, TEXT_LIMIT)),
+                )
+            }))
+            .collect(),
             EventBody::ToolResult(result) => {
                 vec![(&result.call_id, TEXT_LIMIT), (&result.output, TEXT_LIMIT)]
             }
+            EventBody::ConsoleEnded(ended) => vec![(&ended.call_id, TEXT_LIMIT)],
             EventBody::Result(result) => result
                 .summary
                 .iter()

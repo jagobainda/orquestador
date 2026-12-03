@@ -1,15 +1,19 @@
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
-use orq_core::secrets::bounded_text;
 use orq_core::event::{
-    EventBody, INPUT_SUMMARY_LIMIT, Message, ResultOutcome, ResultScope, Speaker, Status,
+    Console, EventBody, INPUT_SUMMARY_LIMIT, Message, ResultOutcome, ResultScope, Speaker, Status,
     StatusState, TEXT_LIMIT, ToolResult, ToolUse, TurnResult,
 };
+use orq_core::secrets::bounded_text;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use crate::providers::{AdapterError, ObservedEvent, ObservedRun, ProviderIo, RecordPayload, SessionMetadata, TranscriptContext, TranscriptLocation, TranscriptRecord, TranscriptSource, content_text, json_lines, summary};
+use crate::providers::{
+    AdapterError, ObservedEvent, ObservedRun, ProviderIo, RecordPayload, SessionMetadata,
+    TranscriptContext, TranscriptLocation, TranscriptRecord, TranscriptSource, content_text,
+    json_lines, summary,
+};
 
 const STDOUT_LIMIT: u64 = 64 << 20;
 const LINE_LIMIT: u64 = 16 << 20;
@@ -134,11 +138,17 @@ fn turn(outcome: ResultOutcome, summary: &Value) -> EventBody {
     })
 }
 
-fn tool_use(call_id: &str, name: &str, input: &str) -> EventBody {
+fn tool_use(call_id: &str, name: &str, input: &str, is_command: bool) -> EventBody {
+    let input_summary = bounded_text(input, INPUT_SUMMARY_LIMIT);
     EventBody::ToolUse(ToolUse {
         call_id: bounded_text(call_id, TEXT_LIMIT),
         name: bounded_text(name, TEXT_LIMIT),
-        input_summary: bounded_text(input, INPUT_SUMMARY_LIMIT),
+        console: is_command.then(|| Console {
+            command: input_summary.clone(),
+            description: None,
+            background: false,
+        }),
+        input_summary,
     })
 }
 
@@ -219,7 +229,13 @@ fn item(entry: &Value, key: String) -> Bodies {
         return Vec::new();
     };
     let call_id = text(&item["id"]);
-    let mut bodies = vec![(key.clone(), tool_use(&call_id, &call.name, &call.input))];
+    let body = tool_use(
+        &call_id,
+        &call.name,
+        &call.input,
+        item["type"] == "command_execution",
+    );
+    let mut bodies = vec![(key.clone(), body)];
     if completed {
         bodies.push((
             format!("{key}:result"),
@@ -245,12 +261,18 @@ fn response_item(payload: &Value, key: String) -> Option<(String, EventBody)> {
                 .as_str()
                 .and_then(|arguments| serde_json::from_str(arguments).ok())
                 .unwrap_or_else(|| payload["arguments"].clone());
-            tool_use(call_id?, &text(&payload["name"]), &summary(&arguments))
+            tool_use(
+                call_id?,
+                &text(&payload["name"]),
+                &summary(&arguments),
+                false,
+            )
         }
         "custom_tool_call" => tool_use(
             call_id?,
             &text(&payload["name"]),
             &summary(&payload["input"]),
+            false,
         ),
         "function_call_output" | "custom_tool_call_output" => {
             tool_result(call_id?, &content_text(&payload["output"]), false)

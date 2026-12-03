@@ -71,7 +71,7 @@ fn case() -> Case {
             &base,
             format!("tool:{call}"),
             "tool_use",
-            json!({"callId": call, "name": "run_command", "inputSummary": "echo hola"}),
+            json!({"callId": call, "name": "run_command", "inputSummary": "echo hola", "console": null}),
         ),
         event(
             &base,

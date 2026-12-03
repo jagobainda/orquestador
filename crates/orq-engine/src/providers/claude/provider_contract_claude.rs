@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use orq_core::config::Integration;
-use orq_core::event::TEXT_LIMIT;
+use orq_core::event::{EventBody, TEXT_LIMIT};
 use serde_json::{Value, json};
 
 use super::transcript::{CORRELATION_LIMIT, project_slug};
@@ -501,7 +501,7 @@ fn normalize_worker_stream() {
         &contract::records("stdout", WORKER),
         &[
             json!({"id": uuid(30), "agentId": agent, "parentAgentId": "root", "role": "implementation", "model": "modelo-1", "effort": "high", "timestampSource": "received", "kind": "status", "content": {"state": "running", "detail": null}}),
-            json!({"id": format!("{}:0", uuid(31)), "timestamp": "2026-01-02T10:00:31Z", "timestampSource": "provider", "kind": "tool_use", "content": {"callId": "toolu_demo_worker_read", "name": "Read", "inputSummary": read}}),
+            json!({"id": format!("{}:0", uuid(31)), "timestamp": "2026-01-02T10:00:31Z", "timestampSource": "provider", "kind": "tool_use", "content": {"callId": "toolu_demo_worker_read", "name": "Read", "inputSummary": read, "console": null}}),
             event(
                 &format!("{}:0", uuid(32)),
                 &agent,
@@ -550,7 +550,7 @@ fn normalize_orchestrator_stream_attributes_forwarded_subagent_events() {
                 &block(3),
                 &root,
                 "tool_use",
-                json!({"callId": "toolu_demo_agent", "name": "Agent", "inputSummary": r#"{"description":"Lee el archivo de ejemplo","prompt":"Lee src/main.rs","subagent_type":"general-purpose","run_in_background":true,"effort":"high"}"#}),
+                json!({"callId": "toolu_demo_agent", "name": "Agent", "inputSummary": r#"{"description":"Lee el archivo de ejemplo","prompt":"Lee src/main.rs","subagent_type":"general-purpose","run_in_background":true,"effort":"high"}"#, "console": null}),
             ),
             child(
                 &uuid(4),
@@ -567,7 +567,7 @@ fn normalize_orchestrator_stream_attributes_forwarded_subagent_events() {
             child(
                 &block(7),
                 "tool_use",
-                json!({"callId": "toolu_demo_native_read", "name": "Read", "inputSummary": r"C:\proyectos\demo\src\main.rs"}),
+                json!({"callId": "toolu_demo_native_read", "name": "Read", "inputSummary": r"C:\proyectos\demo\src\main.rs", "console": null}),
                 json!("claude-demo"),
             ),
             child(
@@ -690,7 +690,7 @@ fn normalize_accepts_task_and_agent_tools_and_links_nested_children() {
                 &format!("{}:0", id(1)),
                 &root,
                 "tool_use",
-                json!({"callId": "call_task", "name": "Task", "inputSummary": r#"{"prompt":"x","description":"Hijo"}"#}),
+                json!({"callId": "call_task", "name": "Task", "inputSummary": r#"{"prompt":"x","description":"Hijo"}"#, "console": null}),
             ),
             event(
                 &format!("{}:0", id(2)),
@@ -704,7 +704,7 @@ fn normalize_accepts_task_and_agent_tools_and_links_nested_children() {
                 "task:hijo1",
                 &root,
                 "tool_use",
-                json!({"callId": "call_nieto", "name": "Agent", "inputSummary": "{}"}),
+                json!({"callId": "call_nieto", "name": "Agent", "inputSummary": "{}", "console": null}),
             ),
             linked(
                 id(4),
@@ -833,4 +833,69 @@ fn normalize_bounds_texts_secrets_and_correlation_state() {
             .unwrap();
     }
     assert_eq!(context.correlation.len(), CORRELATION_LIMIT);
+}
+
+#[test]
+fn closed_consoles_release_their_state_and_never_hide_later_subagents() {
+    let mut context = contract::transcript_context("claude");
+    let mut lines = Vec::new();
+    for index in 0..CORRELATION_LIMIT + 10 {
+        let (foreground, background, task) = (
+            format!("fg_{index}"),
+            format!("bg_{index}"),
+            format!("bash_{index}"),
+        );
+        lines.extend([
+            json!({"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": foreground, "name": "Bash", "input": {"command": "echo"}},
+                {"type": "tool_use", "id": background, "name": "Bash", "input": {"command": "sleep 1", "run_in_background": true}},
+            ]}}),
+            json!({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": foreground, "content": "ok"},
+                {"type": "tool_result", "tool_use_id": background, "content": "iniciado"},
+            ]}}),
+            json!({"type": "system", "subtype": "task_started", "task_id": task, "tool_use_id": background, "task_type": "local_bash"}),
+            json!({"type": "system", "subtype": "task_updated", "task_id": task, "patch": {"status": "completed"}}),
+            json!({"type": "system", "subtype": "task_notification", "task_id": task, "tool_use_id": background, "status": "completed", "duration_ms": 7}),
+        ]);
+    }
+    lines.extend([
+        json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "call_agent", "name": "Agent", "input": {}}]}}),
+        json!({"type": "system", "subtype": "task_started", "task_id": "hijo", "tool_use_id": "call_agent", "task_type": "local_agent"}),
+        json!({"type": "assistant", "agent_id": "hijo", "parent_tool_use_id": "call_agent", "message": {"content": [{"type": "tool_use", "id": "call_nieto", "name": "Agent", "input": {}}]}}),
+        json!({"type": "system", "subtype": "task_started", "task_id": "nieto", "tool_use_id": "call_nieto", "task_type": "local_agent"}),
+        json!({"type": "assistant", "agent_id": "nieto", "parent_tool_use_id": "call_nieto", "message": {"content": [{"type": "text", "text": "Hecho."}]}}),
+    ]);
+    let events: Vec<_> = lines
+        .iter()
+        .enumerate()
+        .flat_map(|(offset, line)| {
+            Adapter
+                .normalize(
+                    &contract::record("stdout", offset as u64, &line.to_string()),
+                    &mut context,
+                )
+                .unwrap()
+        })
+        .map(|item| item.event)
+        .collect();
+    let ended: Vec<_> = events
+        .iter()
+        .filter_map(|event| match &event.body {
+            EventBody::ConsoleEnded(ended) => Some(ended.duration_ms),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ended.len(), CORRELATION_LIMIT + 10);
+    assert!(ended.iter().all(|duration| *duration == Some(7)));
+    assert!(context.consoles.is_empty());
+    assert!(context.held.is_empty());
+    assert!(
+        events
+            .iter()
+            .all(|event| !event.agent_id.starts_with("task:bash_"))
+    );
+    let reply = events.last().unwrap();
+    assert_eq!(reply.agent_id, "task:nieto");
+    assert_eq!(reply.parent_agent_id.as_deref(), Some("task:hijo"));
 }

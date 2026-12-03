@@ -1,6 +1,6 @@
 use std::fs;
 
-use orq_core::event::TEXT_LIMIT;
+use orq_core::event::{ConsoleOutcome, EventBody, INPUT_SUMMARY_LIMIT, TEXT_LIMIT};
 use orq_core::projection::WorkerRole;
 use serde_json::{Value, json};
 
@@ -69,7 +69,7 @@ fn projection(root: &Value) -> Vec<Value> {
                 root,
                 block(3, 1),
                 "tool_use",
-                json!({"callId": "toolu_hijo", "name": "Agent", "inputSummary": r#"{"description":"Revisa el archivo","prompt":"Revisa src/main.rs a fondo"}"#}),
+                json!({"callId": "toolu_hijo", "name": "Agent", "inputSummary": r#"{"description":"Revisa el archivo","prompt":"Revisa src/main.rs a fondo"}"#, "console": null}),
             ),
             "2026-01-02T10:00:03Z",
         ),
@@ -90,7 +90,7 @@ fn projection(root: &Value) -> Vec<Value> {
                 &hijo(Some("claude-hijo")),
                 block(6, 0),
                 "tool_use",
-                json!({"callId": "toolu_nieto", "name": "Agent", "inputSummary": "Lee src/main.rs"}),
+                json!({"callId": "toolu_nieto", "name": "Agent", "inputSummary": "Lee src/main.rs", "console": null}),
             ),
             "2026-01-02T10:00:06Z",
         ),
@@ -105,7 +105,7 @@ fn projection(root: &Value) -> Vec<Value> {
                 &nieto(Some("claude-nieto")),
                 block(8, 0),
                 "tool_use",
-                json!({"callId": "toolu_read", "name": "Read", "inputSummary": "src/main.rs"}),
+                json!({"callId": "toolu_read", "name": "Read", "inputSummary": "src/main.rs", "console": null}),
             ),
             "2026-01-02T10:00:08Z",
         ),
@@ -245,4 +245,140 @@ fn claude_texts_and_tool_payloads_are_redacted_and_bounded() {
     );
     assert_eq!(observed.len(), 2);
     assert_bounded_and_redacted(&observed);
+}
+
+#[test]
+fn background_commands_close_once_under_the_original_agent() {
+    let adapter = case().adapter;
+    let lines = include_str!("fixtures/claude/background.jsonl");
+    let records: Vec<_> = lines
+        .lines()
+        .enumerate()
+        .map(|(index, line)| record("stdout", index as u64, line.as_bytes()))
+        .collect();
+    for (owner, role) in [
+        ("root", WorkerRole::Orchestrator),
+        (super::LAUNCH, WorkerRole::Implementation),
+    ] {
+        let mut context = context("claude", owner, role, "claude-demo");
+        let observed = normalize(adapter, &mut context, &records);
+        let ended: Vec<_> = observed
+            .iter()
+            .filter_map(|item| match &item.event.body {
+                EventBody::ConsoleEnded(ended) => Some((&item.event, ended)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ended.len(), 2);
+        let (root, root_end) = ended[0];
+        assert_eq!(root.agent_id, owner);
+        assert_eq!(root.timestamp.to_rfc3339(), "2026-01-02T10:00:03+00:00");
+        assert_eq!(root_end.call_id, "shell_root");
+        assert_eq!(root_end.outcome, ConsoleOutcome::Succeeded);
+        assert_eq!(root_end.duration_ms, Some(2000));
+        let (child, child_end) = ended[1];
+        assert_eq!(child.agent_id, "task:child1");
+        assert_eq!(child.parent_agent_id.as_deref(), Some(owner));
+        assert_eq!(child_end.call_id, "shell_child");
+        assert_eq!(child_end.outcome, ConsoleOutcome::Failed);
+        assert_eq!(child_end.exit_code, Some(2));
+        assert_eq!(child_end.duration_ms, Some(140));
+        assert!(
+            observed
+                .iter()
+                .all(|item| !item.event.agent_id.contains("task_shell"))
+        );
+        assert!(context.consoles.is_empty());
+        assert!(context.held.is_empty());
+    }
+}
+
+#[test]
+fn console_payloads_redact_secrets_and_bound_multibyte_commands() {
+    let case = case();
+    let secret = format!("sk-{}", "A".repeat(24));
+    let line = json!({
+        "type": "assistant", "message": {"content": [{
+            "type": "tool_use", "id": "shell", "name": "PowerShell",
+            "input": {"command": format!("{secret} {}", "é".repeat(INPUT_SUMMARY_LIMIT)), "description": secret}
+        }]}
+    });
+    let observed = normalize(
+        case.adapter,
+        &mut case.context.clone(),
+        &[record("stdout", 0, line.to_string().as_bytes())],
+    );
+    let EventBody::ToolUse(tool) = &observed[0].event.body else {
+        panic!("tool_use expected");
+    };
+    let console = tool.console.as_ref().unwrap();
+    assert!(console.command.starts_with("[redactado] "));
+    assert_eq!(console.command.len(), INPUT_SUMMARY_LIMIT);
+    assert_eq!(console.description.as_deref(), Some("[redactado]"));
+    assert!(!console.background);
+}
+
+#[test]
+fn only_background_local_bash_tasks_close_on_supported_terminal_states() {
+    let adapter = case().adapter;
+    for (background, task_type, subtype, details, expected) in [
+        (
+            true,
+            "local_bash",
+            "task_updated",
+            json!({"patch": {"status": "killed"}}),
+            Some(ConsoleOutcome::Canceled),
+        ),
+        (
+            true,
+            "local_bash",
+            "task_notification",
+            json!({"status": "stopped"}),
+            Some(ConsoleOutcome::Canceled),
+        ),
+        (
+            false,
+            "local_bash",
+            "task_notification",
+            json!({"status": "completed"}),
+            None,
+        ),
+        (
+            true,
+            "local_agent",
+            "task_updated",
+            json!({"patch": {"status": "completed"}}),
+            None,
+        ),
+        (
+            true,
+            "local_bash",
+            "task_updated",
+            json!({"patch": {"status": "unknown"}}),
+            None,
+        ),
+    ] {
+        let lines = [
+            json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "shell", "name": "Bash", "input": {"command": "echo hola", "run_in_background": background}}]}}),
+            json!({"type": "system", "subtype": "task_started", "task_type": task_type, "task_id": "job1", "tool_use_id": "shell"}),
+            with(
+                &details,
+                json!({"type": "system", "subtype": subtype, "task_id": "job1"}),
+            ),
+            json!({"type": "system", "subtype": "session_state_changed", "state": "idle"}),
+        ];
+        let records = lines
+            .iter()
+            .enumerate()
+            .map(|(index, line)| record("stdout", index as u64, line.to_string().as_bytes()))
+            .collect::<Vec<_>>();
+        let mut context = context("claude", "root", WorkerRole::Orchestrator, "claude-demo");
+        let ended = normalize(adapter, &mut context, &records)
+            .into_iter()
+            .find_map(|item| match item.event.body {
+                EventBody::ConsoleEnded(ended) => Some(ended.outcome),
+                _ => None,
+            });
+        assert_eq!(ended, expected, "{lines:?}");
+    }
 }

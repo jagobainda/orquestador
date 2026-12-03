@@ -1,15 +1,19 @@
 use std::path::{Path, PathBuf};
 
 use chrono::DateTime;
-use orq_core::python::python_truth;
-use orq_core::secrets::bounded_text;
 use orq_core::event::{
     EventBody, INPUT_SUMMARY_LIMIT, Message, ResultOutcome, ResultScope, Speaker, TEXT_LIMIT,
     ToolResult, ToolUse, TurnResult,
 };
+use orq_core::python::python_truth;
+use orq_core::secrets::bounded_text;
 use serde_json::{Map, Value, json};
 
-use crate::providers::{AdapterError, ObservedEvent, ObservedRun, ProviderIo, RecordPayload, SessionMetadata, TranscriptContext, TranscriptLocation, TranscriptRecord, TranscriptSource, content_text, json_lines, summary};
+use crate::providers::{
+    AdapterError, ObservedEvent, ObservedRun, ProviderIo, RecordPayload, SessionMetadata,
+    TranscriptContext, TranscriptLocation, TranscriptRecord, TranscriptSource, content_text,
+    json_lines, summary,
+};
 
 const STDOUT_LIMIT: u64 = 64 << 20;
 const WIRE_LIMIT: u64 = 64 << 20;
@@ -18,7 +22,10 @@ const SESSION_ID_CHARS: usize = 128;
 const INPUT_KEYS: [&str; 3] = ["inputOther", "inputCacheRead", "inputCacheCreation"];
 
 fn stdout_entries(run: &ObservedRun, io: &ProviderIo) -> Result<Vec<Value>, AdapterError> {
-    Ok(json_lines(&String::from_utf8_lossy(&io.files.read(&run.stdout, STDOUT_LIMIT)?)).collect())
+    Ok(json_lines(&String::from_utf8_lossy(
+        &io.files.read(&run.stdout, STDOUT_LIMIT)?,
+    ))
+    .collect())
 }
 
 fn resume_hint(entries: &[Value]) -> Option<String> {
@@ -69,7 +76,10 @@ fn wire_metadata(fields: &mut Map<String, Value>, wire: &[u8]) {
                 ] {
                     fields.insert(key.into(), entry[field].clone());
                 }
-                fields.insert("agents_md".into(), json!(python_truth(&entry["agentsMdPaths"])));
+                fields.insert(
+                    "agents_md".into(),
+                    json!(python_truth(&entry["agentsMdPaths"])),
+                );
             }
             Some("permission.set_mode") => {
                 fields.insert("modo_permisos".into(), entry["mode"].clone());
@@ -176,6 +186,7 @@ fn tool_use(call_id: &str, name: &Value, input: &Value) -> (String, EventBody) {
             call_id: bounded_text(call_id, TEXT_LIMIT),
             name: bounded_text(name.as_str().unwrap_or_default(), TEXT_LIMIT),
             input_summary: bounded_text(&summary(input), INPUT_SUMMARY_LIMIT),
+            console: None,
         }),
     )
 }
