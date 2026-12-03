@@ -1057,7 +1057,9 @@ fn handoff_write_failure_warns_once_without_changing_meta() {
 #[test]
 fn provider_resources_are_materialized_byte_identical() {
     let case = Case::new();
-    let relative = Path::new("0.1.0").join("kimi").join("kimi-revisor.md");
+    let relative = Path::new(env!("CARGO_PKG_VERSION"))
+        .join("kimi")
+        .join("kimi-revisor.md");
     let path = case.root.resources().join(&relative);
     let adapter = TestAdapter {
         resource: Some(relative),

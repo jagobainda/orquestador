@@ -49,7 +49,7 @@ Run from the repository root in PowerShell. Install and lock dependencies in pha
 | Tauri smoke | `npm --prefix e2e run test:desktop` |
 | Installer smoke | `npm --prefix e2e run test:installer` |
 | Skill smoke | `npm --prefix e2e run test:skill` |
-| Unsigned setup | `.\scripts\build-release.ps1 -Version 0.1.0 -Installer` |
+| Unsigned setup | `.\scripts\build-release.ps1 -Version 0.9.1 -Installer` |
 
 The differential suite requires Python and `ORQ_PYTHON_SKILL_DIR` pointing to a read-only copy of the authoritative Claude skill. It supplies explicit temporary configuration, database and fixture paths. See the [parity contract](.agents/contracts/orq-cli.md#verification) for normalization rules.
 
