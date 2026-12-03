@@ -26,7 +26,8 @@ function saveFile(blob: Blob, name: string) {
 }
 
 export function DataPanel() {
-  const { activeRun, refreshActiveRun, notifyError, dataChanged } = useApp();
+  const { activeRuns, refreshActiveRuns, notifyError, dataChanged } = useApp();
+  const runsActive = activeRuns.length > 0;
   const [flow, dispatch] = useReducer(importReducer, initialImport);
   const [exporting, setExporting] = useState(false);
   const exportFailure = useFailure();
@@ -47,7 +48,7 @@ export function DataPanel() {
     notifyError(error);
     dispatch({ type: "failed", error });
     if (isApiError(error, "host_busy")) {
-      refreshActiveRun();
+      refreshActiveRuns();
     }
   };
 
@@ -106,10 +107,10 @@ export function DataPanel() {
         Primero se revisa el archivo y, al confirmar, se guarda una copia de
         seguridad de los datos actuales.
       </p>
-      {activeRun !== null && (
+      {runsActive && (
         <p role="status" className={`mt-3 ${alertClass}`}>
-          Hay una ejecución activa: puedes revisar un archivo, pero no
-          importarlo hasta que termine.
+          Hay ejecuciones activas: puedes revisar un archivo, pero no importarlo
+          hasta que terminen.
         </p>
       )}
       <div className="mt-3 flex flex-col gap-2">
@@ -133,7 +134,7 @@ export function DataPanel() {
       </div>
       <ImportStatus
         flow={flow}
-        blocked={activeRun !== null}
+        blocked={runsActive}
         onConfirm={commit}
         onCancel={() => dispatch({ type: "canceled" })}
       />

@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest";
 import type { Event, EventBody, Provider, Worker } from "../../api/types";
 import { AppContext } from "../../app/AppContext";
 import { appContextStub } from "../../app/appContextStub";
-import { initialAppState, type RunProjection } from "../../app/runState";
-import { ViewerPanel } from "./ViewerPanel";
+import type { RunProjection } from "../../app/runState";
+import { RunTree } from "./RunTree";
 import { WorkerView } from "./WorkerView";
 
 const RUN_ID = "11111111-1111-4111-8111-111111111111";
@@ -112,63 +112,80 @@ const transcript = [
   }),
 ];
 
-const renderPanel = (
-  projectionWorkers: Worker[] | null,
+const consoleCall = event("c1", "task:a", {
+  kind: "tool_use",
+  content: {
+    callId: "call_2",
+    name: "Bash",
+    inputSummary: "npm test",
+    console: { command: "npm test", description: "Pruebas", background: false },
+  },
+});
+
+const renderTree = (
+  projectionWorkers: Worker[],
   providers: Provider[] = [],
+  extra: Event[] = [],
 ) => {
-  const projection: RunProjection | null =
-    projectionWorkers === null
-      ? null
-      : {
-          run: {
-            id: RUN_ID,
-            projectId: "44444444-4444-4444-8444-444444444444",
-            state: "running",
-            startedAt: "2026-12-02T18:00:00Z",
-            endedAt: null,
-            hostSessionId: null,
-            resumeCommand: null,
-          },
-          workers: projectionWorkers,
-          transcript,
-          interactions: [],
-          closedInteractions: {},
-          snapshotCursor: 0,
-          lastSeq: 0,
-        };
+  const projection: RunProjection = {
+    run: {
+      id: RUN_ID,
+      projectId: "44444444-4444-4444-8444-444444444444",
+      state: "running",
+      startedAt: "2026-12-02T18:00:00Z",
+      endedAt: null,
+      hostSessionId: null,
+      resumeCommand: null,
+    },
+    workers: projectionWorkers,
+    transcript: [...transcript, ...extra],
+    interactions: [],
+    closedInteractions: {},
+    snapshotCursor: 0,
+    lastSeq: 0,
+  };
   return renderToStaticMarkup(
-    <AppContext
-      value={appContextStub({
-        state: {
-          ...initialAppState,
-          activeRunId: RUN_ID,
-          activeRun: projection,
-        },
-        providers: { providers, etag: "" },
-      })}
-    >
-      <ViewerPanel />
+    <AppContext value={appContextStub({ providers: { providers, etag: "" } })}>
+      <RunTree projection={projection} visible />
     </AppContext>,
   );
 };
 
-describe("ViewerPanel", () => {
-  it("renders the worker tree with the orchestrator selected", () => {
-    const html = renderPanel(workers);
-    expect(html).toContain('role="tree"');
+describe("RunTree", () => {
+  it("renders the run as a tree with the orchestrator at the top", () => {
+    const html = renderTree(workers);
+    expect(html).toContain('role="tree" aria-label="Árbol de subagentes"');
     expect(html.match(/role="treeitem"/g)).toHaveLength(3);
+    expect(html.match(/role="group"/g)).toHaveLength(2);
     expect(html.match(/aria-selected="true"/g)).toHaveLength(1);
-    expect(html).toMatch(/aria-level="1"[^>]*aria-selected="true"/);
+    expect(html).toMatch(
+      /data-node-id="root" aria-level="1"[^>]*aria-selected="true"/,
+    );
     expect(html).toMatch(/aria-level="3"/);
     expect(html.match(/aria-expanded="true"/g)).toHaveLength(2);
-    expect(html.match(/tabindex="0"/g)).toHaveLength(2);
+    expect(html).toContain("Orquestador");
+    expect(html).toContain("En curso");
     expect(html).toContain("Exploración");
     expect(html).toContain("example · model-1 · high");
     expect(html).toContain("Fallido");
-    expect(html).toContain("3 min 05 s");
-    expect(html).toContain("Hola <strong>raíz</strong>");
-    expect(html).not.toContain("Reviso");
+    expect(html).toContain("03:05");
+    expect(html).toContain("Transcripción: Exploración");
+    expect(html).toContain("Transcripción: Implementación");
+    expect(html).toContain("Reviso <em>datos</em>");
+    expect(html).not.toContain("raíz");
     expect(html).not.toMatch(INPUT_CONTROLS);
+  });
+
+  it("shows console actions as branches of their agent, unknown once it ended", () => {
+    const html = renderTree(workers, [], [consoleCall]);
+    expect(html.match(/role="treeitem"/g)).toHaveLength(4);
+    expect(html).toMatch(
+      /data-node-id="task:a call_2" aria-level="3" aria-posinset="1" aria-setsize="1"[^>]*>.*Consola.*Pruebas.*Desconocido/,
+    );
+    expect(html).toMatch(
+      /data-node-id="launch:b" aria-level="3" aria-posinset="1" aria-setsize="1"/,
+    );
+    expect(html).toContain('title="npm test"');
   });
 
   it("marks each worker with the color of its known provider", () => {
@@ -184,24 +201,22 @@ describe("ViewerPanel", () => {
       quotas: [],
     };
     expect(
-      renderPanel(workers, [example]).match(/data-testid="provider-marker"/g),
+      renderTree(workers, [example]).match(/data-testid="provider-marker"/g),
     ).toHaveLength(3);
-    expect(renderPanel(workers)).not.toContain("provider-marker");
+    expect(renderTree(workers)).not.toContain("provider-marker");
   });
 
-  it("shows empty states", () => {
-    expect(renderPanel(null)).toContain(
-      "Abre una ejecución para ver a sus trabajadores.",
-    );
-    expect(renderPanel([])).toContain(
-      "Aún no hay trabajadores en esta ejecución.",
-    );
+  it("keeps the orchestrator node and an empty state without subagents", () => {
+    const html = renderTree([]);
+    expect(html.match(/role="treeitem"/g)).toHaveLength(1);
+    expect(html).toContain("Orquestador");
+    expect(html).toContain("Aún no hay subagentes en esta ejecución.");
   });
 });
 
 describe("WorkerView", () => {
   const html = renderToStaticMarkup(
-    <WorkerView worker={explorer} transcript={transcript} now={0} />,
+    <WorkerView worker={explorer} transcript={transcript} />,
   );
 
   it("renders the worker facts and its read-only transcript", () => {

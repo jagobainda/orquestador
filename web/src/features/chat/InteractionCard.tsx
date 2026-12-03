@@ -23,6 +23,7 @@ import {
   buttonClass,
   choiceClass,
   fieldClass,
+  focusRing,
   useFailure,
 } from "./ui";
 
@@ -69,7 +70,9 @@ export function InteractionCard({ runId, card, onAnswered }: CardProps) {
   return (
     <article
       aria-labelledby={titleId}
-      className={`flex flex-col gap-4 rounded-card bg-surface p-6 ${open ? "shadow-raised" : "inset-shadow-control"}`}
+      data-interaction-id={interaction.id}
+      tabIndex={-1}
+      className={`flex flex-col gap-4 rounded-card bg-surface p-6 ${open ? "shadow-raised" : "inset-shadow-control"} ${focusRing}`}
     >
       <header className="flex flex-wrap items-center justify-between gap-2">
         <h3 id={titleId} className="font-semibold">

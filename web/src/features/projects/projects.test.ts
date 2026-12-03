@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import type { Project } from "../../api/types";
-import { pendingLabel, withRecent } from "./projects";
+import type { Project, Run } from "../../api/types";
+import type { RunEntry } from "../../app/runState";
+import { livePending, pendingLabel, withRecent } from "./projects";
 
 const project = (id: string): Project => ({
   id,
@@ -28,7 +29,44 @@ describe("withRecent", () => {
 
 describe("pendingLabel", () => {
   it("uses singular and plural forms", () => {
-    expect(pendingLabel(1)).toBe("1 solicitud pendiente");
-    expect(pendingLabel(3)).toBe("3 solicitudes pendientes");
+    expect(pendingLabel(1)).toBe("1 pendiente");
+    expect(pendingLabel(3)).toBe("3 pendientes");
+  });
+});
+
+describe("livePending", () => {
+  const entry = (state: Run["state"], pending: number): RunEntry => ({
+    runId: "r",
+    connection: "open",
+    projection: {
+      run: {
+        id: "r",
+        projectId: "p",
+        state,
+        startedAt: "2026-12-02T18:00:00Z",
+        endedAt: null,
+        hostSessionId: null,
+        resumeCommand: null,
+      },
+      workers: [],
+      transcript: [],
+      interactions: Array.from({ length: pending }, (_, index) => ({
+        id: `i-${index}`,
+        kind: "question" as const,
+      })),
+      closedInteractions: {},
+      snapshotCursor: 0,
+      lastSeq: 0,
+    },
+  });
+
+  it("counts pending requests only for live runs", () => {
+    expect(livePending(entry("awaiting_input", 2))).toBe(2);
+    expect(livePending(entry("running", 0))).toBe(0);
+    expect(livePending(entry("completed", 0))).toBeNull();
+    expect(
+      livePending({ runId: "r", connection: "connecting", projection: null }),
+    ).toBeNull();
+    expect(livePending(undefined)).toBeNull();
   });
 });

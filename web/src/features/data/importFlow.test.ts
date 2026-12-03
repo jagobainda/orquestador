@@ -82,7 +82,7 @@ describe("importReducer", () => {
       { type: "failed", error: new ApiError(409, "host_busy", "Ocupado.") },
     );
     expect(flow.step).toBe("ready");
-    expect(errorOf(flow)).toContain("Hay una ejecución activa");
+    expect(errorOf(flow)).toContain("Hay ejecuciones activas");
     expect(run(...ready(), { type: "confirmed" }).step).toBe("committing");
   });
 

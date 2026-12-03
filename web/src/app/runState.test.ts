@@ -16,6 +16,7 @@ import {
   isRunLive,
   projectRun,
   unresolvedInteractionIds,
+  visibleRun,
   workerTree,
   type AppState,
 } from "./runState";
@@ -268,37 +269,52 @@ describe("workerTree", () => {
 });
 
 describe("appReducer", () => {
+  const OTHER_PROJECT = "55555555-5555-4555-8555-555555555555";
+  const OTHER_RUN = "66666666-6666-4666-8666-666666666666";
   const opened: AppState = appReducer(
     appReducer(initialAppState, { type: "project.selected", project: PROJECT }),
-    { type: "run.opened", runId: RUN_ID },
+    { type: "run.opened", projectId: PROJECT.id, runId: RUN_ID },
   );
   const loaded = appReducer(opened, {
     type: "run.loaded",
     projection: projectRun(snapshot(), []),
   });
+  const both = appReducer(
+    appReducer(loaded, {
+      type: "run.opened",
+      projectId: OTHER_PROJECT,
+      runId: OTHER_RUN,
+    }),
+    {
+      type: "run.loaded",
+      projection: projectRun(
+        snapshot({ run: { ...run(), id: OTHER_RUN } }),
+        [],
+      ),
+    },
+  );
 
-  it("loads only the run that is open", () => {
-    expect(loaded.activeRun?.run.id).toBe(RUN_ID);
+  it("loads only runs that are open", () => {
+    expect(visibleRun(loaded)?.projection?.run.id).toBe(RUN_ID);
     const other = appReducer(opened, {
       type: "run.loaded",
       projection: projectRun(snapshot({ run: { ...run(), id: "otra" } }), []),
     });
-    expect(other.activeRun).toBeNull();
+    expect(other).toBe(opened);
   });
 
-  it("applies frames only to the active run", () => {
+  it("keeps one run per project and applies frames by run", () => {
     const frame = transcript(1, message("m-1", "uno"));
+    const next = appReducer(both, {
+      type: "run.frames",
+      runId: OTHER_RUN,
+      frames: [frame],
+    });
+    expect(next.runs[OTHER_PROJECT]?.projection?.transcript).toHaveLength(1);
+    expect(next.runs[PROJECT.id]).toBe(both.runs[PROJECT.id]);
     expect(
-      appReducer(loaded, { type: "run.frames", runId: RUN_ID, frames: [frame] })
-        .activeRun?.transcript,
-    ).toHaveLength(1);
-    expect(
-      appReducer(loaded, {
-        type: "run.frames",
-        runId: "otra",
-        frames: [frame],
-      }),
-    ).toBe(loaded);
+      appReducer(both, { type: "run.frames", runId: "otra", frames: [frame] }),
+    ).toBe(both);
   });
 
   it("fills interaction references from a later snapshot", () => {
@@ -318,39 +334,89 @@ describe("appReducer", () => {
       runId: RUN_ID,
       interactions: [permission("p-1")],
     });
-    expect(resolved.activeRun?.interactions).toEqual([permission("p-1")]);
-    expect(unresolvedInteractionIds(resolved.activeRun)).toEqual([]);
+    const projection = visibleRun(resolved)?.projection ?? null;
+    expect(projection?.interactions).toEqual([permission("p-1")]);
+    expect(unresolvedInteractionIds(projection)).toEqual([]);
   });
 
-  it("clears the run when another project is selected", () => {
-    const same = appReducer(loaded, {
+  it("keeps every run when another project is selected", () => {
+    const switched = appReducer(both, {
       type: "project.selected",
-      project: PROJECT,
+      project: { ...PROJECT, id: OTHER_PROJECT },
     });
-    expect(same.activeRun).not.toBeNull();
-    const switched = appReducer(loaded, {
-      type: "project.selected",
-      project: { ...PROJECT, id: "otro" },
-    });
-    expect(switched.activeRunId).toBeNull();
-    expect(switched.activeRun).toBeNull();
-  });
-
-  it("keeps the loaded run when it is reopened and resets it for another run", () => {
-    expect(appReducer(loaded, { type: "run.opened", runId: RUN_ID })).toBe(
-      loaded,
-    );
+    expect(visibleRun(switched)?.runId).toBe(OTHER_RUN);
+    expect(switched.runs).toBe(both.runs);
     expect(
-      appReducer(loaded, { type: "run.opened", runId: "otra" }).activeRun,
+      visibleRun(
+        appReducer(switched, { type: "project.selected", project: null }),
+      ),
     ).toBeNull();
   });
 
-  it("tracks connection status and authentication loss", () => {
+  it("keeps the loaded run when it is reopened and resets it for another run", () => {
+    expect(
+      appReducer(loaded, {
+        type: "run.opened",
+        projectId: PROJECT.id,
+        runId: RUN_ID,
+      }),
+    ).toBe(loaded);
+    expect(
+      visibleRun(
+        appReducer(loaded, {
+          type: "run.opened",
+          projectId: PROJECT.id,
+          runId: "otra",
+        }),
+      ),
+    ).toEqual({ runId: "otra", projection: null, connection: "connecting" });
+  });
+
+  it("restores active runs without touching runs already open", () => {
+    const restored = appReducer(loaded, {
+      type: "runs.restored",
+      activeRuns: [
+        {
+          runId: RUN_ID,
+          projectId: PROJECT.id,
+          state: "running",
+          pendingInteractions: 0,
+        },
+        {
+          runId: OTHER_RUN,
+          projectId: OTHER_PROJECT,
+          state: "awaiting_input",
+          pendingInteractions: 1,
+        },
+      ],
+    });
+    expect(restored.runs[PROJECT.id]).toBe(loaded.runs[PROJECT.id]);
+    expect(restored.runs[OTHER_PROJECT]?.runId).toBe(OTHER_RUN);
+    expect(appReducer(loaded, { type: "runs.restored", activeRuns: [] })).toBe(
+      loaded,
+    );
+  });
+
+  it("closes the run of one project only", () => {
+    const closed = appReducer(both, {
+      type: "run.closed",
+      projectId: PROJECT.id,
+    });
+    expect(closed.runs[PROJECT.id]).toBeUndefined();
+    expect(closed.runs[OTHER_PROJECT]).toBe(both.runs[OTHER_PROJECT]);
+  });
+
+  it("tracks connection status by run and authentication loss", () => {
     const state = appReducer(
-      appReducer(loaded, { type: "connection.changed", status: "open" }),
+      appReducer(both, {
+        type: "connection.changed",
+        runId: OTHER_RUN,
+        status: "open",
+      }),
       { type: "auth.lost" },
     );
-    expect(state.connection).toBe("open");
+    expect(state.runs[OTHER_PROJECT]?.connection).toBe("open");
+    expect(state.runs[PROJECT.id]?.connection).toBe("connecting");
     expect(state.authLost).toBe(true);
   });
 });

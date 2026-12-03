@@ -158,6 +158,30 @@ describe("api", () => {
     });
   });
 
+  it("starts a run with the chosen orchestrator model", async () => {
+    const fetchMock = stubFetch(() =>
+      Response.json({ run: { id: "r-1" } }, { status: 201 }),
+    );
+    await api.startRun({ projectId: "p-1", prompt: "Hola", model: "m-1" });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("/api/v1/runs");
+    expect(init?.body).toBe(
+      JSON.stringify({ projectId: "p-1", prompt: "Hola", model: "m-1" }),
+    );
+  });
+
+  it("lists active runs and orchestrator models", async () => {
+    const fetchMock = stubFetch(() =>
+      Response.json({ activeRuns: [], models: [], defaultModel: null }),
+    );
+    await api.activeRuns();
+    await api.orchestratorModels();
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      "/api/v1/active-runs",
+      "/api/v1/orchestrator-models",
+    ]);
+  });
+
   it("requests event pages with cursor and limit", async () => {
     const fetchMock = stubFetch(() =>
       Response.json({ events: [], next: 7, hasMore: false }),

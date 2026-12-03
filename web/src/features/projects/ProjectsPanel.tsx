@@ -4,7 +4,7 @@ import { api } from "../../api/client";
 import type { Project } from "../../api/types";
 import { useApp } from "../../app/AppContext";
 import { alertClass, buttonClass, fieldClass, useFailure } from "../chat/ui";
-import { withRecent } from "./projects";
+import { livePending, pendingLabel, withRecent } from "./projects";
 
 export function ProjectsPanel() {
   const { state, selectProject, notifyError } = useApp();
@@ -99,6 +99,7 @@ export function ProjectsPanel() {
           <ul className="mt-3 flex flex-col gap-3">
             {projects.map((project) => {
               const current = project.id === state.activeProject?.id;
+              const pending = livePending(state.runs[project.id]);
               return (
                 <li key={project.id}>
                   <button
@@ -109,11 +110,13 @@ export function ProjectsPanel() {
                     onClick={() => open(() => api.openProject(project.path))}
                   >
                     <span className="font-mono break-all">{project.path}</span>
-                    {current && (
-                      <span className="text-sm font-semibold text-accent-strong">
-                        Abierto
-                      </span>
-                    )}
+                    <span className="flex flex-wrap gap-2 text-sm font-semibold text-accent-strong">
+                      {current && <span>Abierto</span>}
+                      {pending !== null && <span>En curso</span>}
+                      {pending !== null && pending > 0 && (
+                        <span>{pendingLabel(pending)}</span>
+                      )}
+                    </span>
                   </button>
                 </li>
               );

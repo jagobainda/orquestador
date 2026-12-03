@@ -27,7 +27,7 @@ const IMPORT_ERRORS: Partial<Record<ErrorCode, string>> = {
   import_stale:
     "La vista previa ha caducado o los datos han cambiado desde entonces. Elige de nuevo el archivo.",
   host_busy:
-    "Hay una ejecución activa. Espera a que termine o detenla antes de importar.",
+    "Hay ejecuciones activas. Espera a que terminen o detenlas antes de importar.",
   body_too_large: "El archivo supera el tamaño máximo de 100 MiB.",
 };
 

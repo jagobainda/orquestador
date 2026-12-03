@@ -1,5 +1,6 @@
 import { sequenceStep, type SocketStatus } from "../api/runSocket";
 import type {
+  ActiveRun,
   Event,
   Frame,
   Interaction,
@@ -33,17 +34,23 @@ export interface WorkerNode {
   children: WorkerNode[];
 }
 
+export interface RunEntry {
+  runId: string;
+  projection: RunProjection | null;
+  connection: SocketStatus;
+}
+
 export interface AppState {
   activeProject: Project | null;
-  activeRunId: string | null;
-  activeRun: RunProjection | null;
-  connection: SocketStatus;
+  runs: Partial<Record<string, RunEntry>>;
   authLost: boolean;
 }
 
 export type AppAction =
   | { type: "project.selected"; project: Project | null }
-  | { type: "run.opened"; runId: string | null }
+  | { type: "run.opened"; projectId: string; runId: string }
+  | { type: "run.closed"; projectId: string }
+  | { type: "runs.restored"; activeRuns: ActiveRun[] }
   | { type: "run.loaded"; projection: RunProjection }
   | { type: "run.frames"; runId: string; frames: Frame[] }
   | {
@@ -51,14 +58,12 @@ export type AppAction =
       runId: string;
       interactions: Interaction[];
     }
-  | { type: "connection.changed"; status: SocketStatus }
+  | { type: "connection.changed"; runId: string; status: SocketStatus }
   | { type: "auth.lost" };
 
 export const initialAppState: AppState = {
   activeProject: null,
-  activeRunId: null,
-  activeRun: null,
-  connection: "closed",
+  runs: {},
   authLost: false,
 };
 
@@ -206,45 +211,83 @@ function resolveInteractions(
   };
 }
 
-function updateActiveRun(
+export function visibleRun(state: AppState): RunEntry | null {
+  return state.activeProject === null
+    ? null
+    : (state.runs[state.activeProject.id] ?? null);
+}
+
+function openRun(state: AppState, projectId: string, runId: string): AppState {
+  return state.runs[projectId]?.runId === runId
+    ? state
+    : {
+        ...state,
+        runs: {
+          ...state.runs,
+          [projectId]: { runId, projection: null, connection: "connecting" },
+        },
+      };
+}
+
+function updateRun(
+  state: AppState,
+  runId: string,
+  update: (entry: RunEntry) => RunEntry,
+): AppState {
+  for (const [projectId, entry] of Object.entries(state.runs)) {
+    if (entry?.runId === runId) {
+      return { ...state, runs: { ...state.runs, [projectId]: update(entry) } };
+    }
+  }
+  return state;
+}
+
+function updateProjection(
   state: AppState,
   runId: string,
   update: (projection: RunProjection) => RunProjection,
 ): AppState {
-  return state.activeRun !== null && state.activeRunId === runId
-    ? { ...state, activeRun: update(state.activeRun) }
-    : state;
+  return updateRun(state, runId, (entry) =>
+    entry.projection === null
+      ? entry
+      : { ...entry, projection: update(entry.projection) },
+  );
 }
 
 export function appReducer(state: AppState, action: AppAction): AppState {
   switch (action.type) {
     case "project.selected":
-      return action.project?.id === state.activeProject?.id
-        ? { ...state, activeProject: action.project }
-        : {
-            ...state,
-            activeProject: action.project,
-            activeRunId: null,
-            activeRun: null,
-          };
+      return { ...state, activeProject: action.project };
     case "run.opened":
-      return action.runId === state.activeRunId
-        ? state
-        : { ...state, activeRunId: action.runId, activeRun: null };
+      return openRun(state, action.projectId, action.runId);
+    case "run.closed": {
+      const runs = { ...state.runs };
+      delete runs[action.projectId];
+      return { ...state, runs };
+    }
+    case "runs.restored":
+      return action.activeRuns.reduce(
+        (next, active) => openRun(next, active.projectId, active.runId),
+        state,
+      );
     case "run.loaded":
-      return action.projection.run.id === state.activeRunId
-        ? { ...state, activeRun: action.projection }
-        : state;
+      return updateRun(state, action.projection.run.id, (entry) => ({
+        ...entry,
+        projection: action.projection,
+      }));
     case "run.frames":
-      return updateActiveRun(state, action.runId, (projection) =>
+      return updateProjection(state, action.runId, (projection) =>
         applyFrames(projection, action.frames),
       );
     case "interactions.resolved":
-      return updateActiveRun(state, action.runId, (projection) =>
+      return updateProjection(state, action.runId, (projection) =>
         resolveInteractions(projection, action.interactions),
       );
     case "connection.changed":
-      return { ...state, connection: action.status };
+      return updateRun(state, action.runId, (entry) => ({
+        ...entry,
+        connection: action.status,
+      }));
     case "auth.lost":
       return { ...state, authLost: true };
   }

@@ -11,12 +11,12 @@ export interface ProviderList {
 export interface AppContextValue {
   state: AppState;
   providers: ProviderList | null;
-  activeRun: ActiveRun | null;
+  activeRuns: ActiveRun[];
   dataRevision: number;
   selectProject(project: Project | null): void;
-  openRun(runId: string | null): void;
-  openActiveRun(): Promise<void>;
-  refreshActiveRun(): void;
+  openRun(projectId: string, runId: string): void;
+  closeRun(projectId: string): void;
+  refreshActiveRuns(): void;
   reloadProviders(): Promise<void>;
   dataChanged(): void;
   notifyError(error: unknown): void;

@@ -1,13 +1,11 @@
 import { useState } from "react";
 
 import type { Interaction } from "../../api/types";
-import { useApp } from "../../app/AppContext";
 import {
   isInteractionRef,
   type PendingInteraction,
   type RunProjection,
 } from "../../app/runState";
-import { RunControls } from "../projects/RunControls";
 import { Composer } from "./Composer";
 import {
   acceptsInput,
@@ -18,7 +16,7 @@ import {
 } from "./conversation";
 import { InteractionCard } from "./InteractionCard";
 import { Markdown } from "./Markdown";
-import { cardClass, logClass, rowClass } from "./ui";
+import { logClass, rowClass } from "./ui";
 
 const SPEAKER_LABELS: Record<
   OrchestratorMessage["content"]["speaker"],
@@ -29,44 +27,17 @@ const SPEAKER_LABELS: Record<
   system: "Sistema",
 };
 
-export function ChatPanel() {
-  const { state } = useApp();
-  const projection = state.activeRun;
-
-  return (
-    <section
-      aria-labelledby="chat-title"
-      className={`flex flex-col gap-6 lg:min-h-0 lg:overflow-y-auto ${cardClass}`}
-    >
-      <h2 id="chat-title" className="text-lg font-semibold">
-        Conversación con el orquestador
-      </h2>
-      {state.activeProject !== null && (
-        <RunControls project={state.activeProject} />
-      )}
-      {projection === null ? (
-        <p className="text-muted">
-          Abre un proyecto e inicia una ejecución para conversar con el
-          orquestador.
-        </p>
-      ) : (
-        <Conversation key={projection.run.id} projection={projection} />
-      )}
-    </section>
-  );
-}
-
-function Conversation({ projection }: { projection: RunProjection }) {
+export function ChatPanel({ projection }: { projection: RunProjection }) {
   const { run, transcript, interactions, closedInteractions } = projection;
   const messages = orchestratorMessages(transcript);
 
   return (
-    <div className="flex flex-col gap-6 lg:flex-1">
+    <div className="flex flex-col gap-6">
       <div
         role="log"
         aria-label="Mensajes de la conversación"
         tabIndex={0}
-        className={`max-h-[60vh] lg:max-h-none lg:min-h-48 lg:flex-1 ${logClass}`}
+        className={`max-h-[50vh] min-h-32 ${logClass}`}
       >
         {messages.length === 0 ? (
           <p className="text-muted">Aún no hay mensajes.</p>

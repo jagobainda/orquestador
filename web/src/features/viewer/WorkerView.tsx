@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { Fragment, useLayoutEffect, useRef, type ReactNode } from "react";
 
 import type { Event, Worker } from "../../api/types";
 import { Markdown } from "../chat/Markdown";
@@ -10,14 +10,7 @@ import {
   type ToolItem,
   type TranscriptItem,
 } from "./transcript";
-import {
-  formatDuration,
-  modelLine,
-  outcomeLabel,
-  roleLabel,
-  STATE_LABELS,
-  workerDuration,
-} from "./workers";
+import { outcomeLabel, roleLabel, STATE_LABELS } from "./workers";
 
 type Speaker = Extract<Event, { kind: "message" }>["content"]["speaker"];
 
@@ -47,53 +40,29 @@ function useFollowBottom(content: unknown) {
   return { ref, onScroll };
 }
 
-interface WorkerViewProps {
+export function WorkerView({
+  worker,
+  transcript,
+}: {
   worker: Worker;
   transcript: Event[];
-  now: number;
-}
-
-export function WorkerView({ worker, transcript, now }: WorkerViewProps) {
+}) {
   const items = agentTranscript(transcript, worker.id);
   const { ref, onScroll } = useFollowBottom(transcript);
-  const duration = workerDuration(worker, now);
-  const title = roleLabel(worker.role);
+  const facts = workerFacts(worker);
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <h3 className="font-semibold">
-        {title}{" "}
-        <span className="font-mono text-sm font-normal break-all text-muted">
-          {worker.id}
-        </span>
-      </h3>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
-        <Fact label="Estado">
-          <span className={alertClass}>{STATE_LABELS[worker.state]}</span>
-        </Fact>
-        <Fact label="Proveedor">{modelLine(worker)}</Fact>
-        {worker.phase !== null && <Fact label="Fase">{worker.phase}</Fact>}
-        {duration !== null && (
-          <Fact label="Duración">{formatDuration(duration)}</Fact>
-        )}
-        {worker.exitCode !== null && (
-          <Fact label="Código de salida">{worker.exitCode}</Fact>
-        )}
-        {worker.selectionReason !== null && (
-          <Fact label="Motivo de selección">{worker.selectionReason}</Fact>
-        )}
-        {worker.assignedFiles.length > 0 && (
-          <Fact label="Archivos asignados">
-            <ul>
-              {worker.assignedFiles.map((file) => (
-                <li key={file} className="font-mono text-sm break-all">
-                  {file}
-                </li>
-              ))}
-            </ul>
-          </Fact>
-        )}
-      </dl>
+      {facts.length > 0 && (
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+          {facts.map(([label, value]) => (
+            <Fragment key={label}>
+              <dt className="text-muted">{label}</dt>
+              <dd className="min-w-0 break-words">{value}</dd>
+            </Fragment>
+          ))}
+        </dl>
+      )}
       {worker.report !== null && (
         <details className={`px-4 py-3 ${rowClass}`}>
           <summary className={`cursor-pointer font-semibold ${focusRing}`}>
@@ -105,10 +74,10 @@ export function WorkerView({ worker, transcript, now }: WorkerViewProps) {
       <div
         ref={ref}
         role="log"
-        aria-label={`Transcripción: ${title}`}
+        aria-label={`Transcripción: ${roleLabel(worker.role)}`}
         tabIndex={0}
         onScroll={onScroll}
-        className={`max-h-[60vh] ${logClass}`}
+        className={`max-h-[50vh] ${logClass}`}
       >
         {items.length === 0 ? (
           <p className="text-muted">Aún no hay actividad de este trabajador.</p>
@@ -126,13 +95,24 @@ export function WorkerView({ worker, transcript, now }: WorkerViewProps) {
   );
 }
 
-function Fact({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <>
-      <dt className="text-muted">{label}</dt>
-      <dd className="min-w-0 break-words">{children}</dd>
-    </>
-  );
+function workerFacts(worker: Worker): [string, ReactNode][] {
+  const files =
+    worker.assignedFiles.length === 0 ? null : (
+      <ul>
+        {worker.assignedFiles.map((file) => (
+          <li key={file} className="font-mono text-sm break-all">
+            {file}
+          </li>
+        ))}
+      </ul>
+    );
+  const facts: [string, ReactNode][] = [
+    ["Fase", worker.phase],
+    ["Código de salida", worker.exitCode],
+    ["Motivo de selección", worker.selectionReason],
+    ["Archivos asignados", files],
+  ];
+  return facts.filter(([, value]) => value !== null);
 }
 
 function TranscriptEntry({ item }: { item: TranscriptItem }) {

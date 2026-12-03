@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useState, type KeyboardEvent } from "react";
 
 import { isApiError } from "../../api/client";
 import { useApp } from "../../app/AppContext";
@@ -41,4 +41,11 @@ export function useFailure() {
     [notifyError],
   );
   return { message, setMessage, fail };
+}
+
+export function submitOnShortcut(event: KeyboardEvent<HTMLTextAreaElement>) {
+  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    event.currentTarget.form?.requestSubmit();
+  }
 }

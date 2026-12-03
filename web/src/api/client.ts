@@ -6,10 +6,12 @@ import type {
   ErrorCode,
   EventPage,
   ImportPreview,
+  OrchestratorModels,
   Project,
   Provider,
   Run,
   RunSnapshot,
+  RunStart,
   Stat,
   StatsFilter,
 } from "./types";
@@ -113,7 +115,8 @@ const runPath = (runId: string) => `/runs/${encodeURIComponent(runId)}`;
 
 export const api = {
   capabilities: () => request<Capabilities>("/capabilities"),
-  activeRun: () => request<{ activeRun: ActiveRun | null }>("/active-run"),
+  activeRuns: () => request<{ activeRuns: ActiveRun[] }>("/active-runs"),
+  orchestratorModels: () => request<OrchestratorModels>("/orchestrator-models"),
   socketTicket: async () =>
     (await request<{ ticket: string }>("/ws-tickets", { method: "POST" }))
       .ticket,
@@ -124,8 +127,8 @@ export const api = {
     request<{ project: Project | null }>("/projects/pick", { method: "POST" }),
   runs: (projectId: string) =>
     request<{ runs: Run[] }>(`/projects/${encodeURIComponent(projectId)}/runs`),
-  startRun: (projectId: string, prompt: string) =>
-    request<{ run: Run }>("/runs", json("POST", { projectId, prompt })),
+  startRun: (start: RunStart) =>
+    request<{ run: Run }>("/runs", json("POST", start)),
   run: (runId: string) => request<RunSnapshot>(runPath(runId)),
   events: (runId: string, after: number, limit: number) =>
     request<EventPage>(

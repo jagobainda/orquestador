@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import type { Worker } from "../../api/types";
-import { workerTree } from "../../app/runState";
+import type { Run, Worker } from "../../api/types";
 import {
+  formatClock,
   formatDuration,
   modelLine,
   outcomeLabel,
   roleLabel,
+  runDuration,
   treeKeyAction,
+  type TreeNode,
   visibleRows,
   workerDuration,
 } from "./workers";
@@ -35,20 +37,25 @@ const worker = (
   ...overrides,
 });
 
-const workers = [
-  worker("root", null, "2026-12-02T18:00:00Z", { role: "orchestrator" }),
-  worker("launch:late", "root", "2026-12-02T18:05:00Z"),
-  worker("task:unstarted", "root", null),
-  worker("task:early", "root", "2026-12-02T18:01:00Z"),
-  worker("task:grandchild", "task:early", "2026-12-02T18:02:00Z"),
+const node = (id: string, ...children: TreeNode[]): TreeNode => ({
+  id,
+  children,
+});
+
+const nodes = [
+  node(
+    "root",
+    node("task:early", node("task:grandchild")),
+    node("launch:late"),
+    node("task:unstarted"),
+  ),
 ];
 
-const ids = (rows: ReturnType<typeof visibleRows>) =>
-  rows.map((row) => row.worker.id);
+const ids = (rows: ReturnType<typeof visibleRows>) => rows.map((row) => row.id);
 
 describe("visibleRows", () => {
-  it("flattens depth first with children ordered by start time", () => {
-    const rows = visibleRows(workerTree(workers), new Set());
+  it("flattens depth first in the given order", () => {
+    const rows = visibleRows(nodes, new Set());
     expect(ids(rows)).toEqual([
       "root",
       "task:early",
@@ -75,7 +82,7 @@ describe("visibleRows", () => {
   });
 
   it("hides the descendants of collapsed workers", () => {
-    const rows = visibleRows(workerTree(workers), new Set(["task:early"]));
+    const rows = visibleRows(nodes, new Set(["task:early"]));
     expect(ids(rows)).toEqual([
       "root",
       "task:early",
@@ -85,11 +92,31 @@ describe("visibleRows", () => {
     expect(rows[1].expanded).toBe(false);
   });
 
-  it("keeps orphans as top-level rows", () => {
+  it("numbers each kind of sibling as its own set", () => {
     const rows = visibleRows(
-      workerTree([...workers, worker("launch:orphan", "missing", null)]),
+      [
+        {
+          id: "root",
+          kind: "root",
+          children: [
+            { id: "c1", kind: "console", children: [] },
+            { id: "c2", kind: "console", children: [] },
+            { id: "task:a", kind: "agent", children: [] },
+          ],
+        },
+      ],
       new Set(),
     );
+    expect(rows.map((row) => [row.id, row.posInSet, row.setSize])).toEqual([
+      ["root", 1, 1],
+      ["c1", 1, 2],
+      ["c2", 2, 2],
+      ["task:a", 1, 1],
+    ]);
+  });
+
+  it("keeps orphans as top-level rows", () => {
+    const rows = visibleRows([...nodes, node("launch:orphan")], new Set());
     expect(rows.at(-1)).toMatchObject({
       level: 1,
       parentId: null,
@@ -100,11 +127,8 @@ describe("visibleRows", () => {
 });
 
 describe("treeKeyAction", () => {
-  const rows = visibleRows(workerTree(workers), new Set());
-  const collapsedRows = visibleRows(
-    workerTree(workers),
-    new Set(["task:early"]),
-  );
+  const rows = visibleRows(nodes, new Set());
+  const collapsedRows = visibleRows(nodes, new Set(["task:early"]));
 
   it("moves through visible rows", () => {
     expect(treeKeyAction(rows, "task:early", "ArrowDown")).toEqual({
@@ -153,6 +177,35 @@ describe("formatDuration", () => {
     expect(formatDuration(45_900)).toBe("45 s");
     expect(formatDuration(185_000)).toBe("3 min 05 s");
     expect(formatDuration(3_720_000)).toBe("1 h 02 min");
+  });
+});
+
+describe("formatClock", () => {
+  it("formats minutes and seconds, adding hours when needed", () => {
+    expect(formatClock(850)).toBe("00:00");
+    expect(formatClock(185_000)).toBe("03:05");
+    expect(formatClock(3_725_000)).toBe("1:02:05");
+  });
+});
+
+describe("runDuration", () => {
+  const now = Date.parse("2026-12-02T18:01:30Z");
+  const run = (state: Run["state"], endedAt: string | null): Run => ({
+    id: "r",
+    projectId: "p",
+    state,
+    startedAt: "2026-12-02T18:00:00Z",
+    endedAt,
+    hostSessionId: null,
+    resumeCommand: null,
+  });
+
+  it("counts until the end or, while live, until now", () => {
+    expect(runDuration(run("running", null), now)).toBe(90_000);
+    expect(runDuration(run("completed", "2026-12-02T18:00:10Z"), now)).toBe(
+      10_000,
+    );
+    expect(runDuration(run("interrupted", null), now)).toBeNull();
   });
 });
 

@@ -4,7 +4,7 @@ import { errorText } from "../chat/ui";
 import { formatNumber } from "../history/stats";
 
 export const TOGGLE_SCOPE =
-  "Hay una ejecución activa: el cambio solo afecta a las próximas selecciones. El orquestador y los trabajadores en curso siguen igual.";
+  "Hay ejecuciones activas: el cambio solo afecta a las próximas selecciones. Los orquestadores y los trabajadores en curso siguen igual.";
 
 const REVISION_CONFLICT =
   "La configuración ha cambiado en otro lugar. Se ha recargado la lista; revisa el estado y vuelve a intentarlo.";

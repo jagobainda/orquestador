@@ -1,4 +1,5 @@
 import type { Project, RunState } from "../../api/types";
+import { isRunLive, type RunEntry } from "../../app/runState";
 
 export const RUN_STATE_LABELS: Record<RunState, string> = {
   starting: "Iniciando",
@@ -17,7 +18,12 @@ export function withRecent(projects: Project[], project: Project): Project[] {
 }
 
 export function pendingLabel(count: number): string {
-  return count === 1
-    ? "1 solicitud pendiente"
-    : `${count} solicitudes pendientes`;
+  return count === 1 ? "1 pendiente" : `${count} pendientes`;
+}
+
+export function livePending(entry: RunEntry | undefined): number | null {
+  const projection = entry?.projection;
+  return projection && isRunLive(projection.run.state)
+    ? projection.interactions.length
+    : null;
 }

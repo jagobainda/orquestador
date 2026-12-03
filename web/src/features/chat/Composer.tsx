@@ -1,8 +1,15 @@
-import { useId, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 
 import { api } from "../../api/client";
 import { useApp } from "../../app/AppContext";
-import { alertClass, buttonClass, errorText, fieldClass, rowClass } from "./ui";
+import {
+  alertClass,
+  buttonClass,
+  errorText,
+  fieldClass,
+  rowClass,
+  submitOnShortcut,
+} from "./ui";
 
 interface Outgoing {
   messageId: string;
@@ -54,13 +61,6 @@ export function Composer({
     setOutbox((current) => [...current, entry]);
     setDraft("");
     deliver(entry);
-  };
-
-  const submitOnShortcut = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
-      event.preventDefault();
-      event.currentTarget.form?.requestSubmit();
-    }
   };
 
   return (

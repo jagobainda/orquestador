@@ -20,7 +20,12 @@ import {
 } from "./providers";
 
 export function ProvidersPanel() {
-  const { providers: list, activeRun, reloadProviders, notifyError } = useApp();
+  const {
+    providers: list,
+    activeRuns,
+    reloadProviders,
+    notifyError,
+  } = useApp();
   const [saving, setSaving] = useState(false);
   const { message, setMessage, fail } = useFailure();
 
@@ -60,7 +65,7 @@ export function ProvidersPanel() {
           Actualizar
         </button>
       </div>
-      {activeRun !== null && (
+      {activeRuns.length > 0 && (
         <p role="status" className={`mt-4 ${alertClass}`}>
           {TOGGLE_SCOPE}
         </p>

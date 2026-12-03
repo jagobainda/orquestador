@@ -1,5 +1,11 @@
-import type { Event, Worker, WorkerRole, WorkerState } from "../../api/types";
-import type { WorkerNode } from "../../app/runState";
+import type {
+  Event,
+  Run,
+  Worker,
+  WorkerRole,
+  WorkerState,
+} from "../../api/types";
+import { isRunLive } from "../../app/runState";
 
 export type AgentState = Extract<Event, { kind: "status" }>["content"]["state"];
 
@@ -31,8 +37,14 @@ const LIVE_WORKER_STATES: ReadonlySet<WorkerState> = new Set([
   "running",
 ]);
 
+export interface TreeNode {
+  id: string;
+  kind?: string;
+  children: TreeNode[];
+}
+
 export interface TreeRow {
-  worker: Worker;
+  id: string;
   level: number;
   posInSet: number;
   setSize: number;
@@ -79,6 +91,23 @@ export function formatDuration(ms: number): string {
   return `${Math.floor(minutes / 60)} h ${twoDigits(minutes % 60)} min`;
 }
 
+export function formatClock(ms: number): string {
+  const seconds = Math.floor(ms / 1000);
+  const hours = Math.floor(seconds / 3600);
+  const clock = `${twoDigits(Math.floor(seconds / 60) % 60)}:${twoDigits(seconds % 60)}`;
+  return hours > 0 ? `${hours}:${clock}` : clock;
+}
+
+export function runDuration(run: Run, now: number): number | null {
+  const end =
+    run.endedAt !== null
+      ? Date.parse(run.endedAt)
+      : isRunLive(run.state)
+        ? now
+        : null;
+  return end === null ? null : Math.max(0, end - Date.parse(run.startedAt));
+}
+
 export function workerDuration(worker: Worker, now: number): number | null {
   if (worker.durationMs !== null) {
     return worker.durationMs;
@@ -89,7 +118,7 @@ export function workerDuration(worker: Worker, now: number): number | null {
   return Math.max(0, now - Date.parse(worker.startedAt));
 }
 
-function compareStart(a: Worker, b: Worker): number {
+export function compareStart(a: Worker, b: Worker): number {
   if (a.startedAt === b.startedAt) {
     return 0;
   }
@@ -103,29 +132,25 @@ function compareStart(a: Worker, b: Worker): number {
 }
 
 export function visibleRows(
-  roots: WorkerNode[],
+  roots: TreeNode[],
   collapsed: ReadonlySet<string>,
 ): TreeRow[] {
   const rows: TreeRow[] = [];
-  const visit = (
-    nodes: WorkerNode[],
-    level: number,
-    parentId: string | null,
-  ) => {
-    const sorted = [...nodes].sort((a, b) => compareStart(a.worker, b.worker));
-    sorted.forEach((node, index) => {
+  const visit = (nodes: TreeNode[], level: number, parentId: string | null) => {
+    nodes.forEach((node) => {
+      const group = nodes.filter((sibling) => sibling.kind === node.kind);
       const expanded =
-        node.children.length === 0 ? null : !collapsed.has(node.worker.id);
+        node.children.length === 0 ? null : !collapsed.has(node.id);
       rows.push({
-        worker: node.worker,
+        id: node.id,
         level,
-        posInSet: index + 1,
-        setSize: sorted.length,
+        posInSet: group.indexOf(node) + 1,
+        setSize: group.length,
         parentId,
         expanded,
       });
       if (expanded) {
-        visit(node.children, level + 1, node.worker.id);
+        visit(node.children, level + 1, node.id);
       }
     });
   };
@@ -138,10 +163,10 @@ export function treeKeyAction(
   selectedId: string,
   key: string,
 ): TreeAction | null {
-  const index = rows.findIndex((row) => row.worker.id === selectedId);
+  const index = rows.findIndex((row) => row.id === selectedId);
   const row = rows[index];
   const select = (target: TreeRow | undefined): TreeAction | null =>
-    target === undefined ? null : { type: "select", id: target.worker.id };
+    target === undefined ? null : { type: "select", id: target.id };
   const toggle: TreeAction = { type: "toggle", id: selectedId };
   switch (key) {
     case "ArrowDown":
@@ -161,7 +186,7 @@ export function treeKeyAction(
       if (row?.expanded) {
         return toggle;
       }
-      return select(rows.find((parent) => parent.worker.id === row?.parentId));
+      return select(rows.find((parent) => parent.id === row?.parentId));
     default:
       return null;
   }

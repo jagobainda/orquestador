@@ -9,34 +9,38 @@ import {
 
 import { api, isApiError } from "../api/client";
 import type { ActiveRun } from "../api/types";
-import { ChatPanel } from "../features/chat/ChatPanel";
+import { ConversationSection } from "../features/chat/ConversationSection";
 import { alertClass, cardClass } from "../features/chat/ui";
 import { DataPanel } from "../features/data/DataPanel";
 import { HistoryPanel } from "../features/history/HistoryPanel";
 import { ProvidersPanel } from "../features/providers/ProvidersPanel";
-import { ViewerPanel } from "../features/viewer/ViewerPanel";
 import {
   AppContext,
   type AppContextValue,
   type ProviderList,
 } from "./AppContext";
 import { useSection } from "./navigation";
-import { appReducer, initialAppState, type AppAction } from "./runState";
+import { RunSync } from "./RunSync";
+import {
+  appReducer,
+  initialAppState,
+  visibleRun,
+  type AppAction,
+  type RunEntry,
+} from "./runState";
 import { Sidebar } from "./Sidebar";
-import { useRunSync } from "./useRunSync";
 
-async function restoreActiveRun(dispatch: Dispatch<AppAction>) {
-  const { activeRun } = await api.activeRun();
-  if (activeRun === null) {
+async function selectLatestActiveProject(dispatch: Dispatch<AppAction>) {
+  const latest = (await api.activeRuns()).activeRuns.at(-1);
+  if (latest === undefined) {
     return;
   }
   const { projects } = await api.projects();
   dispatch({
     type: "project.selected",
     project:
-      projects.find((project) => project.id === activeRun.projectId) ?? null,
+      projects.find((project) => project.id === latest.projectId) ?? null,
   });
-  dispatch({ type: "run.opened", runId: activeRun.runId });
 }
 
 const SINGLE_VIEW = "max-w-5xl";
@@ -44,10 +48,15 @@ const SINGLE_VIEW = "max-w-5xl";
 export function App() {
   const [state, dispatch] = useReducer(appReducer, initialAppState);
   const [providers, setProviders] = useState<ProviderList | null>(null);
-  const [activeRun, setActiveRun] = useState<ActiveRun | null>(null);
+  const [activeRuns, setActiveRuns] = useState<ActiveRun[]>([]);
   const [dataRevision, setDataRevision] = useState(0);
   const section = useSection();
-  const runState = state.activeRun?.run.state;
+  const entries = Object.values(state.runs).filter(
+    (entry): entry is RunEntry => entry !== undefined,
+  );
+  const runsKey = entries
+    .map((entry) => `${entry.runId}:${entry.projection?.run.state}`)
+    .join(" ");
 
   const notifyError = useCallback((error: unknown) => {
     if (isApiError(error, "authentication_required")) {
@@ -55,10 +64,8 @@ export function App() {
     }
   }, []);
 
-  useRunSync(state.activeRunId, state.activeRun, dispatch, notifyError);
-
   useEffect(() => {
-    restoreActiveRun(dispatch).catch(notifyError);
+    selectLatestActiveProject(dispatch).catch(notifyError);
   }, [notifyError]);
 
   const reloadProviders = useCallback(
@@ -70,26 +77,30 @@ export function App() {
     reloadProviders().catch(notifyError);
   }, [reloadProviders, notifyError, dataRevision]);
 
-  const refreshActiveRun = useCallback(() => {
+  const refreshActiveRuns = useCallback(() => {
     api
-      .activeRun()
-      .then((response) => setActiveRun(response.activeRun))
+      .activeRuns()
+      .then((response) => {
+        setActiveRuns(response.activeRuns);
+        dispatch({ type: "runs.restored", activeRuns: response.activeRuns });
+      })
       .catch(notifyError);
   }, [notifyError]);
 
-  useEffect(refreshActiveRun, [refreshActiveRun, state.activeRunId, runState]);
+  useEffect(refreshActiveRuns, [refreshActiveRuns, runsKey]);
 
   const context = useMemo<AppContextValue>(
     () => ({
       state,
       providers,
-      activeRun,
+      activeRuns,
       dataRevision,
       selectProject: (project) =>
         dispatch({ type: "project.selected", project }),
-      openRun: (runId) => dispatch({ type: "run.opened", runId }),
-      openActiveRun: () => restoreActiveRun(dispatch),
-      refreshActiveRun,
+      openRun: (projectId, runId) =>
+        dispatch({ type: "run.opened", projectId, runId }),
+      closeRun: (projectId) => dispatch({ type: "run.closed", projectId }),
+      refreshActiveRuns,
       reloadProviders,
       dataChanged: () => setDataRevision((revision) => revision + 1),
       notifyError,
@@ -97,9 +108,9 @@ export function App() {
     [
       state,
       providers,
-      activeRun,
+      activeRuns,
       dataRevision,
-      refreshActiveRun,
+      refreshActiveRuns,
       reloadProviders,
       notifyError,
     ],
@@ -108,7 +119,19 @@ export function App() {
   return (
     <AppContext value={context}>
       <div className="flex h-screen">
-        <Sidebar section={section} connection={state.connection} />
+        {entries.map((entry) => (
+          <RunSync
+            key={entry.runId}
+            runId={entry.runId}
+            projection={entry.projection}
+            dispatch={dispatch}
+            notifyError={notifyError}
+          />
+        ))}
+        <Sidebar
+          section={section}
+          connection={visibleRun(state)?.connection ?? "closed"}
+        />
         <main className="flex min-w-0 flex-1 flex-col gap-8 overflow-y-auto p-8">
           {state.authLost && (
             <p role="alert" className={`${cardClass} ${alertClass}`}>
@@ -117,10 +140,9 @@ export function App() {
           )}
           <div
             hidden={section !== "conversacion"}
-            className="grid gap-8 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:grid-rows-1"
+            className="flex min-h-0 flex-1 flex-col"
           >
-            <ChatPanel />
-            <ViewerPanel />
+            <ConversationSection visible={section === "conversacion"} />
           </div>
           <div hidden={section !== "proveedores"} className={SINGLE_VIEW}>
             <ProvidersPanel />

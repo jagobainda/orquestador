@@ -42,16 +42,20 @@ async function resyncRun(
   }
 }
 
-export function useRunSync(
-  runId: string | null,
-  activeRun: RunProjection | null,
-  dispatch: Dispatch<AppAction>,
-  notifyError: (error: unknown) => void,
-): void {
+interface RunSyncProps {
+  runId: string;
+  projection: RunProjection | null;
+  dispatch: Dispatch<AppAction>;
+  notifyError(error: unknown): void;
+}
+
+export function RunSync({
+  runId,
+  projection,
+  dispatch,
+  notifyError,
+}: RunSyncProps): null {
   useEffect(() => {
-    if (runId === null) {
-      return;
-    }
     const socket = connectRunSocket({
       runId,
       resync: () => resyncRun(runId, dispatch, notifyError),
@@ -61,14 +65,15 @@ export function useRunSync(
           socket.close();
         }
       },
-      onStatus: (status) => dispatch({ type: "connection.changed", status }),
+      onStatus: (status) =>
+        dispatch({ type: "connection.changed", runId, status }),
     });
     return () => socket.close();
   }, [runId, dispatch, notifyError]);
 
-  const unresolved = unresolvedInteractionIds(activeRun).join(" ");
+  const unresolved = unresolvedInteractionIds(projection).join(" ");
   useEffect(() => {
-    if (runId === null || unresolved === "") {
+    if (unresolved === "") {
       return;
     }
     api
@@ -82,4 +87,6 @@ export function useRunSync(
       )
       .catch(notifyError);
   }, [runId, unresolved, dispatch, notifyError]);
+
+  return null;
 }

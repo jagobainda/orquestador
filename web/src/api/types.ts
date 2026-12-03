@@ -10,6 +10,8 @@ export type ErrorCode =
   | "interaction_stale"
   | "import_stale"
   | "host_busy"
+  | "project_busy"
+  | "invalid_model"
   | "message_conflict"
   | "body_too_large"
   | "invalid_host"
@@ -59,6 +61,22 @@ export interface ActiveRun {
   projectId: string;
   state: RunState;
   pendingInteractions: number;
+}
+
+export interface RunStart {
+  projectId: string;
+  prompt: string;
+  model: string;
+}
+
+export interface OrchestratorModel {
+  id: string;
+  name: string;
+}
+
+export interface OrchestratorModels {
+  models: OrchestratorModel[];
+  defaultModel: string | null;
 }
 
 export type WorkerRole =
@@ -146,6 +164,14 @@ interface EventEnvelope {
   timestampSource: "provider" | "received";
 }
 
+export interface ConsoleCall {
+  command: string;
+  description: string | null;
+  background: boolean;
+}
+
+export type ConsoleOutcome = "succeeded" | "failed" | "canceled" | "unknown";
+
 export type EventBody =
   | {
       kind: "message";
@@ -157,11 +183,25 @@ export type EventBody =
     }
   | {
       kind: "tool_use";
-      content: { callId: string; name: string; inputSummary: string };
+      content: {
+        callId: string;
+        name: string;
+        inputSummary: string;
+        console?: ConsoleCall | null;
+      };
     }
   | {
       kind: "tool_result";
       content: { callId: string; output: string; isError: boolean };
+    }
+  | {
+      kind: "console_ended";
+      content: {
+        callId: string;
+        outcome: ConsoleOutcome;
+        exitCode: number | null;
+        durationMs: number | null;
+      };
     }
   | {
       kind: "result";

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { Event, Permission, Question, RunState } from "../../api/types";
 import { AppContext } from "../../app/AppContext";
 import { appContextStub } from "../../app/appContextStub";
-import { initialAppState, type RunProjection } from "../../app/runState";
+import type { RunProjection } from "../../app/runState";
 import { ChatPanel } from "./ChatPanel";
 
 const RUN_ID = "11111111-1111-4111-8111-111111111111";
@@ -84,16 +84,8 @@ const render = (state: RunState) => {
     lastSeq: 0,
   };
   return renderToStaticMarkup(
-    <AppContext
-      value={appContextStub({
-        state: {
-          ...initialAppState,
-          activeRunId: RUN_ID,
-          activeRun: projection,
-        },
-      })}
-    >
-      <ChatPanel />
+    <AppContext value={appContextStub()}>
+      <ChatPanel projection={projection} />
     </AppContext>,
   );
 };
