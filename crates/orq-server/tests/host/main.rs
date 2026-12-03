@@ -11,7 +11,7 @@ use orq_core::event::{EventBody, Message, Speaker, TEXT_LIMIT};
 use orq_core::interaction::{
     Answer, Interaction, Permission, PermissionAnswer, PermissionDecision,
 };
-use orq_core::projection::{ClosedInteraction, InteractionOutcome, RunState};
+use orq_core::projection::{ClosedInteraction, InteractionOutcome, RunState, WorkerRole};
 use orq_engine::supervisor::process::pid_is_alive;
 use orq_server::host::claude::ClaudeHost;
 use orq_server::host::{
@@ -382,7 +382,7 @@ async fn follow_ups_are_serialized_idempotent_and_link_native_tasks() {
 emit {"type":"user","uuid":"{uuid}","isReplay":true,"message":{"role":"user","content":"Segundo mensaje"},"parent_tool_use_id":null}
 emit {"type":"system","subtype":"session_state_changed","state":"running","session_id":"{session}"}
 emit {"type":"user","uuid":"dddddddd-dddd-4ddd-8ddd-dddddddddddd","message":{"role":"user","content":"[Request interrupted by user]"},"parent_tool_use_id":null}
-emit {"type":"assistant","uuid":"eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee","message":{"content":[{"type":"tool_use","id":"toolu_agent","name":"Agent","input":{"description":"Explorar"}}]},"parent_tool_use_id":null}
+emit {"type":"assistant","uuid":"eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee","message":{"content":[{"type":"tool_use","id":"toolu_agent","name":"Agent","input":{"description":"Explorar","subagent_type":"Explore"}}]},"parent_tool_use_id":null}
 emit {"type":"system","subtype":"task_started","task_id":"a37be","tool_use_id":"toolu_agent","description":"Explorar","session_id":"{session}"}
 emit {"type":"assistant","uuid":"ffffffff-ffff-4fff-8fff-ffffffffffff","agent_id":"a37be","message":{"content":[{"type":"text","text":"Trabajo del subagente."}]},"parent_tool_use_id":"toolu_agent"}
 emit {"type":"system","subtype":"task_notification","task_id":"a37be","tool_use_id":"toolu_agent","status":"completed","summary":"Hecho","output_file":"C:\\tmp\\salida-secreta.txt"}
@@ -434,7 +434,7 @@ emit {"type":"system","subtype":"session_state_changed","state":"idle","session_
         task_id: "a37be".into(),
         tool_use_id: "toolu_agent".into(),
         parent_agent_id: "root".into(),
-        role: None,
+        role: Some(WorkerRole::Exploration),
         description: Some("Explorar".into()),
     })));
     let child = turn.iter().find_map(|observation| match observation {

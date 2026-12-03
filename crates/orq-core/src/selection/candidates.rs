@@ -343,14 +343,14 @@ fn sandbox_limit(task: &Task, integration: &Integration) -> Option<String> {
 
 fn brief_profile(task: &Task) -> Result<String, String> {
     let role = task.role.as_str();
-    let complexity = task.complexity;
+    let complexity = &task.complexity;
     match task.duration.as_deref() {
         Some("larga") => {
             Err("presupuesto de perfil breve: no admite tareas de duración larga".into())
         }
         Some("corta") => Ok("tarea de duración corta".into()),
         _ if matches!(role, "revision" | "exploracion") => Ok(format!("tarea breve ({role})")),
-        _ if role == "implementacion" && complexity <= 2 => {
+        _ if role == "implementacion" && complexity.as_f64().is_some_and(|value| value <= 2.0) => {
             Ok(format!("complejidad baja ({complexity})"))
         }
         _ => Err(format!(

@@ -1,15 +1,14 @@
-use std::fs::{self, File, Metadata};
+use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use orq_engine::providers::{RecordPayload, TranscriptRecord};
+use orq_engine::supervisor::worker::is_reparse_point;
 
 const LINE_LIMIT: usize = 16 << 20;
 const BATCH_LIMIT: u64 = 4 << 20;
 const HEAD_LIMIT: usize = 1024;
 const LONG_LINE: &str = "Se descartó una línea de transcripción de más de 16 MiB.";
-#[cfg(windows)]
-const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 
 pub(super) struct Tail {
     pub identity: String,
@@ -119,17 +118,6 @@ fn record(source: &str, offset: u64, line: &[u8]) -> TranscriptRecord {
 }
 
 pub(super) fn is_plain_file(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file() && !is_reparse(&metadata))
-}
-
-#[cfg(windows)]
-fn is_reparse(metadata: &Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt;
-
-    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-}
-
-#[cfg(not(windows))]
-fn is_reparse(_metadata: &Metadata) -> bool {
-    false
+    fs::symlink_metadata(path)
+        .is_ok_and(|metadata| metadata.is_file() && !is_reparse_point(&metadata))
 }

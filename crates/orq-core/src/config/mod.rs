@@ -1,4 +1,3 @@
-mod legacy;
 mod prohibition;
 mod types;
 mod validation;
@@ -8,8 +7,7 @@ use std::fmt;
 
 use serde_json::Value;
 
-use legacy::python_text;
-pub(crate) use legacy::{python_string_repr, python_truth};
+use crate::python::{python_string_repr, python_text, python_truth};
 use prohibition::first_prohibition;
 pub use prohibition::prohibition;
 pub use types::{
@@ -17,8 +15,8 @@ pub use types::{
     Prohibition, Provider, SelectionPolicy,
 };
 pub use validation::{
-    CRITICALITIES, ROLES, TIERS, ValidationRegistry, validate_policy, validate_provider_toggle,
-    validate_providers,
+    CRITICALITIES, MODEL, ROLES, TIERS, ValidationRegistry, validate_policy,
+    validate_provider_toggle, validate_providers,
 };
 pub use versions::{VersionNotice, detect_new_versions};
 

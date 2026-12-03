@@ -15,12 +15,13 @@ use orq_engine::providers::{
     ProviderAdapter, ProviderIo, Registry, TranscriptContext, TranscriptLocation, TranscriptSource,
 };
 use orq_engine::store::app::{AppStore, AppStoreError};
+use orq_engine::supervisor::worker::LaunchRecord;
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::{broadcast, mpsc};
 use uuid::Uuid;
 
 use crate::host::HostObservation;
-use handoff::{LaunchRecord, Plan, Watched, record_files};
+use handoff::{Plan, Watched, record_files};
 use projection::{Projection, is_terminal};
 use tail::Tail;
 
@@ -180,7 +181,8 @@ impl Viewer {
         if let Some(plan) = self.plan_file.changed(&self.run_dir.join("plan.json")) {
             self.plan = plan;
             for follower in self.followers.values() {
-                self.projection.worker(follower.record.worker(&self.plan));
+                self.projection
+                    .worker(handoff::worker(&follower.record, &self.plan));
             }
         }
         for (launch_id, path) in record_files(&self.run_dir.join("workers")) {
@@ -201,14 +203,14 @@ impl Viewer {
     }
 
     fn launch(&mut self, record: LaunchRecord) {
-        self.projection.worker(record.worker(&self.plan));
+        self.projection.worker(handoff::worker(&record, &self.plan));
         let (run_id, registry) = (self.run_id, self.registry);
         let follower = self
             .followers
             .entry(record.launch_id)
             .or_insert_with(|| Follower {
                 adapter: registry.find_or_generic(&record.integration),
-                context: record.context(run_id),
+                context: handoff::context(&record, run_id),
                 record: record.clone(),
                 tails: Vec::new(),
                 seen: HashSet::new(),
@@ -260,7 +262,7 @@ impl Follower {
         self.refreshed = Some(Instant::now());
         let Ok(mut sources) = self
             .adapter
-            .transcript_sources(&self.record.observed_run(run_id), io)
+            .transcript_sources(&handoff::observed_run(&self.record, run_id), io)
         else {
             return;
         };

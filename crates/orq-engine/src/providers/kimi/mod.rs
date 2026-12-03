@@ -4,22 +4,15 @@ mod web;
 #[cfg(test)]
 mod provider_contract_kimi;
 
-use std::path::Path;
-
 use chrono::SecondsFormat;
+use orq_core::python::{python_text, python_truth};
 use orq_core::config::Integration;
 use orq_core::provider::{
     IntegrationDescriptor, IntegrationKind, ProviderDescriptor, ProviderFeature,
 };
 use serde_json::{Map, Value, json};
 
-use self::web::python_text;
-use super::{
-    AdapterError, Availability, CatalogModel, LaunchRequest, LaunchSpec, ObservedEvent,
-    ObservedRun, ProbeRequest, ProcessSpec, ProviderAdapter, ProviderIo, ProviderResource,
-    QuotaSnapshot, SessionMetadata, StdinKind, TranscriptContext, TranscriptRecord,
-    TranscriptSource, probe_version,
-};
+use super::{AdapterError, Availability, CatalogModel, LaunchRequest, LaunchSpec, ObservedEvent, ObservedRun, ProbeRequest, ProcessSpec, ProviderAdapter, ProviderIo, ProviderResource, QuotaSnapshot, SessionMetadata, StdinKind, TranscriptContext, TranscriptRecord, TranscriptSource, executable, probe_version, utf8};
 
 pub struct Adapter;
 
@@ -54,32 +47,6 @@ static DESCRIPTOR: ProviderDescriptor = ProviderDescriptor {
         brief_by_file: true,
     }],
 };
-
-fn executable(integration: &Integration) -> Result<String, AdapterError> {
-    integration.ejecutable.clone().ok_or_else(|| {
-        AdapterError::InvalidRequest(format!(
-            "la integración {} no declara 'ejecutable'",
-            integration.adaptador
-        ))
-    })
-}
-
-fn utf8(path: &Path) -> Result<String, AdapterError> {
-    path.to_str()
-        .map(str::to_owned)
-        .ok_or_else(|| AdapterError::InvalidRequest("ruta no UTF-8".into()))
-}
-
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64() != Some(0.0),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(items) => !items.is_empty(),
-        Value::Object(fields) => !fields.is_empty(),
-    }
-}
 
 fn process_spec(
     integration: &Integration,
@@ -179,7 +146,7 @@ fn usage(result: Result<Value, AdapterError>, observed_at: String) -> QuotaSnaps
             snapshot.meters.push(meter);
         }
     }
-    if truthy(&quota["extraUsage"]) {
+    if python_truth(&quota["extraUsage"]) {
         snapshot.extra_usage = Some(Map::from_iter([(
             "nota".into(),
             json!("saldo adicional: presupuesto distinto, no es cuota incluida"),
@@ -266,7 +233,10 @@ impl ProviderAdapter for Adapter {
             .environment
             .now()
             .to_rfc3339_opts(SecondsFormat::Secs, false);
-        let result = web::free_port().and_then(|port| web::get(executable, port, io, USAGE_PATH));
+        let result = match web::free_port() {
+            Ok(port) => web::query(web::start(executable, port, io)?, port, io, USAGE_PATH),
+            Err(error) => Err(error),
+        };
         Ok(Some(usage(result, observed_at)))
     }
 

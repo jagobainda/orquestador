@@ -1,6 +1,5 @@
 use std::fs;
 use std::io;
-use std::time::Duration;
 
 use chrono::{DateTime, SecondsFormat, SubsecRound, Utc};
 use orq_core::event::{INPUT_SUMMARY_LIMIT, TEXT_LIMIT};
@@ -8,6 +7,7 @@ use orq_core::projection::{
     ClosedInteraction, FramePayload, InteractionOutcome, OpenedInteraction, Project, Run,
     RunEventFrame, RunState, Worker,
 };
+use orq_core::secrets::bounded_text;
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Params, Row, TransactionBehavior, params};
 use rusqlite_migration::{M, Migrations};
@@ -15,11 +15,10 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::providers::bounded_text;
+use crate::store::legacy::{configure, enable_wal, user_version};
 use crate::store::paths::DataRoot;
 
 pub const SCHEMA_VERSION: i64 = 1;
-const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub const SCHEMA_V1: &str = "
 CREATE TABLE projects (
@@ -95,15 +94,14 @@ impl AppStore {
     pub fn open(root: &DataRoot) -> Result<Self, AppStoreError> {
         fs::create_dir_all(root.path())?;
         let mut conn = Connection::open(root.app_db())?;
-        conn.busy_timeout(BUSY_TIMEOUT)?;
-        conn.pragma_update(None, "foreign_keys", "ON")?;
-        let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        configure(&conn)?;
+        let version = user_version(&conn)?;
         if version > SCHEMA_VERSION {
             return Err(AppStoreError::Rejected(format!(
                 "base de datos de la aplicación con esquema {version}, más nuevo que este código ({SCHEMA_VERSION})"
             )));
         }
-        conn.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))?;
+        enable_wal(&conn)?;
         conn.set_transaction_behavior(TransactionBehavior::Immediate);
         MIGRATIONS.to_latest(&mut conn)?;
         Ok(Self { conn })

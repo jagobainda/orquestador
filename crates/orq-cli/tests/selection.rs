@@ -547,8 +547,14 @@ fn configuration_and_data_root_errors_keep_their_codes() {
         .arg("historial")
         .output()
         .unwrap();
-    assert_eq!(missing.status.code(), Some(1));
-    assert!(text(&missing.stderr).starts_with("error: no se pudo acceder a "));
+    assert_eq!(missing.status.code(), Some(2));
+    assert_eq!(
+        text(&missing.stderr),
+        format!(
+            "Configuración no válida:\n  - {}: no existe\n",
+            orq.dir.path().join("no-existe.json").display()
+        )
+    );
 
     let relative = Command::new(env!("CARGO_BIN_EXE_orq"))
         .env("ORQ_DATA_DIR", "datos-relativos")

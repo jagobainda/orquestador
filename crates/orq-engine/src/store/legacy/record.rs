@@ -1,12 +1,13 @@
 use std::collections::BTreeMap;
 
+use orq_core::python::{python_repr, python_text, python_truth};
 use orq_core::secrets::contains_secret;
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{OptionalExtension, params, params_from_iter};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::python::{dumps, list, repr, text, truthy, tuple};
+use super::python::{dumps, list, tuple};
 use super::{
     ASSIGNMENT_STATES, History, HistoryError, RESULTS, Row, SOURCES, field, now, rejected,
     required, sql,
@@ -37,7 +38,7 @@ pub struct ModelDecision {
 impl History {
     pub fn record_execution(&mut self, data: &Row) -> Result<Value, HistoryError> {
         for key in ["id", "orquestador_proveedor", "orquestador_modelo"] {
-            if !truthy(field(data, key)) {
+            if !python_truth(field(data, key)) {
                 return Err(rejected(format!("ejecucion.{key} es obligatorio")));
             }
         }
@@ -90,20 +91,20 @@ impl History {
         if !unknown.is_empty() {
             return Err(rejected(format!(
                 "tarea.categorias: {} no están en la taxonomía ({})",
-                repr(&Value::Array(unknown)),
+                python_repr(&Value::Array(unknown)),
                 list(taxonomy.keys().map(String::as_str))
             )));
         }
         let subcategory = field(data, "subcategoria");
-        if truthy(subcategory)
+        if python_truth(subcategory)
             && !categories.iter().any(|category| {
                 subcategories(category).is_some_and(|subs| subs.contains(subcategory))
             })
         {
             return Err(rejected(format!(
                 "tarea.subcategoria: '{}' no pertenece a {}",
-                text(subcategory),
-                repr(&Value::Array(categories.clone()))
+                python_text(subcategory),
+                python_repr(&Value::Array(categories.clone()))
             )));
         }
         if !field(data, "criticidad")
@@ -184,7 +185,7 @@ impl History {
                 sql(chosen_field("proveedor"))?,
                 sql(chosen_field("modelo"))?,
                 sql(field(result, "accion"))?,
-                i64::from(truthy(field(result, "exploracion"))),
+                i64::from(python_truth(field(result, "exploracion"))),
                 sql(field(result, "confianza"))?,
                 reason,
                 dumps(&Value::Array(candidates), false),
@@ -203,7 +204,7 @@ impl History {
             "modelo",
             "adaptador",
         ] {
-            if !truthy(field(data, key)) {
+            if !python_truth(field(data, key)) {
                 return Err(rejected(format!("asignacion.{key} es obligatorio")));
             }
         }
@@ -218,10 +219,13 @@ impl History {
             Some("es el ID numérico de la selección"),
         )?;
         let pid = positive_integer(field(data, "pid"), "asignacion.pid", None)?;
-        let (provider, model) = (text(&data["proveedor"]), text(&data["modelo"]));
+        let (provider, model) = (
+            python_text(&data["proveedor"]),
+            python_text(&data["modelo"]),
+        );
         let version = field(data, "version_modelo");
-        let version = if truthy(version) {
-            text(version)
+        let version = if python_truth(version) {
+            python_text(version).into_owned()
         } else {
             String::new()
         };
@@ -241,7 +245,7 @@ impl History {
         if !exists("SELECT 1 FROM ejecuciones WHERE id=?", sql(execution)?)? {
             return Err(rejected(format!(
                 "ejecución '{}' no registrada: registra antes la ejecución con 'registrar ejecucion'",
-                text(execution)
+                python_text(execution)
             )));
         }
         let task_exists = tx
@@ -256,8 +260,8 @@ impl History {
             return Err(rejected(format!(
                 "tarea '{}' no registrada en '{}': registra antes la tarea con 'registrar tarea' o \
                  'seleccionar --registrar'",
-                text(task),
-                text(execution)
+                python_text(task),
+                python_text(execution)
             )));
         }
         if let Some(id) = escalated_from
@@ -292,7 +296,7 @@ impl History {
                 sql(field(data, "familia"))?,
                 sql(field(data, "esfuerzo"))?,
                 sql(&data["adaptador"])?,
-                i64::from(truthy(field(data, "exploracion"))),
+                i64::from(python_truth(field(data, "exploracion"))),
                 escalated_from,
                 or_now(field(data, "inicio"))?,
                 pid,
@@ -355,7 +359,7 @@ impl History {
         let finished = field(data, "fin");
         let mut values = vec![
             sql(state)?,
-            if truthy(finished) {
+            if python_truth(finished) {
                 sql(finished)?
             } else {
                 SqlValue::Null
@@ -441,7 +445,9 @@ impl History {
             ));
         }
         let evaluator = field(data, "evaluador");
-        if truthy(evaluator) && *evaluator == format!("{provider}/{model}") && source == "revision"
+        if python_truth(evaluator)
+            && *evaluator == format!("{provider}/{model}")
+            && source == "revision"
         {
             return Err(rejected(
                 "una revisión del mismo modelo que implementó no cuenta como independiente",
@@ -583,7 +589,7 @@ fn upsert_decision(
 }
 
 fn or_now(value: &Value) -> rusqlite::Result<SqlValue> {
-    if truthy(value) {
+    if python_truth(value) {
         sql(value)
     } else {
         Ok(now().into())
@@ -613,7 +619,7 @@ fn checked_str<'a>(text: &'a str, field: &str, limit: usize) -> Result<&'a str, 
 }
 
 fn evidence_text(value: &Value) -> Result<Option<String>, HistoryError> {
-    if !truthy(value) {
+    if !python_truth(value) {
         return Ok(None);
     }
     let items = value
@@ -689,5 +695,5 @@ fn positive_integer(
 }
 
 fn missing_assignment(id: &Value) -> HistoryError {
-    rejected(format!("asignación {} inexistente", text(id)))
+    rejected(format!("asignación {} inexistente", python_text(id)))
 }

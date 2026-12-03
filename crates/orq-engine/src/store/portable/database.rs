@@ -1,6 +1,5 @@
 use std::io;
 use std::path::Path;
-use std::time::Duration;
 
 use orq_core::secrets::contains_secret;
 use rusqlite::config::DbConfig;
@@ -8,9 +7,9 @@ use rusqlite::types::{Value, ValueRef};
 use rusqlite::{Connection, OpenFlags};
 
 use super::{HISTORY, PortableError, invalid};
-use crate::store::legacy::{SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_VERSION};
-
-const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
+use crate::store::legacy::{
+    BUSY_TIMEOUT, SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_VERSION, user_version,
+};
 
 const SCHEMA_SHAPE: &str = "
 SELECT 'object', type, name, tbl_name, NULL, NULL, NULL, NULL
@@ -46,7 +45,7 @@ pub(crate) fn snapshot(source: &Path, destination: &Path) -> Result<(), Portable
 
 pub(crate) fn inspect(path: &Path) -> Result<i64, PortableError> {
     untrusted(path, |conn| {
-        let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        let version = user_version(conn)?;
         if !(1..=SCHEMA_VERSION).contains(&version) {
             return Err(invalid(format!(
                 "{HISTORY} tiene el esquema {version}; se admiten del 1 al {SCHEMA_VERSION}"

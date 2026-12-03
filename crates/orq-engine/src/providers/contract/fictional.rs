@@ -10,6 +10,7 @@ use orq_core::event::{
 use orq_core::provider::{
     IntegrationDescriptor, IntegrationKind, ProviderDescriptor, ProviderFeature,
 };
+use orq_core::secrets::bounded_text;
 use serde_json::{Map, Value, json};
 
 use super::{FakeIo, output, provider_contract};
@@ -17,7 +18,7 @@ use crate::providers::{
     AdapterError, Availability, CatalogModel, CommandRequest, LaunchRequest, LaunchSpec,
     ObservedEvent, ObservedRun, ProbeRequest, ProcessSpec, ProviderAdapter, ProviderIo,
     QuotaSnapshot, REGISTRY, RecordPayload, Registry, StdinKind, TranscriptContext,
-    TranscriptLocation, TranscriptRecord, TranscriptSource, bounded_text, probe_version,
+    TranscriptLocation, TranscriptRecord, TranscriptSource, executable, probe_version,
 };
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
@@ -52,13 +53,6 @@ static ADAPTERS: LazyLock<Vec<&'static dyn ProviderAdapter>> = LazyLock::new(|| 
 
 fn registry() -> Registry<'static> {
     Registry::new(&ADAPTERS)
-}
-
-fn executable(integration: &Integration) -> Result<String, AdapterError> {
-    integration
-        .ejecutable
-        .clone()
-        .ok_or_else(|| AdapterError::InvalidRequest("falta 'ejecutable'".into()))
 }
 
 fn run_json(

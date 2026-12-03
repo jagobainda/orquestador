@@ -3,6 +3,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, SecondsFormat, SubsecRound, Utc};
+use orq_core::python::python_text_mode;
 use serde_json::{Map, Value};
 
 pub(super) fn now() -> DateTime<Utc> {
@@ -23,14 +24,6 @@ pub(super) fn suffixed(path: &Path, suffix: &str) -> PathBuf {
     name.into()
 }
 
-pub(super) fn text_file(text: &str) -> String {
-    if cfg!(windows) {
-        text.replace('\n', "\r\n")
-    } else {
-        text.to_owned()
-    }
-}
-
 pub(super) fn read_briefs(paths: &[PathBuf]) -> io::Result<String> {
     let texts = paths
         .iter()
@@ -44,6 +37,6 @@ pub(super) fn read_briefs(paths: &[PathBuf]) -> io::Result<String> {
 pub(super) fn write_meta(path: &Path, meta: &Map<String, Value>) -> io::Result<()> {
     let staging = path.with_extension("tmp");
     let json = serde_json::to_string_pretty(meta).map_err(io::Error::other)?;
-    fs::write(&staging, text_file(&json))?;
+    fs::write(&staging, python_text_mode(&json))?;
     fs::rename(staging, path)
 }

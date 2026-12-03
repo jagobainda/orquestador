@@ -5,11 +5,11 @@ use serde_json::{Value, json};
 
 use crate::provider::{IntegrationDescriptor, ProviderDescriptor};
 
-use super::legacy::{
+use super::types::Object;
+use crate::python::{
     python_equal, python_list_repr, python_number, python_repr, python_text, python_truth,
     python_tuple, python_type,
 };
-use super::types::Object;
 
 pub const TIERS: &[&str] = &["ligero", "estandar", "premium"];
 pub const CRITICALITIES: &[&str] = &["baja", "media", "alta", "critica"];
@@ -21,7 +21,7 @@ const BUDGET_PROFILES: &[&str] = &["normal", "breve"];
 const INTEGRATION_KINDS: &[&str] = &["nativo", "cli", "simulado"];
 
 static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9-]{1,31}\n?\z").unwrap());
-static MODEL: LazyLock<Regex> =
+pub static MODEL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\n?\z").unwrap());
 static EFFORT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z]{2,16}\n?\z").unwrap());
 static CREDENTIAL_KEY: LazyLock<Regex> = LazyLock::new(|| {

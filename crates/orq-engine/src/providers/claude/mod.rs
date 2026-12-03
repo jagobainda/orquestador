@@ -12,12 +12,7 @@ use orq_core::provider::{
 };
 use serde_json::{Map, Value, json};
 
-use super::{
-    AdapterError, Availability, CommandRequest, LaunchRequest, LaunchSpec, NativeSpec,
-    ObservedEvent, ObservedRun, ProbeRequest, ProcessSpec, ProviderAdapter, ProviderIo,
-    QuotaSnapshot, SessionMetadata, StdinKind, TranscriptContext, TranscriptRecord,
-    TranscriptSource, probe_version,
-};
+use super::{AdapterError, Availability, CommandRequest, LaunchRequest, LaunchSpec, NativeSpec, ObservedEvent, ObservedRun, ProbeRequest, ProcessSpec, ProviderAdapter, ProviderIo, QuotaSnapshot, SessionMetadata, StdinKind, TranscriptContext, TranscriptRecord, TranscriptSource, executable, json_lines, probe_version, remaining};
 
 pub struct Adapter;
 
@@ -66,15 +61,6 @@ static DESCRIPTOR: ProviderDescriptor = ProviderDescriptor {
 
 fn present(value: &Option<String>) -> Option<&str> {
     value.as_deref().filter(|value| !value.is_empty())
-}
-
-fn executable(integration: &Integration) -> Result<String, AdapterError> {
-    integration.ejecutable.clone().ok_or_else(|| {
-        AdapterError::InvalidRequest(format!(
-            "la integración {} no declara 'ejecutable'",
-            integration.adaptador
-        ))
-    })
 }
 
 fn native_probe(integration: &Integration, request: &ProbeRequest) -> Availability {
@@ -155,16 +141,6 @@ fn usage_report(event: &Value) -> Option<&Map<String, Value>> {
         .find_map(|report| report.as_object().filter(|report| !report.is_empty()))
 }
 
-fn remaining(percent: &Value) -> Value {
-    match percent.as_i64() {
-        Some(percent) => json!(100i64.saturating_sub(percent).max(0)),
-        None => match 100.0 - percent.as_f64().unwrap_or_default() {
-            remaining if remaining > 0.0 => json!(remaining),
-            _ => json!(0),
-        },
-    }
-}
-
 fn meter(limit: &Value) -> Option<Map<String, Value>> {
     let percent = limit.get("percent").filter(|percent| percent.is_number())?;
     let field = |key: &str| limit.get(key).cloned().unwrap_or(Value::Null);
@@ -182,7 +158,7 @@ fn meter(limit: &Value) -> Option<Map<String, Value>> {
 }
 
 fn parse_usage(stdout: &str, observed_at: String) -> QuotaSnapshot {
-    let Some(report) = transcript::json_lines(stdout)
+    let Some(report) = json_lines(stdout)
         .filter_map(|event| usage_report(&event).cloned())
         .next_back()
     else {

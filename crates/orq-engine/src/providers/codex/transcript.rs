@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
+use orq_core::secrets::bounded_text;
 use orq_core::event::{
     EventBody, INPUT_SUMMARY_LIMIT, Message, ResultOutcome, ResultScope, Speaker, Status,
     StatusState, TEXT_LIMIT, ToolResult, ToolUse, TurnResult,
@@ -8,10 +9,7 @@ use orq_core::event::{
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use crate::providers::{
-    AdapterError, ObservedEvent, ObservedRun, ProviderIo, RecordPayload, SessionMetadata,
-    TranscriptContext, TranscriptLocation, TranscriptRecord, TranscriptSource, bounded_text,
-};
+use crate::providers::{AdapterError, ObservedEvent, ObservedRun, ProviderIo, RecordPayload, SessionMetadata, TranscriptContext, TranscriptLocation, TranscriptRecord, TranscriptSource, content_text, json_lines, summary};
 
 const STDOUT_LIMIT: u64 = 64 << 20;
 const LINE_LIMIT: u64 = 16 << 20;
@@ -33,9 +31,7 @@ pub(super) fn session_metadata(
     io: &ProviderIo,
 ) -> Result<Option<SessionMetadata>, AdapterError> {
     let stdout = io.files.read(&run.stdout, STDOUT_LIMIT)?;
-    Ok(String::from_utf8_lossy(&stdout)
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+    Ok(json_lines(&String::from_utf8_lossy(&stdout))
         .find_map(|entry| thread_started(&entry))
         .map(|thread| SessionMetadata(Map::from_iter([("sesion".into(), json!(thread))]))))
 }
@@ -136,29 +132,6 @@ fn turn(outcome: ResultOutcome, summary: &Value) -> EventBody {
         summary: summary.as_str().map(|text| bounded_text(text, TEXT_LIMIT)),
         exit_code: None,
     })
-}
-
-fn summary(input: &Value) -> String {
-    let only = input
-        .as_object()
-        .filter(|fields| fields.len() == 1)
-        .and_then(|fields| fields.values().next());
-    match only.unwrap_or(input) {
-        Value::String(text) => text.clone(),
-        _ => input.to_string(),
-    }
-}
-
-fn content_text(content: &Value) -> String {
-    match content {
-        Value::String(text) => text.clone(),
-        Value::Array(blocks) => blocks
-            .iter()
-            .filter_map(|block| block["text"].as_str())
-            .collect::<Vec<_>>()
-            .join("\n"),
-        _ => String::new(),
-    }
 }
 
 fn tool_use(call_id: &str, name: &str, input: &str) -> EventBody {

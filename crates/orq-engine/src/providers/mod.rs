@@ -10,10 +10,9 @@ use orq_core::config::{Integration, ValidationRegistry};
 use orq_core::event::{Event, EventBody, TimestampSource};
 use orq_core::projection::WorkerRole;
 use orq_core::provider::{IntegrationKind, ProviderDescriptor};
-use orq_core::secrets::redact_secrets;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 #[cfg(test)]
@@ -291,14 +290,8 @@ pub fn probe_version(
     integration: &Integration,
     io: &ProviderIo,
 ) -> Result<Availability, AdapterError> {
-    let executable = integration.ejecutable.clone().ok_or_else(|| {
-        AdapterError::InvalidRequest(format!(
-            "la integración {} no declara 'ejecutable'",
-            integration.adaptador
-        ))
-    })?;
     let request = CommandRequest {
-        executable,
+        executable: executable(integration)?,
         args: vec!["--version".into()],
         stdin: None,
         timeout: VERSION_TIMEOUT,
@@ -327,6 +320,59 @@ pub fn probe_version(
 
 pub fn decode_trimmed(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).trim().to_owned()
+}
+
+fn executable(integration: &Integration) -> Result<String, AdapterError> {
+    integration.ejecutable.clone().ok_or_else(|| {
+        AdapterError::InvalidRequest(format!(
+            "la integración {} no declara 'ejecutable'",
+            integration.adaptador
+        ))
+    })
+}
+
+fn utf8(path: &Path) -> Result<String, AdapterError> {
+    path.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| AdapterError::InvalidRequest("ruta no UTF-8".into()))
+}
+
+fn json_lines(text: &str) -> impl DoubleEndedIterator<Item = Value> + '_ {
+    text.lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+}
+
+fn remaining(percent: &Value) -> Value {
+    match percent.as_i64() {
+        Some(percent) => json!(100i64.saturating_sub(percent).max(0)),
+        None => match 100.0 - percent.as_f64().unwrap_or_default() {
+            remaining if remaining > 0.0 => json!(remaining),
+            _ => json!(0),
+        },
+    }
+}
+
+fn summary(input: &Value) -> String {
+    let only = input
+        .as_object()
+        .filter(|fields| fields.len() == 1)
+        .and_then(|fields| fields.values().next());
+    match only.unwrap_or(input) {
+        Value::String(text) => text.clone(),
+        _ => input.to_string(),
+    }
+}
+
+fn content_text(content: &Value) -> String {
+    match content {
+        Value::String(text) => text.clone(),
+        Value::Array(blocks) => blocks
+            .iter()
+            .filter_map(|block| block["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -675,11 +721,6 @@ impl TranscriptContext {
             body,
         }
     }
-}
-
-pub fn bounded_text(text: &str, limit: usize) -> String {
-    let redacted = redact_secrets(text);
-    redacted[..redacted.floor_char_boundary(limit)].to_owned()
 }
 
 #[derive(Debug, Clone, PartialEq)]

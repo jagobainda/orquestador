@@ -4,12 +4,14 @@ use std::hash::{Hash, Hasher};
 
 use chrono::{DateTime, Utc};
 use orq_core::event::{Event, EventBody, StatusState};
-use orq_core::projection::{FramePayload, ROOT_AGENT_ID, RunState, Worker, WorkerState};
+use orq_core::projection::{
+    FramePayload, LAUNCH_AGENT_PREFIX, ROOT_AGENT_ID, RunState, Worker, WorkerState, task_agent_id,
+};
 use orq_engine::store::app::AppStoreError;
 use serde_json::Value;
 
 use super::Timeline;
-use super::handoff::{LAUNCH_PREFIX, elapsed_ms};
+use super::handoff::elapsed_ms;
 use crate::host::TaskLink;
 
 pub(super) struct Projection {
@@ -66,7 +68,7 @@ impl Projection {
     }
 
     pub fn task(&mut self, link: TaskLink) {
-        let id = format!("task:{}", link.task_id);
+        let id = task_agent_id(&link.task_id);
         let provider = self
             .workers
             .get(&link.parent_agent_id)
@@ -121,7 +123,7 @@ impl Projection {
             self.events.insert(event.id.clone(), print);
         }
         if let EventBody::Status(status) = &event.body
-            && !event.agent_id.starts_with(LAUNCH_PREFIX)
+            && !event.agent_id.starts_with(LAUNCH_AGENT_PREFIX)
             && let Some(state) = terminal_state(status.state)
         {
             self.settle(&event.agent_id, state, event.timestamp);

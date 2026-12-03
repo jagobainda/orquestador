@@ -9,7 +9,8 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use chrono::SecondsFormat;
-use orq_core::config::Integration;
+use orq_core::python::{python_text, python_truth};
+use orq_core::config::{Integration, MODEL};
 use orq_core::provider::{
     IntegrationDescriptor, IntegrationKind, ProviderDescriptor, ProviderFeature,
 };
@@ -17,12 +18,7 @@ use orq_core::rounding::round_half_even;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
-use super::{
-    AdapterError, Availability, CatalogModel, CommandRequest, LaunchRequest, LaunchSpec,
-    ObservedEvent, ObservedRun, ProbeRequest, ProcessSpec, ProviderAdapter, ProviderIo,
-    ProviderResource, QuotaSnapshot, SessionMetadata, StdinKind, TranscriptContext,
-    TranscriptRecord, TranscriptSource, WorkerExit, WorkerOutcome, decode_trimmed, probe_version,
-};
+use super::{AdapterError, Availability, CatalogModel, CommandRequest, LaunchRequest, LaunchSpec, ObservedEvent, ObservedRun, ProbeRequest, ProcessSpec, ProviderAdapter, ProviderIo, ProviderResource, QuotaSnapshot, SessionMetadata, StdinKind, TranscriptContext, TranscriptRecord, TranscriptSource, WorkerExit, WorkerOutcome, decode_trimmed, executable, json_lines, probe_version, utf8};
 
 pub struct Adapter;
 
@@ -41,8 +37,6 @@ const WORKER: (&str, &[u8]) = (
     include_bytes!("resources/agy-trabajador.json"),
 );
 
-static MODEL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$").unwrap());
 static EFFORT_SUFFIX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"-(low|medium|high|xhigh|max)$").unwrap());
 static EFFORT_LABEL: LazyLock<Regex> =
@@ -76,42 +70,6 @@ static DESCRIPTOR: ProviderDescriptor = ProviderDescriptor {
         brief_by_file: false,
     }],
 };
-
-fn executable(integration: &Integration) -> Result<String, AdapterError> {
-    integration.ejecutable.clone().ok_or_else(|| {
-        AdapterError::InvalidRequest(format!(
-            "la integración {} no declara 'ejecutable'",
-            integration.adaptador
-        ))
-    })
-}
-
-fn utf8(path: &Path) -> Result<String, AdapterError> {
-    path.to_str()
-        .map(str::to_owned)
-        .ok_or_else(|| AdapterError::InvalidRequest("ruta no UTF-8".into()))
-}
-
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64() != Some(0.0),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(items) => !items.is_empty(),
-        Value::Object(fields) => !fields.is_empty(),
-    }
-}
-
-fn python_text(value: &Value) -> String {
-    match value {
-        Value::String(text) => text.clone(),
-        Value::Null => "None".into(),
-        Value::Bool(true) => "True".into(),
-        Value::Bool(false) => "False".into(),
-        other => other.to_string(),
-    }
-}
 
 fn resource(request: &LaunchRequest, (file, bytes): (&str, &'static [u8])) -> ProviderResource {
     ProviderResource {
@@ -234,9 +192,9 @@ fn meter(name: &Value, limit_id: &str, bucket: &Value) -> Option<Map<String, Val
     let fraction = bucket["remaining_fraction"].as_f64()?;
     let remaining = round_half_even(fraction.clamp(0.0, 1.0) * 100.0, 1);
     let window = &bucket["window"];
-    let id = if truthy(&bucket["id"]) {
+    let id = if python_truth(&bucket["id"]) {
         bucket["id"].clone()
-    } else if truthy(window) {
+    } else if python_truth(window) {
         json!(format!("{limit_id}:{}", python_text(window)))
     } else {
         json!(format!("{limit_id}:ventana"))
@@ -244,7 +202,7 @@ fn meter(name: &Value, limit_id: &str, bucket: &Value) -> Option<Map<String, Val
     let meter = json!({
         "id": id,
         "limit_id": limit_id,
-        "nombre": if truthy(name) { name.clone() } else { Value::Null },
+        "nombre": if python_truth(name) { name.clone() } else { Value::Null },
         "duracion_min": window_minutes(window),
         "consumido_pct": round_half_even(100.0 - remaining, 1),
         "restante_pct": remaining,
@@ -256,8 +214,7 @@ fn meter(name: &Value, limit_id: &str, bucket: &Value) -> Option<Map<String, Val
 
 fn parse_usage(stdout: &str, observed_at: String) -> QuotaSnapshot {
     let mut snapshot = snapshot(observed_at);
-    let envelope = transcript::json_lines(stdout.as_bytes())
-        .into_iter()
+    let envelope = json_lines(stdout)
         .rfind(|entry| {
             entry.as_object().is_some_and(|fields| {
                 fields.contains_key("command") || fields.contains_key("status")
@@ -282,7 +239,7 @@ fn parse_usage(stdout: &str, observed_at: String) -> QuotaSnapshot {
     } else {
         &Value::Null
     };
-    if !truthy(groups) {
+    if !python_truth(groups) {
         snapshot
             .warnings
             .push("sin grupos de cuota en agy -p /usage: no prueba capacidad ilimitada".into());
@@ -370,8 +327,8 @@ fn classify(
             .unwrap_or(&Value::Null)
     };
     let error = Some(field("error"))
-        .filter(|error| truthy(error))
-        .map(python_text)
+        .filter(|error| python_truth(error))
+        .map(|error| python_text(error).into_owned())
         .unwrap_or_default();
     let failed = |cause: Option<&str>| {
         Some(WorkerOutcome {
@@ -382,7 +339,7 @@ fn classify(
     if !error.is_empty() && QUOTA_ERROR.is_match(&error) {
         failed(Some("cuota"))
     } else if !error.is_empty() && PERMISSION_ERROR.is_match(&error)
-        || truthy(field("acciones_denegadas")) && report.is_none_or(str::is_empty)
+        || python_truth(field("acciones_denegadas")) && report.is_none_or(str::is_empty)
     {
         failed(Some("permisos"))
     } else if field("estado_resultado") == "ERROR" && outcome.state == WorkerExit::Terminado {

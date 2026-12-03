@@ -21,6 +21,11 @@ pub fn redact_secrets(text: &str) -> Cow<'_, str> {
     SECRET_PATTERN.replace_all(text, REDACTED)
 }
 
+pub fn bounded_text(text: &str, limit: usize) -> String {
+    let redacted = redact_secrets(text);
+    redacted[..redacted.floor_char_boundary(limit)].to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{contains_secret, redact_secrets};

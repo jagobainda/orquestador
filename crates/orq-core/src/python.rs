@@ -1,9 +1,10 @@
 use std::borrow::Cow;
 use std::fmt::Write;
 
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
-pub(crate) fn python_string_repr(text: &str) -> String {
+pub fn python_string_repr(text: &str) -> String {
     let quote = if text.contains('\'') && !text.contains('"') {
         '"'
     } else {
@@ -31,7 +32,7 @@ pub(crate) fn python_string_repr(text: &str) -> String {
     repr
 }
 
-pub(super) fn python_repr(value: &Value) -> Cow<'_, str> {
+pub fn python_repr(value: &Value) -> Cow<'_, str> {
     match value {
         Value::Null => "None".into(),
         Value::Bool(true) => "True".into(),
@@ -51,7 +52,7 @@ pub(super) fn python_repr(value: &Value) -> Cow<'_, str> {
     }
 }
 
-pub(super) fn python_list_repr(values: &[Value]) -> String {
+pub fn python_list_repr(values: &[Value]) -> String {
     format!(
         "[{}]",
         values
@@ -62,13 +63,13 @@ pub(super) fn python_list_repr(values: &[Value]) -> String {
     )
 }
 
-pub(super) fn python_text(value: &Value) -> Cow<'_, str> {
+pub fn python_text(value: &Value) -> Cow<'_, str> {
     value
         .as_str()
         .map_or_else(|| python_repr(value), Cow::Borrowed)
 }
 
-pub(super) fn python_type(value: &Value) -> &'static str {
+pub fn python_type(value: &Value) -> &'static str {
     match value {
         Value::Null => "NoneType",
         Value::Bool(_) => "bool",
@@ -80,13 +81,13 @@ pub(super) fn python_type(value: &Value) -> &'static str {
     }
 }
 
-pub(super) fn python_number(value: &Value) -> Option<f64> {
+pub fn python_number(value: &Value) -> Option<f64> {
     value
         .as_f64()
         .or_else(|| value.as_bool().map(|boolean| u8::from(boolean).into()))
 }
 
-pub(super) fn python_equal(left: &Value, right: &Value) -> bool {
+pub fn python_equal(left: &Value, right: &Value) -> bool {
     left == right
         || left.is_number() != right.is_number()
             && python_number(left)
@@ -99,7 +100,7 @@ pub(super) fn python_equal(left: &Value, right: &Value) -> bool {
                 .is_some_and(|(left, right)| left == right)
 }
 
-pub(super) fn python_tuple<'a>(items: impl IntoIterator<Item = &'a str>) -> String {
+pub fn python_tuple<'a>(items: impl IntoIterator<Item = &'a str>) -> String {
     let items = items
         .into_iter()
         .map(python_string_repr)
@@ -108,7 +109,7 @@ pub(super) fn python_tuple<'a>(items: impl IntoIterator<Item = &'a str>) -> Stri
     format!("({}{trailing})", items.join(", "))
 }
 
-pub(crate) fn python_truth(value: &Value) -> bool {
+pub fn python_truth(value: &Value) -> bool {
     match value {
         Value::Null => false,
         Value::Bool(boolean) => *boolean,
@@ -116,5 +117,17 @@ pub(crate) fn python_truth(value: &Value) -> bool {
         Value::String(string) => !string.is_empty(),
         Value::Array(array) => !array.is_empty(),
         Value::Object(object) => !object.is_empty(),
+    }
+}
+
+pub fn python_truth_field<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    Value::deserialize(deserializer).map(|value| python_truth(&value))
+}
+
+pub fn python_text_mode(text: &str) -> String {
+    if cfg!(windows) {
+        text.replace('\n', "\r\n")
+    } else {
+        text.to_owned()
     }
 }

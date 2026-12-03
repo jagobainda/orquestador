@@ -10,4 +10,4 @@ Reuse configuration validation and CAS under the data lock. Use the same revisio
 
 ## Consequences
 
-New selections see the update. Existing workers and the hosted orchestrator continue. The provider UI explains the scope and displays the observation time.
+New selections see the update. `orq proveedor` exits 1 on a stale revision and 2 for an unknown or unverified provider, leaving the file intact. Existing workers and the hosted orchestrator continue. The provider UI explains the scope and displays the observation time.

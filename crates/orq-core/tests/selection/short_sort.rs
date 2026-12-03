@@ -1,6 +1,6 @@
+use orq_core::selection::SelectionError;
+use orq_core::selection::short_sort::sort_by_less;
 use serde::Deserialize;
-
-use super::{SelectionError, sort_by_less};
 
 #[derive(Deserialize)]
 struct SortCase {

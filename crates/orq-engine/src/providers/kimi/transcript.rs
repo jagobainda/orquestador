@@ -1,17 +1,15 @@
 use std::path::{Path, PathBuf};
 
 use chrono::DateTime;
+use orq_core::python::python_truth;
+use orq_core::secrets::bounded_text;
 use orq_core::event::{
     EventBody, INPUT_SUMMARY_LIMIT, Message, ResultOutcome, ResultScope, Speaker, TEXT_LIMIT,
     ToolResult, ToolUse, TurnResult,
 };
 use serde_json::{Map, Value, json};
 
-use super::truthy;
-use crate::providers::{
-    AdapterError, ObservedEvent, ObservedRun, ProviderIo, RecordPayload, SessionMetadata,
-    TranscriptContext, TranscriptLocation, TranscriptRecord, TranscriptSource, bounded_text,
-};
+use crate::providers::{AdapterError, ObservedEvent, ObservedRun, ProviderIo, RecordPayload, SessionMetadata, TranscriptContext, TranscriptLocation, TranscriptRecord, TranscriptSource, content_text, json_lines, summary};
 
 const STDOUT_LIMIT: u64 = 64 << 20;
 const WIRE_LIMIT: u64 = 64 << 20;
@@ -19,15 +17,8 @@ const STATE_LIMIT: u64 = 1 << 20;
 const SESSION_ID_CHARS: usize = 128;
 const INPUT_KEYS: [&str; 3] = ["inputOther", "inputCacheRead", "inputCacheCreation"];
 
-fn json_lines(bytes: &[u8]) -> Vec<Value> {
-    String::from_utf8_lossy(bytes)
-        .lines()
-        .filter_map(|line| serde_json::from_str(line).ok())
-        .collect()
-}
-
 fn stdout_entries(run: &ObservedRun, io: &ProviderIo) -> Result<Vec<Value>, AdapterError> {
-    Ok(json_lines(&io.files.read(&run.stdout, STDOUT_LIMIT)?))
+    Ok(json_lines(&String::from_utf8_lossy(&io.files.read(&run.stdout, STDOUT_LIMIT)?)).collect())
 }
 
 fn resume_hint(entries: &[Value]) -> Option<String> {
@@ -66,7 +57,7 @@ fn wires(session: &str, io: &ProviderIo) -> Result<Vec<PathBuf>, AdapterError> {
 
 fn wire_metadata(fields: &mut Map<String, Value>, wire: &[u8]) {
     let (mut input, mut output) = (0, 0);
-    for entry in json_lines(wire) {
+    for entry in json_lines(&String::from_utf8_lossy(wire)) {
         match entry["type"].as_str() {
             Some("profile.bind") => {
                 for (key, field) in [
@@ -78,7 +69,7 @@ fn wire_metadata(fields: &mut Map<String, Value>, wire: &[u8]) {
                 ] {
                     fields.insert(key.into(), entry[field].clone());
                 }
-                fields.insert("agents_md".into(), json!(truthy(&entry["agentsMdPaths"])));
+                fields.insert("agents_md".into(), json!(python_truth(&entry["agentsMdPaths"])));
             }
             Some("permission.set_mode") => {
                 fields.insert("modo_permisos".into(), entry["mode"].clone());
@@ -166,29 +157,6 @@ pub(super) fn sources(
         });
     }
     Ok(sources)
-}
-
-fn summary(input: &Value) -> String {
-    let only = input
-        .as_object()
-        .filter(|fields| fields.len() == 1)
-        .and_then(|fields| fields.values().next());
-    match only.unwrap_or(input) {
-        Value::String(text) => text.clone(),
-        _ => input.to_string(),
-    }
-}
-
-fn content_text(content: &Value) -> String {
-    match content {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .collect::<Vec<_>>()
-            .join("\n"),
-        _ => String::new(),
-    }
 }
 
 fn message(speaker: Speaker, text: &str) -> Option<EventBody> {

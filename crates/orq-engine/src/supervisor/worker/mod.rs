@@ -11,14 +11,15 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Utc};
 use orq_core::config::Integration;
 use orq_core::projection::WorkerState;
+use orq_core::python::python_text_mode;
 use orq_core::rounding::round_half_even;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-pub use handoff::{HostedRun, RUN_DIR_ENV, RUN_ID_ENV};
+pub use handoff::{HostedRun, LaunchRecord, RUN_DIR_ENV, RUN_ID_ENV, is_reparse_point};
 
-use self::handoff::{Handoff, LaunchRecord, Terminal, report_text};
-use self::legacy::{iso, now, path_text, read_briefs, suffixed, text_file, write_meta};
+use self::handoff::{Handoff, Terminal, report_text};
+use self::legacy::{iso, now, path_text, read_briefs, suffixed, write_meta};
 use super::process::{CommandSpec, StopReason, resolve_executable, spawn_files, validate_argv};
 use crate::providers::{
     AdapterError, LaunchRequest, LaunchSpec, ObservedRun, ProviderAdapter, ProviderIo,
@@ -358,7 +359,7 @@ impl Worker<'_> {
             && !path.exists()
             && let Some(text) = &report
         {
-            fs::write(path, text_file(text))?;
+            fs::write(path, python_text_mode(text))?;
             self.meta.insert("salida_existe".into(), true.into());
             self.meta
                 .insert("salida_origen".into(), REPORT_ORIGIN.into());

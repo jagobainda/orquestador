@@ -3,6 +3,7 @@ use std::path::Path;
 use chrono::{SecondsFormat, Utc};
 use orq_core::config::{Provider, find_provider, parse_document};
 use orq_core::provider::IntegrationKind;
+use orq_core::python::{python_text, python_truth};
 use serde_json::{Map, Value, json};
 
 use super::CommandError;
@@ -212,14 +213,14 @@ fn assign(context: &CommandContext, snapshot: &QuotaSnapshot) -> Result<Reading,
         .filter(|(_, used)| !**used)
         .map(|(meter, _)| {
             let scope = Some(field(meter, "scope"))
-                .filter(|scope| truthy(scope))
+                .filter(|scope| python_truth(scope))
                 .unwrap_or_else(|| field(meter, "limit_id"));
             format!(
                 "{}: medidor {} (scope/limit {}) sin presupuesto en proveedores.json: {} % restante",
                 snapshot.provider,
-                text(field(meter, "id")),
-                text(scope),
-                text(field(meter, "restante_pct")),
+                python_text(field(meter, "id")),
+                python_text(scope),
+                python_text(field(meter, "restante_pct")),
             )
         })
         .collect();
@@ -254,27 +255,6 @@ fn field<'a>(meter: &'a Map<String, Value>, key: &str) -> &'a Value {
 
 fn number(value: &Value) -> f64 {
     value.as_f64().unwrap_or(f64::INFINITY)
-}
-
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64() != Some(0.0),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(items) => !items.is_empty(),
-        Value::Object(fields) => !fields.is_empty(),
-    }
-}
-
-fn text(value: &Value) -> String {
-    match value {
-        Value::Null => "None".into(),
-        Value::Bool(true) => "True".into(),
-        Value::Bool(false) => "False".into(),
-        Value::String(text) => text.clone(),
-        value => value.to_string(),
-    }
 }
 
 fn now() -> String {

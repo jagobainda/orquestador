@@ -327,15 +327,16 @@ fn quota_parser_keeps_python_warnings_clamps_and_extra_usage() {
 }
 
 #[test]
-fn quota_without_a_server_is_unknown_not_free() {
+fn quota_resolves_the_executable_before_the_transport() {
     let fake = FakeIo::default();
-    contract::assert_unknown_quota(&Adapter, &cli(), &fake);
-    let expected = serde_json::from_value(snapshot(
-        json!([]),
-        &["cuota de Kimi no disponible (no se encuentra 'kimi' en PATH): desconocida, no libre"],
-    ))
-    .unwrap();
-    contract::assert_quota(&Adapter, &cli(), &fake, Ok(Some(expected)));
+    contract::assert_quota(
+        &Adapter,
+        &cli(),
+        &fake,
+        Err(AdapterError::Unavailable(
+            "no se encuentra 'kimi' en PATH".into(),
+        )),
+    );
     for spawned in fake.sessions_spawned() {
         assert_eq!(spawned.args[..3], ["web", "--no-open", "--port"]);
         assert_ne!(spawned.args[3].parse::<u16>().unwrap(), 0);
@@ -348,6 +349,21 @@ fn quota_without_a_server_is_unknown_not_free() {
         Adapter.quota(&unconfigured, &fake.io()),
         Err(AdapterError::InvalidRequest(_))
     ));
+}
+
+#[test]
+fn quota_without_a_server_is_unknown_not_free() {
+    let unknown = usage(
+        Err(AdapterError::Unavailable("sin servidor".into())),
+        HOUR.into(),
+    );
+    assert_eq!(
+        serde_json::to_value(unknown).unwrap(),
+        snapshot(
+            json!([]),
+            &["cuota de Kimi no disponible (sin servidor): desconocida, no libre"],
+        )
+    );
 }
 
 #[test]

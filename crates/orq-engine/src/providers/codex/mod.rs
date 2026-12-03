@@ -4,9 +4,8 @@ pub mod transcript;
 #[cfg(test)]
 mod provider_contract_codex;
 
-use std::path::Path;
-
 use chrono::{DateTime, SecondsFormat};
+use orq_core::python::python_truth;
 use orq_core::config::Integration;
 use orq_core::provider::{
     IntegrationDescriptor, IntegrationKind, ProviderDescriptor, ProviderFeature,
@@ -14,12 +13,7 @@ use orq_core::provider::{
 use serde_json::{Map, Value, json};
 
 use self::app_server::AppServer;
-use super::{
-    AdapterError, Availability, CatalogModel, LaunchRequest, LaunchSpec, ObservedEvent,
-    ObservedRun, ProbeRequest, ProcessSpec, ProviderAdapter, ProviderIo, QuotaSnapshot,
-    SessionMetadata, StdinKind, TranscriptContext, TranscriptRecord, TranscriptSource,
-    probe_version,
-};
+use super::{AdapterError, Availability, CatalogModel, LaunchRequest, LaunchSpec, ObservedEvent, ObservedRun, ProbeRequest, ProcessSpec, ProviderAdapter, ProviderIo, QuotaSnapshot, SessionMetadata, StdinKind, TranscriptContext, TranscriptRecord, TranscriptSource, executable, probe_version, remaining, utf8};
 
 pub struct Adapter;
 
@@ -50,21 +44,6 @@ static DESCRIPTOR: ProviderDescriptor = ProviderDescriptor {
         brief_by_file: false,
     }],
 };
-
-fn executable(integration: &Integration) -> Result<String, AdapterError> {
-    integration.ejecutable.clone().ok_or_else(|| {
-        AdapterError::InvalidRequest(format!(
-            "la integración {} no declara 'ejecutable'",
-            integration.adaptador
-        ))
-    })
-}
-
-fn utf8(path: &Path) -> Result<String, AdapterError> {
-    path.to_str()
-        .map(str::to_owned)
-        .ok_or_else(|| AdapterError::InvalidRequest("ruta no UTF-8".into()))
-}
 
 fn process_spec(
     integration: &Integration,
@@ -120,27 +99,6 @@ fn snapshot(observed_at: String) -> QuotaSnapshot {
         meters: Vec::new(),
         warnings: Vec::new(),
         extra_usage: None,
-    }
-}
-
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64() != Some(0.0),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(items) => !items.is_empty(),
-        Value::Object(fields) => !fields.is_empty(),
-    }
-}
-
-fn remaining(percent: &Value) -> Value {
-    match percent.as_i64() {
-        Some(percent) => json!(100i64.saturating_sub(percent).max(0)),
-        None => match 100.0 - percent.as_f64().unwrap_or_default() {
-            remaining if remaining > 0.0 => json!(remaining),
-            _ => json!(0),
-        },
     }
 }
 
@@ -217,7 +175,7 @@ fn parse_rate_limits(result: &Value, observed_at: String) -> QuotaSnapshot {
             }
         }
     }
-    if truthy(&result["rateLimitResetCredits"]) {
+    if python_truth(&result["rateLimitResetCredits"]) {
         snapshot.warnings.push(CREDITS_WARNING.into());
     }
     snapshot
@@ -263,7 +221,7 @@ fn list_models(server: &mut AppServer) -> Result<Vec<CatalogModel>, AdapterError
                 .flatten()
                 .filter_map(catalog_model),
         );
-        cursor = Some(page["nextCursor"].clone()).filter(truthy);
+        cursor = Some(page["nextCursor"].clone()).filter(python_truth);
         if cursor.is_none() {
             break;
         }

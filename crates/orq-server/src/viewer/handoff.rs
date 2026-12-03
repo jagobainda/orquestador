@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use chrono::{DateTime, Utc};
-use orq_core::projection::{ROOT_AGENT_ID, Worker, WorkerRole, WorkerState};
+use orq_core::projection::{ROOT_AGENT_ID, Worker, launch_agent_id};
 use orq_engine::providers::{ObservedRun, TranscriptContext};
+use orq_engine::supervisor::worker::LaunchRecord;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
@@ -14,28 +15,6 @@ use uuid::Uuid;
 use super::tail::is_plain_file;
 
 const FILE_LIMIT: u64 = 1 << 20;
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct LaunchRecord {
-    pub launch_id: Uuid,
-    task_id: Option<String>,
-    provider: String,
-    pub integration: String,
-    model: String,
-    effort: Option<String>,
-    role: WorkerRole,
-    selection_reason: Option<String>,
-    cwd: PathBuf,
-    stdout_path: PathBuf,
-    stderr_path: PathBuf,
-    pub session_id: Option<String>,
-    pub state: WorkerState,
-    started_at: DateTime<Utc>,
-    ended_at: Option<DateTime<Utc>>,
-    exit_code: Option<i64>,
-    report: Option<String>,
-}
 
 #[derive(Debug, Default, Deserialize)]
 pub(super) struct Plan {
@@ -50,65 +29,57 @@ struct PlanTask {
     files: Vec<String>,
 }
 
-pub(super) const LAUNCH_PREFIX: &str = "launch:";
-
-fn launch_agent(launch_id: Uuid) -> String {
-    format!("{LAUNCH_PREFIX}{launch_id}")
+pub(super) fn worker(record: &LaunchRecord, plan: &Plan) -> Worker {
+    let task = record
+        .task_id
+        .as_ref()
+        .and_then(|id| plan.tasks.iter().find(|task| task.id == *id));
+    Worker {
+        id: launch_agent_id(record.launch_id),
+        parent_id: Some(ROOT_AGENT_ID.into()),
+        phase: task.and_then(|task| task.phase.clone()),
+        role: Some(record.role),
+        provider: record.provider.clone(),
+        model: Some(record.model.clone()),
+        effort: record.effort.clone(),
+        selection_reason: record.selection_reason.clone(),
+        state: record.state,
+        started_at: Some(record.started_at),
+        duration_ms: record
+            .ended_at
+            .map(|ended| elapsed_ms(record.started_at, ended)),
+        exit_code: record.exit_code,
+        assigned_files: task.map(|task| task.files.clone()).unwrap_or_default(),
+        report: record.report.clone(),
+    }
 }
 
-impl LaunchRecord {
-    pub fn worker(&self, plan: &Plan) -> Worker {
-        let task = self
-            .task_id
-            .as_ref()
-            .and_then(|id| plan.tasks.iter().find(|task| task.id == *id));
-        Worker {
-            id: launch_agent(self.launch_id),
-            parent_id: Some(ROOT_AGENT_ID.into()),
-            phase: task.and_then(|task| task.phase.clone()),
-            role: Some(self.role),
-            provider: self.provider.clone(),
-            model: Some(self.model.clone()),
-            effort: self.effort.clone(),
-            selection_reason: self.selection_reason.clone(),
-            state: self.state,
-            started_at: Some(self.started_at),
-            duration_ms: self
-                .ended_at
-                .map(|ended| elapsed_ms(self.started_at, ended)),
-            exit_code: self.exit_code,
-            assigned_files: task.map(|task| task.files.clone()).unwrap_or_default(),
-            report: self.report.clone(),
-        }
+pub(super) fn observed_run(record: &LaunchRecord, run_id: Uuid) -> ObservedRun {
+    ObservedRun {
+        run_id: Some(run_id),
+        launch_id: Some(record.launch_id),
+        integration: record.integration.clone(),
+        session_id: record.session_id.clone(),
+        cwd: record.cwd.clone().into(),
+        started_at: record.started_at,
+        stdout: record.stdout_path.clone().into(),
+        stderr: record.stderr_path.clone().into(),
+        report: None,
+        outcome: None,
     }
+}
 
-    pub fn observed_run(&self, run_id: Uuid) -> ObservedRun {
-        ObservedRun {
-            run_id: Some(run_id),
-            launch_id: Some(self.launch_id),
-            integration: self.integration.clone(),
-            session_id: self.session_id.clone(),
-            cwd: self.cwd.clone(),
-            started_at: self.started_at,
-            stdout: self.stdout_path.clone(),
-            stderr: self.stderr_path.clone(),
-            report: None,
-            outcome: None,
-        }
-    }
-
-    pub fn context(&self, run_id: Uuid) -> TranscriptContext {
-        TranscriptContext {
-            run_id,
-            agent_id: launch_agent(self.launch_id),
-            parent_agent_id: Some(ROOT_AGENT_ID.into()),
-            role: Some(self.role),
-            provider: self.provider.clone(),
-            model: Some(self.model.clone()),
-            effort: self.effort.clone(),
-            received_at: Utc::now(),
-            correlation: HashMap::new(),
-        }
+pub(super) fn context(record: &LaunchRecord, run_id: Uuid) -> TranscriptContext {
+    TranscriptContext {
+        run_id,
+        agent_id: launch_agent_id(record.launch_id),
+        parent_agent_id: Some(ROOT_AGENT_ID.into()),
+        role: Some(record.role),
+        provider: record.provider.clone(),
+        model: Some(record.model.clone()),
+        effort: record.effort.clone(),
+        received_at: Utc::now(),
+        correlation: HashMap::new(),
     }
 }
 

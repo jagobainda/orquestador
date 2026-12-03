@@ -2,6 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use orq_core::config::find_model;
+use orq_core::python::python_text_mode;
 use serde_json::{Map, Value, json};
 
 use super::CommandError;
@@ -28,12 +29,7 @@ pub fn read(path: Option<&Path>) -> Result<CapacityDocument, CommandError> {
 }
 
 pub fn write(path: &Path, capacity: &CapacityDocument) -> Result<(), CommandError> {
-    let text = serde_json::to_string_pretty(capacity)?;
-    let text = if cfg!(windows) {
-        text.replace('\n', "\r\n")
-    } else {
-        text
-    };
+    let text = python_text_mode(&serde_json::to_string_pretty(capacity)?);
     Ok(write_atomic(path, text.as_bytes())?)
 }
 

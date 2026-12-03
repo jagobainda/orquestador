@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use orq_core::python::python_truth;
+use orq_core::secrets::bounded_text;
 use orq_core::event::{
     EventBody, INPUT_SUMMARY_LIMIT, Message, ResultOutcome, ResultScope, Speaker, Status,
     StatusState, TEXT_LIMIT, ToolResult, ToolUse, TurnResult,
@@ -8,11 +10,7 @@ use rusqlite::{Connection, OpenFlags};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use super::truthy;
-use crate::providers::{
-    AdapterError, ObservedEvent, ObservedRun, ProviderIo, RecordPayload, SessionMetadata,
-    TranscriptContext, TranscriptLocation, TranscriptRecord, TranscriptSource, bounded_text,
-};
+use crate::providers::{AdapterError, ObservedEvent, ObservedRun, ProviderIo, RecordPayload, SessionMetadata, TranscriptContext, TranscriptLocation, TranscriptRecord, TranscriptSource, json_lines};
 
 const STDOUT_LIMIT: u64 = 64 << 20;
 const CORRELATION_LIMIT: usize = 4096;
@@ -26,19 +24,12 @@ const TOKEN_KEYS: [(&str, &str); 5] = [
     ("total", "total_tokens"),
 ];
 
-pub(super) fn json_lines(bytes: &[u8]) -> Vec<Value> {
-    String::from_utf8_lossy(bytes)
-        .lines()
-        .filter_map(|line| serde_json::from_str(line).ok())
-        .collect()
-}
-
 fn stdout_entries(run: &ObservedRun, io: &ProviderIo) -> Result<Vec<Value>, AdapterError> {
-    Ok(json_lines(&io.files.read(&run.stdout, STDOUT_LIMIT)?))
+    Ok(json_lines(&String::from_utf8_lossy(&io.files.read(&run.stdout, STDOUT_LIMIT)?)).collect())
 }
 
 fn copy_truthy(fields: &mut Map<String, Value>, key: &str, value: &Value) {
-    if truthy(value) {
+    if python_truth(value) {
         fields.insert(key.into(), value.clone());
     }
 }
@@ -53,7 +44,7 @@ fn result_metadata(fields: &mut Map<String, Value>, entry: &Value) {
     }
     let denied = [&result["denied_actions"], &entry["denied_actions"]]
         .into_iter()
-        .find(|denied| truthy(denied));
+        .find(|denied| python_truth(denied));
     if let Some(denied) = denied {
         fields.insert("acciones_denegadas".into(), denied.clone());
     }
@@ -205,7 +196,7 @@ fn tool_events(step: &Value, call_id: &str, done: bool) -> Vec<(String, EventBod
     }
     if done {
         let error = &info["error"];
-        let failed = truthy(error);
+        let failed = python_truth(error);
         let output = if failed {
             error["message"]
                 .as_str()

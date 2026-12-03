@@ -7,6 +7,7 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, OpenFlags};
 
 use super::{HISTORY, MigrateError};
+use crate::store::legacy::user_version;
 use crate::store::portable::database;
 
 #[cfg(windows)]
@@ -33,7 +34,7 @@ pub(super) fn content(path: &Path) -> rusqlite::Result<Content> {
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
-    let version = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    let version = user_version(&conn)?;
     let tables: Vec<String> = conn
         .prepare(
             "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*' ORDER BY name",

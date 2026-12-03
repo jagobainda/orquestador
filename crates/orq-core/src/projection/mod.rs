@@ -6,6 +6,15 @@ use crate::event::Event;
 use crate::interaction::{Interaction, InteractionRef};
 
 pub const ROOT_AGENT_ID: &str = "root";
+pub const LAUNCH_AGENT_PREFIX: &str = "launch:";
+
+pub fn task_agent_id(task_id: &str) -> String {
+    format!("task:{task_id}")
+}
+
+pub fn launch_agent_id(launch_id: Uuid) -> String {
+    format!("{LAUNCH_AGENT_PREFIX}{launch_id}")
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

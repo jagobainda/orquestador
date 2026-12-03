@@ -1,3 +1,4 @@
+use orq_core::python::python_text;
 use std::net::{Ipv4Addr, TcpListener};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
@@ -25,14 +26,30 @@ pub(super) fn get(
     io: &ProviderIo,
     path: &str,
 ) -> Result<Value, AdapterError> {
-    let mut session = io.commands.spawn(&SessionRequest {
+    query(start(executable, port, io)?, port, io, path)
+}
+
+pub(super) fn start(
+    executable: String,
+    port: u16,
+    io: &ProviderIo,
+) -> Result<Box<dyn ProcessSession>, AdapterError> {
+    io.commands.spawn(&SessionRequest {
         executable,
         args: ["web", "--no-open", "--port", &port.to_string()]
             .map(str::to_owned)
             .to_vec(),
         stdin: false,
         merge_stderr: true,
-    })?;
+    })
+}
+
+pub(super) fn query(
+    mut session: Box<dyn ProcessSession>,
+    port: u16,
+    io: &ProviderIo,
+    path: &str,
+) -> Result<Value, AdapterError> {
     let result = token(session.as_mut()).and_then(|bearer| {
         io.http.get(&HttpRequest {
             port,
@@ -79,13 +96,5 @@ fn data(body: &[u8], path: &str) -> Result<Value, AdapterError> {
             "kimi web {path}: respuesta no satisfactoria ({})",
             python_text(&response["msg"])
         )))
-    }
-}
-
-pub(super) fn python_text(value: &Value) -> String {
-    match value {
-        Value::String(text) => text.clone(),
-        Value::Null => "None".into(),
-        other => other.to_string(),
     }
 }

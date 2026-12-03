@@ -20,7 +20,7 @@ pub use record::ModelDecision;
 pub type Row = Map<String, Value>;
 
 pub const SCHEMA_VERSION: i64 = 3;
-const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
+pub(super) const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
 pub const SOURCES: [&str; 4] = ["usuario", "objetiva", "revision", "orquestador"];
 pub const RESULTS: [&str; 3] = ["exito", "parcial", "fallo"];
 pub const ASSIGNMENT_STATES: [&str; 5] =
@@ -171,9 +171,10 @@ impl History {
         }
         let conn = Connection::open_with_flags(
             path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         configure(&conn)?;
+        conn.pragma_update(None, "query_only", "ON")?;
         let version = user_version(&conn)?;
         check_supported(version)?;
         match version {
@@ -200,12 +201,12 @@ impl History {
     }
 }
 
-fn configure(conn: &Connection) -> rusqlite::Result<()> {
+pub(super) fn configure(conn: &Connection) -> rusqlite::Result<()> {
     conn.busy_timeout(BUSY_TIMEOUT)?;
     conn.pragma_update(None, "foreign_keys", "ON")
 }
 
-fn enable_wal(conn: &Connection) -> rusqlite::Result<()> {
+pub(super) fn enable_wal(conn: &Connection) -> rusqlite::Result<()> {
     let deadline = Instant::now() + BUSY_TIMEOUT;
     loop {
         match conn
@@ -222,7 +223,7 @@ fn enable_wal(conn: &Connection) -> rusqlite::Result<()> {
     }
 }
 
-fn user_version(conn: &Connection) -> rusqlite::Result<i64> {
+pub(super) fn user_version(conn: &Connection) -> rusqlite::Result<i64> {
     conn.pragma_query_value(None, "user_version", |row| row.get(0))
 }
 

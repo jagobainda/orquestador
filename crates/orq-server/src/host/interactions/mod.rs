@@ -1,7 +1,7 @@
 use orq_core::event::TEXT_LIMIT;
 use orq_core::interaction::Answer;
-use orq_core::projection::{ClosedInteraction, InteractionOutcome};
-use orq_engine::providers::bounded_text;
+use orq_core::projection::{ClosedInteraction, InteractionOutcome, task_agent_id};
+use orq_core::secrets::bounded_text;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -42,7 +42,7 @@ impl InteractionBroker for ClaudeInteractions {
         let source_agent_id = request["agent_id"]
             .as_str()
             .filter(|agent| is_nonblank(agent))
-            .map(|agent| format!("task:{}", display(agent)));
+            .map(|agent| task_agent_id(&display(agent)));
         let opened = if request["tool_name"] == QUESTION_TOOL {
             question::open(id, source_agent_id, &request["input"])
                 .map(|(interaction, pending)| (interaction, PendingRequest::Question(pending)))

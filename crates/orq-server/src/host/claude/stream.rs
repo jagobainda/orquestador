@@ -3,9 +3,11 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use orq_core::event::{Event, EventBody, Message, Speaker, TEXT_LIMIT};
-use orq_core::projection::RunState;
+use orq_core::projection::{RunState, WorkerRole};
+use orq_core::secrets::bounded_text;
 use orq_engine::providers::claude::Adapter;
-use orq_engine::providers::{ProviderAdapter, RecordPayload, TranscriptRecord, bounded_text};
+use orq_engine::providers::claude::transcript::SUBAGENT_TOOLS;
+use orq_engine::providers::{ProviderAdapter, RecordPayload, TranscriptRecord};
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::ChildStdout;
@@ -25,7 +27,6 @@ const SENSITIVE_FIELDS: [&str; 4] = [
     "messaging_socket_path",
     "output_file",
 ];
-const SUBAGENT_TOOLS: [&str; 2] = ["Agent", "Task"];
 const AGENT_CALL_LIMIT: usize = 4096;
 const SKILL_EVENT_ID: &str = "skill:orquestador";
 const SKILL_LOADED: &str = "Skill orquestador cargada.";
@@ -232,12 +233,12 @@ impl State {
     fn task_link(&self, entry: &Value) -> Option<HostObservation> {
         let task_id = entry["task_id"].as_str()?;
         let tool_use_id = entry["tool_use_id"].as_str()?;
-        let parent_agent_id = self.agent_calls.get(tool_use_id)?;
+        let (parent_agent_id, role) = self.agent_calls.get(tool_use_id)?;
         Some(HostObservation::Task(TaskLink {
             task_id: task_id.into(),
             tool_use_id: tool_use_id.into(),
             parent_agent_id: parent_agent_id.clone(),
-            role: None,
+            role: *role,
             description: entry["description"]
                 .as_str()
                 .map(|text| bounded_text(text, TEXT_LIMIT)),
@@ -257,20 +258,37 @@ impl State {
         events
             .into_iter()
             .map(|observed| {
-                self.remember_agent_call(&observed.event);
+                self.remember_agent_call(&observed.event, &record);
                 HostObservation::Transcript(observed.event)
             })
             .collect()
     }
 
-    fn remember_agent_call(&mut self, event: &Event) {
+    fn remember_agent_call(&mut self, event: &Event, record: &TranscriptRecord) {
         if let EventBody::ToolUse(tool) = &event.body
             && SUBAGENT_TOOLS.contains(&tool.name.as_str())
             && self.agent_calls.len() < AGENT_CALL_LIMIT
         {
-            self.agent_calls
-                .insert(tool.call_id.clone(), event.agent_id.clone());
+            self.agent_calls.insert(
+                tool.call_id.clone(),
+                (event.agent_id.clone(), subagent_role(record, &tool.call_id)),
+            );
         }
+    }
+}
+
+fn subagent_role(record: &TranscriptRecord, call_id: &str) -> Option<WorkerRole> {
+    let RecordPayload::Json(entry) = &record.payload else {
+        return None;
+    };
+    let kind = entry["message"]["content"]
+        .as_array()?
+        .iter()
+        .find(|block| block["id"] == call_id)?["input"]["subagent_type"]
+        .as_str()?;
+    match kind {
+        "Explore" => Some(WorkerRole::Exploration),
+        kind => WorkerRole::from_legacy(kind),
     }
 }
 

@@ -3,11 +3,12 @@ use std::borrow::Cow;
 use orq_core::config::Integration;
 use orq_core::event::{EventBody, Message, Speaker, TEXT_LIMIT};
 use orq_core::provider::ProviderDescriptor;
+use orq_core::secrets::bounded_text;
 
 use super::{
     AdapterError, Availability, LaunchRequest, LaunchSpec, ObservedEvent, ObservedRun,
     ProbeRequest, ProviderAdapter, ProviderIo, RecordPayload, TranscriptContext,
-    TranscriptLocation, TranscriptRecord, TranscriptSource, bounded_text,
+    TranscriptLocation, TranscriptRecord, TranscriptSource,
 };
 
 pub struct Adapter;

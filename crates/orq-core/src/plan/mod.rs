@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-use crate::config::{python_string_repr, python_truth};
+use crate::python::{python_string_repr, python_truth, python_truth_field};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Plan {
@@ -20,7 +20,11 @@ pub struct Task {
     pub state: Option<String>,
     #[serde(rename = "archivos", default)]
     pub files: Vec<String>,
-    #[serde(rename = "solo_lectura", default, deserialize_with = "truthy")]
+    #[serde(
+        rename = "solo_lectura",
+        default,
+        deserialize_with = "python_truth_field"
+    )]
     pub read_only: bool,
     #[serde(rename = "reasignada_desde", default)]
     pub reassigned_from: Option<String>,
@@ -212,10 +216,6 @@ fn tasks_or_empty<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Task
         return Ok(Vec::new());
     }
     serde_json::from_value(tasks).map_err(serde::de::Error::custom)
-}
-
-fn truthy<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
-    Value::deserialize(deserializer).map(|value| python_truth(&value))
 }
 
 impl Task {

@@ -2,7 +2,7 @@ use super::SelectionError;
 
 const MAX_MINRUN: usize = 64;
 
-pub(super) fn sort_by_less<T>(
+pub fn sort_by_less<T>(
     values: &mut [T],
     mut is_less: impl FnMut(&T, &T) -> bool,
 ) -> Result<(), SelectionError> {
@@ -67,7 +67,3 @@ fn ascending_end<T>(
     }
     end
 }
-
-#[cfg(test)]
-#[path = "../../tests/selection/short_sort.rs"]
-mod tests;

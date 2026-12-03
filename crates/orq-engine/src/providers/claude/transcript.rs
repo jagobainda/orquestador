@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
+use orq_core::projection::task_agent_id;
+use orq_core::secrets::bounded_text;
 use orq_core::event::{
     EventBody, INPUT_SUMMARY_LIMIT, Message, ResultOutcome, ResultScope, Speaker, Status,
     StatusState, TEXT_LIMIT, ToolResult, ToolUse, TurnResult,
@@ -8,26 +10,18 @@ use orq_core::event::{
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::providers::{
-    AdapterError, ObservedEvent, ObservedRun, ProviderIo, RecordPayload, SessionMetadata,
-    TranscriptContext, TranscriptLocation, TranscriptRecord, TranscriptSource, bounded_text,
-};
+use crate::providers::{AdapterError, ObservedEvent, ObservedRun, ProviderIo, RecordPayload, SessionMetadata, TranscriptContext, TranscriptLocation, TranscriptRecord, TranscriptSource, content_text, json_lines, summary};
 
 const STDOUT_LIMIT: u64 = 64 << 20;
 const SLUG_LIMIT: usize = 200;
 const SUBAGENT_LIMIT: usize = 64;
 pub(super) const CORRELATION_LIMIT: usize = 4096;
-const SUBAGENT_TOOLS: [&str; 2] = ["Agent", "Task"];
+pub const SUBAGENT_TOOLS: [&str; 2] = ["Agent", "Task"];
 const TASK_EVENTS: [&str; 2] = ["task_started", "task_notification"];
 
 struct Child {
     agent_id: String,
     parent_agent_id: String,
-}
-
-pub(super) fn json_lines(text: &str) -> impl DoubleEndedIterator<Item = Value> + '_ {
-    text.lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
 }
 
 pub(super) fn session_metadata(
@@ -180,7 +174,7 @@ fn child(task: Option<&str>, call: Option<&str>, context: &TranscriptContext) ->
         .map(str::to_owned)
         .or_else(|| linked("task"))
         .or_else(|| call.clone())?;
-    let agent_id = format!("task:{task}");
+    let agent_id = task_agent_id(&task);
     (agent_id != context.agent_id).then(|| Child {
         agent_id,
         parent_agent_id: linked("caller").unwrap_or_else(|| context.agent_id.clone()),
@@ -197,16 +191,6 @@ fn message(speaker: Speaker, text: &str) -> Option<EventBody> {
     })
 }
 
-fn summary(input: &Value) -> String {
-    if let Some(fields) = input.as_object()
-        && fields.len() == 1
-        && let Some(Value::String(only)) = fields.values().next()
-    {
-        return only.clone();
-    }
-    input.to_string()
-}
-
 fn tool_use(block: &Value, caller: &str, context: &mut TranscriptContext) -> Option<EventBody> {
     let call_id = block["id"].as_str()?;
     let name = block["name"].as_str().unwrap_or_default();
@@ -220,18 +204,6 @@ fn tool_use(block: &Value, caller: &str, context: &mut TranscriptContext) -> Opt
     }))
 }
 
-fn result_text(content: &Value) -> String {
-    match content {
-        Value::String(text) => text.clone(),
-        Value::Array(blocks) => blocks
-            .iter()
-            .filter_map(|block| block["text"].as_str())
-            .collect::<Vec<_>>()
-            .join("\n"),
-        _ => String::new(),
-    }
-}
-
 fn tool_result(entry: &Value, block: &Value, context: &mut TranscriptContext) -> Option<EventBody> {
     let call_id = block["tool_use_id"].as_str()?;
     if let Some(task) = [&entry["tool_use_result"], &entry["toolUseResult"]]
@@ -242,7 +214,7 @@ fn tool_result(entry: &Value, block: &Value, context: &mut TranscriptContext) ->
     }
     Some(EventBody::ToolResult(ToolResult {
         call_id: bounded_text(call_id, TEXT_LIMIT),
-        output: bounded_text(&result_text(&block["content"]), TEXT_LIMIT),
+        output: bounded_text(&content_text(&block["content"]), TEXT_LIMIT),
         is_error: block["is_error"].as_bool().unwrap_or(false),
     }))
 }

@@ -2,16 +2,15 @@ mod candidates;
 mod evidence;
 mod quota;
 mod result;
-mod short_sort;
+pub mod short_sort;
 mod types;
 
 use chrono::{DateTime, Utc};
 use serde_json::{Number, Value};
 
-use crate::config::{
-    Config, Model, Policy, Provider, prohibition, python_string_repr, python_truth,
-};
+use crate::config::{Config, Model, Policy, Provider, prohibition};
 use crate::provider::ProviderDescriptor;
+use crate::python::{python_string_repr, python_truth};
 
 use candidates::{Candidate, Eligibility, EvidenceClass, compare, tier_rank};
 use result::build_result;
@@ -25,7 +24,7 @@ pub use evidence::{
 pub use quota::{assess_quota, orchestrator_budgets};
 pub use types::*;
 
-use types::{optional_date, truthy};
+use types::optional_date;
 
 pub struct SelectionInput<'a> {
     pub config: &'a Config,
@@ -186,7 +185,7 @@ pub fn select(input: SelectionInput<'_>) -> Result<SelectionResult, SelectionErr
             let profile = profile(
                 samples,
                 &task.categories,
-                Some(task.complexity),
+                task.complexity.as_f64(),
                 &policy.selection,
                 now,
             )?;
@@ -472,7 +471,7 @@ fn selection_reason(
         let provisional = profile(
             other_versions,
             &task.categories,
-            Some(task.complexity),
+            task.complexity.as_f64(),
             &input.policy.selection,
             input.now,
         )?;

@@ -1,5 +1,7 @@
 use serde_json::Value;
 
+use crate::python::python_text;
+
 use super::{
     AuthorizationOption, CandidateOutput, Confidence, ModelState, PendingAuthorization,
     SelectedModel, SelectionResult, Task, candidates::Candidate, float_text,
@@ -29,7 +31,7 @@ pub(super) fn build_result(
     reason: String,
     state: &ModelState,
 ) -> SelectionResult {
-    let task_id = task.id.as_deref().unwrap_or("None");
+    let task_id = task.id.as_ref().map_or("None".into(), python_text);
     let mut result = SelectionResult {
         task: task.id.clone(),
         action: action.into(),

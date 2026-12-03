@@ -7,8 +7,9 @@ use orq_core::event::{Event, EventBody, Message, Speaker, TEXT_LIMIT};
 use orq_core::projection::{
     ClosedInteraction, InteractionOutcome, ROOT_AGENT_ID, RunState, WorkerRole,
 };
+use orq_core::secrets::bounded_text;
 use orq_engine::providers::claude::Adapter;
-use orq_engine::providers::{ProviderAdapter, TranscriptContext, bounded_text};
+use orq_engine::providers::{ProviderAdapter, TranscriptContext};
 use orq_engine::supervisor::process::{CommandSpec, spawn_piped};
 use process_wrap::tokio::ChildWrapper;
 use serde::Deserialize;
@@ -53,7 +54,7 @@ pub(super) struct State {
     pub(super) announce_skill: bool,
     pub(super) requests: HashMap<String, oneshot::Sender<Option<Value>>>,
     pub(super) messages: HashMap<Uuid, String>,
-    pub(super) agent_calls: HashMap<String, String>,
+    pub(super) agent_calls: HashMap<String, (String, Option<WorkerRole>)>,
     pub(super) context: TranscriptContext,
 }
 

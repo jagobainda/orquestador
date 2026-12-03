@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use orq_core::projection::{WorkerRole, WorkerState};
-use serde::Serialize;
+use orq_core::secrets::bounded_text;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::providers::bounded_text;
 use crate::store::config::write_atomic;
 use crate::store::paths::DataRoot;
 
@@ -57,9 +57,9 @@ impl HostedRun {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct LaunchRecord {
+pub struct LaunchRecord {
     pub launch_id: Uuid,
     pub assignment_id: Option<i64>,
     pub task_id: Option<String>,
@@ -177,13 +177,13 @@ fn is_plain_dir(path: &Path) -> bool {
 }
 
 #[cfg(windows)]
-fn is_reparse_point(metadata: &fs::Metadata) -> bool {
+pub fn is_reparse_point(metadata: &fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
 
     metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
 #[cfg(not(windows))]
-fn is_reparse_point(_metadata: &fs::Metadata) -> bool {
+pub fn is_reparse_point(_metadata: &fs::Metadata) -> bool {
     false
 }

@@ -1,8 +1,10 @@
 use std::fs;
 use std::io::{self, Read};
 
+use orq_core::config::ConfigError;
 use orq_engine::commands::context::CommandContext;
 use orq_engine::providers::REGISTRY;
+use orq_engine::store::config::ConfigStoreError;
 use orq_engine::store::paths::{DataRoot, Overrides, PathEnv};
 use serde_json::Value;
 
@@ -28,7 +30,21 @@ pub fn load_context(cli: &Cli) -> Result<CommandContext, CliError> {
         policy: cli.policy.as_deref(),
         db: cli.db.as_deref(),
     };
-    Ok(CommandContext::load(&root, overrides, &REGISTRY)?)
+    CommandContext::load(&root, overrides, &REGISTRY).map_err(|error| match error {
+        ConfigStoreError::Io { path, source }
+            if source.kind() == io::ErrorKind::NotFound
+                && [&cli.config, &cli.policy]
+                    .into_iter()
+                    .flatten()
+                    .any(|explicit| *explicit == path) =>
+        {
+            ConfigStoreError::Invalid(ConfigError {
+                errors: vec![format!("{}: no existe", path.display())],
+            })
+            .into()
+        }
+        error => error.into(),
+    })
 }
 
 pub fn read_json_argument(value: &str, flag: &str) -> Result<Value, CliError> {

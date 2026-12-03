@@ -5,9 +5,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Number, Value};
 
 use crate::config::{Object, Policy, SelectionPolicy};
+use crate::python::python_truth_field;
 use crate::rounding::round_half_even;
 
-use super::{SelectionError, number, numeric_value, optional_date, penalizes, truthy};
+use super::{SelectionError, number, numeric_value, optional_date, penalizes};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 pub enum EvaluationSource {
@@ -174,7 +175,7 @@ pub struct AssignmentMetrics {
 pub struct HistoricalQuota {
     #[serde(rename = "presupuesto", default)]
     pub budget: Option<String>,
-    #[serde(rename = "observado", default, deserialize_with = "truthy")]
+    #[serde(rename = "observado", default, deserialize_with = "python_truth_field")]
     pub observed: bool,
     #[serde(default)]
     pub delta_pct: Value,
@@ -304,7 +305,7 @@ struct ProfileTotals<'a> {
 pub fn profile<'a, 'b: 'a>(
     samples: impl IntoIterator<Item = &'a Sample<'b>>,
     categories: &[String],
-    complexity: Option<i64>,
+    complexity: Option<f64>,
     policy: &SelectionPolicy,
     now: DateTime<Utc>,
 ) -> Result<EvidenceProfile, SelectionError> {
@@ -355,7 +356,7 @@ pub fn profile<'a, 'b: 'a>(
         }
         let (success_weight, failure_weight) = if let Some(complexity) = complexity {
             let discount = number(policy.complexity_discount.as_ref(), "descuento_complejidad")?;
-            let difference = complexity as f64 - row.complexity as f64;
+            let difference = complexity - row.complexity as f64;
             (
                 weight * discount.powf(difference.max(0.0)),
                 weight * discount.powf((-difference).max(0.0)),

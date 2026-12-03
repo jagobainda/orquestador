@@ -1,7 +1,7 @@
 use chrono::Utc;
 use orq_core::event::INPUT_SUMMARY_LIMIT;
 use orq_core::interaction::{Interaction, Permission, PermissionAnswer, PermissionDecision};
-use orq_engine::providers::bounded_text;
+use orq_core::secrets::bounded_text;
 use serde_json::{Value, json};
 use uuid::Uuid;
 

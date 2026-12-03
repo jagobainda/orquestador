@@ -4,46 +4,60 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Number, Value};
 
+use crate::python::python_truth_field;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Task {
     #[serde(default)]
-    pub id: Option<String>,
+    pub id: Option<Value>,
     #[serde(rename = "rol")]
     pub role: String,
     #[serde(rename = "categorias")]
     pub categories: Vec<String>,
     #[serde(rename = "complejidad")]
-    pub complexity: i64,
+    pub complexity: Number,
     #[serde(rename = "criticidad")]
     pub criticality: String,
     #[serde(rename = "descripcion", default)]
     pub description: Option<String>,
     #[serde(rename = "duracion", default)]
     pub duration: Option<String>,
-    #[serde(rename = "verificable", default, deserialize_with = "truthy")]
+    #[serde(
+        rename = "verificable",
+        default,
+        deserialize_with = "python_truth_field"
+    )]
     pub verifiable: bool,
-    #[serde(rename = "reversible", default, deserialize_with = "truthy")]
+    #[serde(
+        rename = "reversible",
+        default,
+        deserialize_with = "python_truth_field"
+    )]
     pub reversible: bool,
-    #[serde(rename = "requiere_build", default, deserialize_with = "truthy")]
+    #[serde(
+        rename = "requiere_build",
+        default,
+        deserialize_with = "python_truth_field"
+    )]
     pub requires_build: bool,
-    #[serde(rename = "requiere_red", default, deserialize_with = "truthy")]
+    #[serde(
+        rename = "requiere_red",
+        default,
+        deserialize_with = "python_truth_field"
+    )]
     pub requires_network: bool,
     #[serde(
         rename = "requiere_escritura_comandos",
         default,
-        deserialize_with = "truthy"
+        deserialize_with = "python_truth_field"
     )]
     pub requires_command_write: bool,
     #[serde(
         rename = "sin_sandbox_autorizado",
         default,
-        deserialize_with = "truthy"
+        deserialize_with = "python_truth_field"
     )]
     pub unsandboxed_authorized: bool,
-}
-
-pub(super) fn truthy<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
-    Value::deserialize(deserializer).map(|value| crate::config::python_truth(&value))
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -74,7 +88,7 @@ pub struct Orchestrator {
 pub struct BudgetObservation {
     #[serde(rename = "restante_pct", default)]
     pub remaining_pct: Option<Number>,
-    #[serde(rename = "bloqueado", default, deserialize_with = "truthy")]
+    #[serde(rename = "bloqueado", default, deserialize_with = "python_truth_field")]
     pub blocked: bool,
     #[serde(rename = "hora", default, deserialize_with = "optional_date")]
     pub observed_at: Option<DateTime<Utc>>,
@@ -164,7 +178,7 @@ pub struct SelectionOptions<'a> {
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum SelectionError {
-    #[error("{}", crate::config::python_string_repr(.0))]
+    #[error("{}", crate::python::python_string_repr(.0))]
     MissingKey(String),
     #[error("valor no válido para {0}")]
     InvalidValue(&'static str),
@@ -306,7 +320,7 @@ pub struct PendingAuthorization {
     #[serde(rename = "esfuerzo")]
     pub effort: Option<String>,
     #[serde(rename = "tarea_id")]
-    pub task_id: Option<String>,
+    pub task_id: Option<Value>,
     #[serde(rename = "proposito")]
     pub purpose: String,
     #[serde(rename = "pregunta_sugerida")]
@@ -318,7 +332,7 @@ pub struct PendingAuthorization {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SelectionResult {
     #[serde(rename = "tarea")]
-    pub task: Option<String>,
+    pub task: Option<Value>,
     #[serde(rename = "accion")]
     pub action: String,
     #[serde(rename = "elegido")]

@@ -47,9 +47,11 @@ def config_edges(suite):
     pair.run("P-012-090-repr", args, expected_code=2)
     for side in pair.sides:
         (side.path / "b").write_bytes(b"fixture")
+    def validation_before_brief_p107(py, rs):
+        assert py.pop("file:m.brief.md") and "file:m.brief.md" not in rs
     pair.run("P-107-invalid-repo", ["lanzar", "--proveedor", "kimi", "--modelo", "kimi-code/k3.1-pro",
              "--rol", "implementacion", "--repo", "relative", "--brief", "{dir}/b", "--meta", "{dir}/m.json"],
-             expected_code=2)
+             transform=validation_before_brief_p107, expected_code=2)
     for side in pair.sides:
         (side.path / "providers.json").unlink()
     pair.run("P-034-missing-config", ["validar"], expected_code=2)

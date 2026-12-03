@@ -220,7 +220,7 @@ fn task(category: &str, complexity: i64, criticality: &str) -> Task {
         id: Some("T".into()),
         role: "implementacion".into(),
         categories: vec![category.into()],
-        complexity,
+        complexity: complexity.into(),
         criticality: criticality.into(),
         description: None,
         duration: None,
@@ -505,7 +505,7 @@ fn test_diez_triviales_no_equivalen_a_diez_complejas() {
                 .iter()
                 .filter(|sample| sample.assignment.model == model),
             &["testing".into()],
-            Some(5),
+            Some(5.0),
             &fixture.policy.selection,
             now(),
         )
@@ -782,7 +782,7 @@ fn test_capacidades_sandbox_excluyen_en_etapa_1() {
         "build",
     );
     let cmd = Task {
-        complexity: 2,
+        complexity: 2.into(),
         requires_command_write: true,
         ..implementation()
     };
