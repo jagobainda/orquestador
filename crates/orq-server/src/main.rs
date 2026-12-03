@@ -1,7 +1,7 @@
 use std::io::Write;
 use std::process::ExitCode;
 
-use clap::Parser;
+use clap::{ArgAction, Parser};
 use orq_server::{ServerOptions, bind};
 
 const DEFAULT_PORT: u16 = 4317;
@@ -11,11 +11,24 @@ const PORT_ENV: &str = "ORQ_PORT";
 #[command(
     name = "orq-server",
     version,
-    about = "Servidor local de Orquestador Desktop en 127.0.0.1"
+    about = "Servidor local de Orquestador Desktop en 127.0.0.1",
+    help_template = "{about-with-newline}\nUso: {usage}\n\n{all-args}",
+    override_usage = "orq-server [OPCIONES]",
+    next_help_heading = "Opciones",
+    disable_help_flag = true,
+    disable_version_flag = true
 )]
 struct Options {
-    #[arg(long, help = "Puerto de 127.0.0.1; 0 elige uno libre")]
+    #[arg(
+        long,
+        value_name = "PUERTO",
+        help = "Puerto de 127.0.0.1; 0 elige uno libre"
+    )]
     port: Option<u16>,
+    #[arg(short, long, action = ArgAction::Help, help = "Muestra esta ayuda")]
+    help: Option<bool>,
+    #[arg(short = 'V', long, action = ArgAction::Version, help = "Muestra la versión")]
+    version: Option<bool>,
 }
 
 #[tokio::main]

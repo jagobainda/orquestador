@@ -263,6 +263,7 @@ pub struct HistoryArgs {
 
 #[derive(Debug, Args)]
 pub struct ValidatePlanArgs {
+    #[arg(help = "ruta JSON, '-' para stdin o JSON en línea")]
     pub plan: String,
 }
 

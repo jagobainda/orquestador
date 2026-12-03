@@ -135,29 +135,31 @@ pub fn install_defaults(files: &DataFiles) -> Result<bool, ConfigStoreError> {
 }
 
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    staged(path, bytes)?
-        .persist(path)
-        .map(drop)
-        .map_err(|error| error.error)
+    let (file, target) = staged(path, bytes)?;
+    file.persist(target).map(drop).map_err(|error| error.error)
 }
 
 fn create_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    staged(path, bytes)?
-        .persist_noclobber(path)
+    let (file, target) = staged(path, bytes)?;
+    file.persist_noclobber(target)
         .map(drop)
         .map_err(|error| error.error)
 }
 
-fn staged(path: &Path, bytes: &[u8]) -> io::Result<NamedTempFile> {
+fn staged(path: &Path, bytes: &[u8]) -> io::Result<(NamedTempFile, PathBuf)> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
     let dir = path
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     fs::create_dir_all(dir)?;
-    let mut file = NamedTempFile::new_in(dir)?;
+    let dir = dir.canonicalize()?;
+    let mut file = NamedTempFile::new_in(&dir)?;
     file.write_all(bytes)?;
     file.as_file().sync_all()?;
-    Ok(file)
+    Ok((file, dir.join(name)))
 }
 
 fn render_like(value: &Value, original: &str) -> String {

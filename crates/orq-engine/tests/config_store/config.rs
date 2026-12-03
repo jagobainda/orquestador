@@ -6,7 +6,7 @@ use orq_core::config::load;
 use orq_engine::providers::REGISTRY;
 use orq_engine::store::config::{
     ConfigStoreError, DEFAULT_POLICY, DEFAULT_PROVIDERS, install_defaults, read,
-    set_provider_enabled,
+    set_provider_enabled, write_atomic,
 };
 use orq_engine::store::paths::{DataFiles, DataRoot, Overrides, PathEnv};
 use serde_json::{Value, json};
@@ -278,4 +278,19 @@ fn defaults_initialize_only_an_empty_data_root() {
     assert!(!install_defaults(&store.files).unwrap());
     assert!(!store.files.providers.exists());
     assert!(store.dir.path().join("datos").is_dir());
+}
+
+#[test]
+fn atomic_writes_reach_paths_beyond_the_windows_path_limit() {
+    let dir = TempDir::new().unwrap();
+    let deep = (0..30).fold(dir.path().to_path_buf(), |path, index| {
+        path.join(format!("carpeta{index:02}"))
+    });
+    let file = deep.join("registro.json");
+    assert!(file.as_os_str().len() > 260);
+
+    write_atomic(&file, b"{}").unwrap();
+    write_atomic(&file, b"[]").unwrap();
+
+    assert_eq!(fs::read(&file).unwrap(), b"[]");
 }
