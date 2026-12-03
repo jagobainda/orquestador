@@ -1,5 +1,8 @@
 use chrono::Utc;
-use orq_core::interaction::{Interaction, Permission, PermissionAnswer, PermissionDecision};
+use orq_core::interaction::{
+    Interaction, Permission, PermissionAnswer, PermissionDecision, RememberRule,
+};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -35,8 +38,8 @@ pub(super) fn open(
     if shown.len() > INPUT_LIMIT {
         return Err(TOO_LONG);
     }
-    let session_rules = if request["suppress_always_allow_rule"] == true {
-        Vec::new()
+    let (session_rules, remember_rules) = if request["suppress_always_allow_rule"] == true {
+        (Vec::new(), Vec::new())
     } else {
         session_rules(&request["permission_suggestions"])
     };
@@ -46,7 +49,7 @@ pub(super) fn open(
         created_at: Utc::now(),
         tool: display(tool),
         input_summary: shown,
-        can_remember: !session_rules.is_empty(),
+        remember_rules: remember_rules.concat(),
     });
     Ok((
         interaction,
@@ -57,18 +60,21 @@ pub(super) fn open(
     ))
 }
 
-fn session_rules(suggestions: &Value) -> Vec<Value> {
+fn session_rules(suggestions: &Value) -> (Vec<Value>, Vec<Vec<RememberRule>>) {
     suggestions
         .as_array()
         .into_iter()
         .flatten()
         .filter(|suggestion| suggestion["type"] == "addRules" && suggestion["behavior"] == "allow")
-        .map(|suggestion| {
+        .filter_map(|suggestion| {
+            let rules = Vec::<RememberRule>::deserialize(&suggestion["rules"])
+                .ok()
+                .filter(|rules| !rules.is_empty())?;
             let mut rule = suggestion.clone();
             rule["destination"] = SESSION.into();
-            rule
+            Some((rule, rules))
         })
-        .collect()
+        .unzip()
 }
 
 impl Pending {

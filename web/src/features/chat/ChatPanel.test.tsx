@@ -56,7 +56,10 @@ const permission: Permission = {
   createdAt: "2026-12-02T18:00:00Z",
   tool: "Bash",
   inputSummary: '{"command":"<b>ls</b>"}',
-  canRemember: true,
+  rememberRules: [
+    { toolName: "Bash", ruleContent: "<b>ls</b> *" },
+    { toolName: "Read", ruleContent: null },
+  ],
 };
 
 const render = (state: RunState) => {
@@ -106,6 +109,9 @@ describe("ChatPanel", () => {
     expect(html).toContain("Otro");
     expect(html).toContain("&lt;b&gt;ls&lt;/b&gt;");
     expect(html).toContain("Recordar este permiso durante la sesión");
+    expect(html).toContain(
+      "<li>Bash(&lt;b&gt;ls&lt;/b&gt; *)</li><li>Read</li>",
+    );
     expect(html).toContain("Permitir una vez");
     expect(html).toContain("task:a");
     expect(html).not.toContain("<fieldset disabled");

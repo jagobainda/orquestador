@@ -222,7 +222,12 @@ export interface Permission {
   createdAt: Timestamp;
   tool: string;
   inputSummary: string;
-  canRemember: boolean;
+  rememberRules: RememberRule[];
+}
+
+export interface RememberRule {
+  toolName: string;
+  ruleContent: string | null;
 }
 
 export type Interaction = Question | Permission;

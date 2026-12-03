@@ -8,7 +8,8 @@ Question = {kind:"question", id:uuid, sourceAgentId:string|null, createdAt:times
             questions:[{id:string, title:string, prompt:string, multiSelect:boolean,
                         options:[{id:string,label:string,description:string}], allowFreeText:boolean}]}
 Permission = {kind:"permission", id:uuid, sourceAgentId:string|null, createdAt:timestamp,
-              tool:string, inputSummary:string, canRemember:boolean}
+              tool:string, inputSummary:string, rememberRules:RememberRule[]}
+RememberRule = {toolName:string, ruleContent:string|null}
 QuestionAnswer = {kind:"question", answers:[{questionId, optionIds:string[]} | {questionId, text:string}]}
 QuestionDismissal = {kind:"question", dismiss:true}
 PermissionAnswer = {kind:"permission", decision:"allow"|"deny", remember:boolean}
@@ -17,7 +18,7 @@ Answer = QuestionAnswer | QuestionDismissal | PermissionAnswer
 
 Question payloads contain one to four questions, each with two to four options. The client may offer `Otro` as free text when allowed. Submit exactly one answer per question with either text or selected IDs. Single-select accepts one ID. Multi-select accepts one or more distinct IDs and preserves request order when deriving provider labels. Bound nonblank free text to 4,000 Unicode characters. Repeated question text would make the native answer ambiguous, so reject such a malformed upstream request before publishing it. Dismissal is explicit and applies to the whole request.
 
-Permission cards show the tool and `inputSummary`, the complete tool input as compact JSON without redaction or truncation, so the user approves exactly what the card shows. A request whose input exceeds 256 KiB opens no card and is denied with a short Spanish message. Cards offer allow, deny and an optional session-only remember checkbox. Remember requires allow and `canRemember`. The [Claude stdio mapping](#claude-stdio-mapping) fixes which suggestions qualify. Never grant a broader directory rule as a side effect of remembering a tool. Never write provider settings from the application.
+Permission cards show the tool and `inputSummary`, the complete tool input as compact JSON without redaction or truncation, so the user approves exactly what the card shows. A request whose input exceeds 256 KiB opens no card and is denied with a short Spanish message. Cards offer allow, deny and an optional session-only remember checkbox, shown only when `rememberRules` is not empty. The card lists every rule beside the checkbox in `font-mono`, as `toolName(ruleContent)` or `toolName` alone when `ruleContent` is null. Remember requires allow and a non-empty `rememberRules`. The [Claude stdio mapping](#claude-stdio-mapping) fixes which suggestions qualify. Never grant a broader directory rule as a side effect of remembering a tool. Never write provider settings from the application.
 
 Examples:
 
@@ -41,8 +42,8 @@ The CLI emits a `control_request` with `request_id` and `request.subtype:"can_us
 
 Remembering follows these rules:
 
-1. If the request has `suppress_always_allow_rule: true`, `canRemember` is false.
-2. Otherwise keep only `permission_suggestions` entries with `type: "addRules"` and `behavior: "allow"`. Drop `addDirectories` and every other type. `canRemember` is true when at least one entry remains.
+1. If the request has `suppress_always_allow_rule: true`, `rememberRules` is empty.
+2. Otherwise keep only `permission_suggestions` entries with `type: "addRules"` and `behavior: "allow"` whose `rules` is a non-empty array of `{toolName, ruleContent?}` objects without other keys. Drop `addDirectories`, every other type and every entry whose rules do not have that shape. `rememberRules` is the concatenation of the kept entries' rules, so the card shows exactly the rules that remembering sends.
 3. On allow with `remember: true`, send the kept entries in `updatedPermissions` and always rewrite each `destination` to `"session"`. The app never sends `localSettings`, `userSettings` or `projectSettings`.
 
 H1 observed `addRules` suggestions with `destination: "localSettings"`, so the rewrite applies to ordinary requests.

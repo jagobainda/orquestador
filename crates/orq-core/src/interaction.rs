@@ -47,7 +47,14 @@ pub struct Permission {
     pub created_at: DateTime<Utc>,
     pub tool: String,
     pub input_summary: String,
-    pub can_remember: bool,
+    pub remember_rules: Vec<RememberRule>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RememberRule {
+    pub tool_name: String,
+    pub rule_content: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -186,7 +193,7 @@ mod tests {
             r#"{"kind":"question","id":"22222222-2222-4222-8222-222222222222","sourceAgentId":null,"createdAt":"2026-12-02T18:00:00Z","questions":[{"id":"q1","title":"Color","prompt":"¿Qué color?","multiSelect":false,"options":[{"id":"option-blue","label":"Azul","description":"Frío"},{"id":"option-red","label":"Rojo","description":"Cálido"}],"allowFreeText":true}]}"#,
         );
         assert_round_trip::<Interaction>(
-            r#"{"kind":"permission","id":"22222222-2222-4222-8222-222222222222","sourceAgentId":"task:1","createdAt":"2026-12-02T18:00:00Z","tool":"Bash","inputSummary":"npm test","canRemember":false}"#,
+            r#"{"kind":"permission","id":"22222222-2222-4222-8222-222222222222","sourceAgentId":"task:1","createdAt":"2026-12-02T18:00:00Z","tool":"Bash","inputSummary":"npm test","rememberRules":[{"toolName":"Bash","ruleContent":"npm test"},{"toolName":"Read","ruleContent":null}]}"#,
         );
     }
 }

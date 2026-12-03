@@ -88,7 +88,7 @@ fn interaction(id: Uuid) -> FramePayload {
         "type": "interaction.opened",
         "data": {"kind": "permission", "id": id, "sourceAgentId": null,
                  "createdAt": "2026-12-02T18:00:00Z", "tool": "Bash",
-                 "inputSummary": "npm test", "canRemember": true}
+                 "inputSummary": "npm test", "rememberRules": []}
     }))
     .unwrap()
 }

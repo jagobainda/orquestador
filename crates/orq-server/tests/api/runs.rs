@@ -128,7 +128,7 @@ async fn hosted_run_goes_from_start_to_stop_through_a_message_and_a_permission()
     assert_eq!(interactions.len(), 1);
     assert_eq!(interactions[0]["kind"], "permission");
     assert_eq!(interactions[0]["tool"], "Bash");
-    assert_eq!(interactions[0]["canRemember"], false);
+    assert_eq!(interactions[0]["rememberRules"], json!([]));
     let interaction_id = interactions[0]["id"].as_str().unwrap();
     let answer = format!("{run_uri}/interactions/{interaction_id}/answer");
     let allow = json!({"kind": "permission", "decision": "allow", "remember": false});
@@ -415,7 +415,7 @@ async fn restart_marks_the_interrupted_run_and_expires_its_interactions() {
             created_at: chrono::Utc::now(),
             tool: "Bash".into(),
             input_summary: "npm test".into(),
-            can_remember: false,
+            remember_rules: Vec::new(),
         }));
         store
             .append(run.id, FramePayload::InteractionOpened(opened))

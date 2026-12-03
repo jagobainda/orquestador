@@ -191,7 +191,7 @@ mod tests {
             FramePayload::InteractionOpened(OpenedInteraction::Ref(_))
         ));
         let full = assert_round_trip(
-            r#"{"seq":3,"type":"interaction.opened","data":{"kind":"permission","id":"22222222-2222-4222-8222-222222222222","sourceAgentId":null,"createdAt":"2026-12-02T18:00:00Z","tool":"Bash","inputSummary":"npm test","canRemember":true}}"#,
+            r#"{"seq":3,"type":"interaction.opened","data":{"kind":"permission","id":"22222222-2222-4222-8222-222222222222","sourceAgentId":null,"createdAt":"2026-12-02T18:00:00Z","tool":"Bash","inputSummary":"npm test","rememberRules":[]}}"#,
         );
         assert!(matches!(
             full.payload,

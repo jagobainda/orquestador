@@ -36,14 +36,14 @@ const question: Question = {
 
 const empty = draftFor({}, "q1");
 
-const permission = (canRemember: boolean): Permission => ({
+const permission = (remember: boolean): Permission => ({
   kind: "permission",
   id: "33333333-3333-4333-8333-333333333333",
   sourceAgentId: "task:a",
   createdAt: "2026-12-02T18:00:00Z",
   tool: "Bash",
   inputSummary: "ls",
-  canRemember,
+  rememberRules: remember ? [{ toolName: "Bash", ruleContent: "ls" }] : [],
 });
 
 describe("question drafts", () => {

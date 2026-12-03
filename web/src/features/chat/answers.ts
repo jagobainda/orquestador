@@ -104,6 +104,7 @@ export function permissionAnswer(
   return {
     kind: "permission",
     decision,
-    remember: decision === "allow" && permission.canRemember && remember,
+    remember:
+      decision === "allow" && permission.rememberRules.length > 0 && remember,
   };
 }

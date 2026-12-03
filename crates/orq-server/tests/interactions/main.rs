@@ -58,14 +58,14 @@ fn suggestions() -> Value {
         {"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": "rm *"}], "behavior": "deny", "destination": "localSettings"},
         {"type": "addDirectories", "directories": ["C:\\proyecto"], "destination": "session"},
         {"type": "setMode", "mode": "acceptEdits", "destination": "userSettings"},
-        {"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": "cat *"}], "behavior": "allow", "destination": "projectSettings"}
+        {"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": "cat *"}, {"toolName": "Read"}], "behavior": "allow", "destination": "projectSettings"}
     ]})
 }
 
 fn session_rules() -> Value {
     json!([
         {"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": "echo ok *"}], "behavior": "allow", "destination": "session"},
-        {"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": "cat *"}], "behavior": "allow", "destination": "session"}
+        {"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": "cat *"}, {"toolName": "Read"}], "behavior": "allow", "destination": "session"}
     ])
 }
 
@@ -299,7 +299,7 @@ fn permission_card_shows_the_whole_input_it_approves() {
     };
     assert_eq!(card.tool, "Bash");
     assert_eq!(card.source_agent_id.as_deref(), Some("task:a37be"));
-    assert!(!card.can_remember);
+    assert!(card.remember_rules.is_empty());
     assert_eq!(card.input_summary, request.request["input"].to_string());
     assert!(card.input_summary.find(tail).unwrap() > 4096);
     assert!(card.input_summary.contains(&secret));
@@ -331,7 +331,7 @@ fn permission_allow_and_deny_without_remembering() {
     let rejected = opened(broker.open(bash("perm-2", suggestions())));
     assert_eq!(
         card(&rejected),
-        json!({"kind": "permission", "sourceAgentId": null, "tool": "Bash", "inputSummary": r#"{"command":"echo ok > ok.txt","description":"Escribe ok"}"#, "canRemember": true})
+        json!({"kind": "permission", "sourceAgentId": null, "tool": "Bash", "inputSummary": r#"{"command":"echo ok > ok.txt","description":"Escribe ok"}"#, "rememberRules": [{"toolName": "Bash", "ruleContent": "echo ok *"}, {"toolName": "Bash", "ruleContent": "cat *"}, {"toolName": "Read", "ruleContent": null}]})
     );
     invalid(broker.answer(id(&rejected), permission(PermissionDecision::Deny, true)));
     invalid(broker.answer(id(&rejected), answers(vec![options("q1", &["o1"])])));
@@ -377,12 +377,18 @@ fn remembering_is_refused_when_no_allow_rule_qualifies() {
         {"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": "rm *"}], "behavior": "deny", "destination": "localSettings"},
         {"type": "addDirectories", "directories": ["C:\\"], "destination": "session"}
     ]});
-    for extra in [suppressed, unqualified, json!({})] {
+    let unreadable = json!({"permission_suggestions": [
+        {"type": "addRules", "rules": [], "behavior": "allow", "destination": "localSettings"},
+        {"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": "cat *", "scope": "all"}], "behavior": "allow", "destination": "localSettings"},
+        {"type": "addRules", "rules": [{"ruleContent": "cat *"}], "behavior": "allow", "destination": "localSettings"},
+        {"type": "addRules", "behavior": "allow", "destination": "localSettings"}
+    ]});
+    for extra in [suppressed, unqualified, unreadable, json!({})] {
         let interaction = opened(broker.open(bash("perm-1", extra)));
         let Interaction::Permission(card) = &interaction else {
             panic!("permission expected");
         };
-        assert!(!card.can_remember);
+        assert!(card.remember_rules.is_empty());
         invalid(broker.answer(
             id(&interaction),
             permission(PermissionDecision::Allow, true),
@@ -603,7 +609,7 @@ async fn hosted_claude_receives_answers_and_withdrawals_through_the_broker() {
         panic!("permission expected");
     };
     assert_eq!(card.source_agent_id.as_deref(), Some("task:a37be"));
-    assert!(card.can_remember);
+    assert!(!card.remember_rules.is_empty());
 
     session
         .handle

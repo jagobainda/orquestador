@@ -41,7 +41,7 @@ const permission = (id: string): Permission => ({
   createdAt: "2026-12-02T18:00:00Z",
   tool: "Bash",
   inputSummary: "ls",
-  canRemember: false,
+  rememberRules: [],
 });
 
 const question = (id: string): Question => ({

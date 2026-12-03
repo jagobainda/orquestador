@@ -235,16 +235,30 @@ function PermissionForm({ interaction, send }: FormProps<Permission>) {
       <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-control p-4 font-mono text-sm inset-shadow-sunken">
         {interaction.inputSummary}
       </pre>
-      {interaction.canRemember && (
-        <label className="flex items-center gap-3">
-          <input
-            type="checkbox"
-            className={choiceClass}
-            checked={remember}
-            onChange={(event) => setRemember(event.target.checked)}
-          />
-          Recordar este permiso durante la sesión
-        </label>
+      {interaction.rememberRules.length > 0 && (
+        <div className="flex flex-col gap-2">
+          <label className="flex items-center gap-3">
+            <input
+              type="checkbox"
+              className={choiceClass}
+              checked={remember}
+              onChange={(event) => setRemember(event.target.checked)}
+            />
+            Recordar este permiso durante la sesión
+          </label>
+          <ul
+            aria-label="Reglas que se recordarán"
+            className="flex flex-col gap-1 pl-7 font-mono text-sm"
+          >
+            {interaction.rememberRules.map((rule, index) => (
+              <li key={index}>
+                {rule.ruleContent === null
+                  ? rule.toolName
+                  : `${rule.toolName}(${rule.ruleContent})`}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
       <div className="flex flex-wrap gap-4">
         <button

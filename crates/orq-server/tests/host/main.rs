@@ -69,7 +69,7 @@ impl InteractionBroker for TestBroker {
             created_at: Utc::now(),
             tool,
             input_summary: String::new(),
-            can_remember: false,
+            remember_rules: Vec::new(),
         }))
     }
 
