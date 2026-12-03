@@ -6,7 +6,6 @@ import {
   alertClass,
   buttonClass,
   cardClass,
-  fieldClass,
   noticeClass,
   useFailure,
 } from "../chat/ui";
@@ -123,8 +122,14 @@ export function DataPanel() {
           accept=".zip,application/zip"
           disabled={busy}
           onChange={choose}
-          className={`${fieldClass} file:mr-4 file:rounded-control file:border-0 file:bg-surface file:px-4 file:py-1 file:font-medium file:text-ink file:shadow-control`}
+          className="peer sr-only"
         />
+        <label
+          htmlFor={fileId}
+          className={`${buttonClass} w-fit cursor-pointer peer-focus-visible:outline-2 peer-focus-visible:outline-offset-4 peer-focus-visible:outline-accent-strong peer-disabled:cursor-not-allowed peer-disabled:text-muted peer-disabled:shadow-none`}
+        >
+          Elegir archivo ZIP…
+        </label>
       </div>
       <ImportStatus
         flow={flow}
