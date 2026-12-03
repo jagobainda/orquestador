@@ -42,11 +42,15 @@ class FakeSocket {
 
 const PAGE = new URL("http://127.0.0.1:4317/");
 
-function setup(resync: () => Promise<number | null>) {
+function setup(
+  resync: () => Promise<number | null>,
+  ticket: () => Promise<string> = async () => "t-1",
+) {
   const sockets: FakeSocket[] = [];
   const seqs: number[] = [];
   const statuses: SocketStatus[] = [];
   const resyncMock = vi.fn(resync);
+  const ticketMock = vi.fn(ticket);
   const connection = connectRunSocket({
     runId: "run-1",
     resync: resyncMock,
@@ -58,10 +62,19 @@ function setup(resync: () => Promise<number | null>) {
       return socket;
     },
     page: () => PAGE,
+    ticket: ticketMock,
   });
   const cursorOf = (socket: FakeSocket) =>
     Number(new URL(socket.url).searchParams.get("after"));
-  return { sockets, seqs, statuses, resync: resyncMock, connection, cursorOf };
+  return {
+    sockets,
+    seqs,
+    statuses,
+    resync: resyncMock,
+    ticket: ticketMock,
+    connection,
+    cursorOf,
+  };
 }
 
 describe("sequenceStep", () => {
@@ -82,10 +95,15 @@ describe("reconnectDelay", () => {
 });
 
 describe("runSocketUrl", () => {
-  it("targets the same origin with the ws scheme and cursor", () => {
+  it("targets the same origin with the ws scheme, cursor and ticket", () => {
     expect(
-      runSocketUrl("abc", 18, new URL("http://127.0.0.1:4317/proyectos")),
-    ).toBe("ws://127.0.0.1:4317/api/v1/runs/abc/ws?after=18");
+      runSocketUrl(
+        "abc",
+        18,
+        "t 1",
+        new URL("http://127.0.0.1:4317/proyectos"),
+      ),
+    ).toBe("ws://127.0.0.1:4317/api/v1/runs/abc/ws?after=18&ticket=t%201");
   });
 });
 
@@ -104,7 +122,7 @@ describe("connectRunSocket", () => {
     expect(resync).toHaveBeenCalledTimes(1);
     expect(sockets).toHaveLength(1);
     expect(sockets[0].url).toBe(
-      "ws://127.0.0.1:4317/api/v1/runs/run-1/ws?after=18",
+      "ws://127.0.0.1:4317/api/v1/runs/run-1/ws?after=18&ticket=t-1",
     );
     sockets[0].open();
     expect(cursorOf(sockets[0])).toBe(18);
@@ -195,6 +213,40 @@ describe("connectRunSocket", () => {
       if (result instanceof Error) throw result;
       return result ?? 4;
     });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sockets).toHaveLength(0);
+    expect(statuses).toEqual(["connecting", "reconnecting"]);
+    await vi.advanceTimersByTimeAsync(reconnectDelay(0));
+    expect(resync).toHaveBeenCalledTimes(2);
+    expect(sockets).toHaveLength(1);
+  });
+
+  it("uses a fresh ticket for every connection", async () => {
+    const tickets = ["t-1", "t-2"];
+    const { sockets, ticket } = setup(
+      async () => 0,
+      async () => tickets.shift() ?? "t-3",
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    sockets[0].open();
+    sockets[0].drop();
+    await vi.advanceTimersByTimeAsync(reconnectDelay(0));
+    expect(ticket).toHaveBeenCalledTimes(2);
+    expect(
+      sockets.map((socket) => new URL(socket.url).searchParams.get("ticket")),
+    ).toEqual(["t-1", "t-2"]);
+  });
+
+  it("resynchronizes instead of connecting when no ticket is issued", async () => {
+    const tickets: (string | Error)[] = [new TypeError("401"), "t-2"];
+    const { sockets, resync, statuses } = setup(
+      async () => 0,
+      async () => {
+        const next = tickets.shift();
+        if (next instanceof Error) throw next;
+        return next ?? "t-3";
+      },
+    );
     await vi.advanceTimersByTimeAsync(0);
     expect(sockets).toHaveLength(0);
     expect(statuses).toEqual(["connecting", "reconnecting"]);

@@ -1,4 +1,4 @@
-import { API_ROOT } from "./client";
+import { API_ROOT, api } from "./client";
 import type { Frame } from "./types";
 
 export type SocketStatus = "connecting" | "open" | "reconnecting" | "closed";
@@ -27,6 +27,7 @@ export interface RunSocketOptions {
   onStatus(status: SocketStatus): void;
   transport?: SocketTransport;
   page?: () => URL;
+  ticket?: () => Promise<string>;
 }
 
 const BASE_DELAY_MS = 500;
@@ -43,9 +44,14 @@ export function reconnectDelay(attempt: number): number {
   return Math.min(MAX_DELAY_MS, BASE_DELAY_MS * 2 ** attempt);
 }
 
-export function runSocketUrl(runId: string, after: number, page: URL): string {
+export function runSocketUrl(
+  runId: string,
+  after: number,
+  ticket: string,
+  page: URL,
+): string {
   const url = new URL(
-    `${API_ROOT}/runs/${encodeURIComponent(runId)}/ws?after=${after}`,
+    `${API_ROOT}/runs/${encodeURIComponent(runId)}/ws?after=${after}&ticket=${encodeURIComponent(ticket)}`,
     page,
   );
   url.protocol = page.protocol === "https:" ? "wss:" : "ws:";
@@ -74,6 +80,7 @@ export function connectRunSocket({
   onStatus,
   transport = webSocketTransport,
   page = () => new URL(window.location.href),
+  ticket = api.socketTicket,
 }: RunSocketOptions): Closable {
   let cursor = 0;
   let attempt = 0;
@@ -116,12 +123,24 @@ export function connectRunSocket({
       return;
     }
     cursor = resumeAfter;
-    connect();
+    await connect();
   };
 
-  const connect = () => {
+  const connect = async () => {
+    let issued: string;
+    try {
+      issued = await ticket();
+    } catch {
+      if (!stopped) {
+        retry(synchronize);
+      }
+      return;
+    }
+    if (stopped) {
+      return;
+    }
     let opened = false;
-    const current = transport(runSocketUrl(runId, cursor, page()), {
+    const current = transport(runSocketUrl(runId, cursor, issued, page()), {
       open: () => {
         opened = true;
         attempt = 0;

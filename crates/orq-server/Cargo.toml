@@ -18,7 +18,6 @@ path = "src/main.rs"
 axum.workspace = true
 chrono.workspace = true
 clap.workspace = true
-cookie.workspace = true
 dunce.workspace = true
 orq-core.workspace = true
 orq-engine.workspace = true

@@ -10,7 +10,7 @@ use axum::http::header::{
     X_CONTENT_TYPE_OPTIONS,
 };
 use axum::http::request::Builder;
-use axum::http::{Method, Request, StatusCode};
+use axum::http::{HeaderName, Method, Request, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -30,7 +30,9 @@ const PORT: u16 = 4317;
 const HOST_VALUE: &str = "127.0.0.1:4317";
 const ORIGIN_VALUE: &str = "http://127.0.0.1:4317";
 const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' ws://127.0.0.1:4317; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
-const COOKIE_ATTRIBUTES: &str = "; HttpOnly; SameSite=Strict; Path=/";
+const SESSION: HeaderName = HeaderName::from_static("x-orq-session");
+const SESSION_LOCATION: &str = "/#session=";
+const TICKETS: &str = "/api/v1/ws-tickets";
 const UNAUTHENTICATED_TEXT: &str = "Abre de nuevo el enlace de arranque.";
 const RUN_WS: &str = "/api/v1/runs/33333333-3333-4333-8333-333333333333/ws";
 const IO_LIMIT: Duration = Duration::from_secs(5);
@@ -120,36 +122,55 @@ async fn assert_unauthenticated_page(response: Response) {
 async fn login(app: &Router, token: &str) -> String {
     let response = send(app, request(Method::GET, &launch(token))).await;
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
-    let set_cookie = response.headers()[SET_COOKIE].to_str().unwrap();
-    set_cookie
-        .strip_suffix(COOKIE_ATTRIBUTES)
-        .expect("exact cookie attributes")
+    session_from(&response)
+}
+
+fn session_from(response: &Response) -> String {
+    response.headers()[LOCATION]
+        .to_str()
+        .unwrap()
+        .strip_prefix(SESSION_LOCATION)
+        .expect("session fragment")
         .to_owned()
 }
 
-fn credential(session: &str) -> &str {
-    session.strip_prefix("orq_4317=").unwrap()
+async fn ticket(app: &Router, session: &str) -> String {
+    let response = send(
+        app,
+        request(Method::POST, TICKETS)
+            .header(ORIGIN, ORIGIN_VALUE)
+            .header(SESSION, session),
+    )
+    .await;
+    issued_ticket(response).await
+}
+
+async fn issued_ticket(response: Response) -> String {
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[CACHE_CONTROL], "no-store");
+    let issued: Value = serde_json::from_slice(&body(response).await).unwrap();
+    issued["ticket"].as_str().unwrap().to_owned()
+}
+
+fn with_ticket(ticket: &str) -> String {
+    format!("{RUN_WS}?after=0&ticket={ticket}")
 }
 
 #[tokio::test]
-async fn launch_token_becomes_a_distinct_http_only_session_cookie() {
+async fn launch_token_becomes_a_distinct_session_secret_only_the_page_can_read() {
     let (app, token) = app();
     let response = send(&app, request(Method::GET, &launch(&token))).await;
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
-    assert_eq!(response.headers()[LOCATION], "/");
     assert_eq!(response.headers()[CACHE_CONTROL], "no-store");
-    let set_cookie = response.headers()[SET_COOKIE].to_str().unwrap();
-    let credential = set_cookie
-        .strip_prefix("orq_4317=")
-        .and_then(|rest| rest.strip_suffix(COOKIE_ATTRIBUTES))
-        .unwrap();
-    assert_eq!(credential.len(), 32);
+    assert!(!response.headers().contains_key(SET_COOKIE));
+    let session = session_from(&response);
+    assert_eq!(session.len(), 32);
     assert!(
-        credential
+        session
             .chars()
             .all(|character| character.is_ascii_hexdigit())
     );
-    assert_ne!(credential, token);
+    assert_ne!(session, token);
     assert!(body(response).await.is_empty());
 }
 
@@ -172,7 +193,7 @@ async fn launch_token_is_single_use() {
     assert_unauthenticated_page(
         send(
             &app,
-            request(Method::GET, &launch(&token)).header(COOKIE, &session),
+            request(Method::GET, &launch(&token)).header(SESSION, &session),
         )
         .await,
     )
@@ -201,7 +222,7 @@ async fn invalid_launch_requests_keep_the_token_unused() {
         )
         .await;
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-        assert!(!response.headers().contains_key(SET_COOKIE));
+        assert!(!response.headers().contains_key(LOCATION));
     }
     login(&app, &token).await;
 }
@@ -255,7 +276,7 @@ async fn foreign_hosts_are_misdirected_before_dispatch() {
             let builder = builder
                 .header(HOST, host)
                 .header(ORIGIN, ORIGIN_VALUE)
-                .header(COOKIE, &session);
+                .header(SESSION, &session);
             assert_error(
                 send(&app, builder).await,
                 StatusCode::MISDIRECTED_REQUEST,
@@ -305,7 +326,7 @@ async fn foreign_origins_are_forbidden_before_dispatch() {
             request(Method::POST, "/api/v1/runs"),
             upgrade(request(Method::GET, RUN_WS)),
         ] {
-            let builder = builder.header(ORIGIN, origin).header(COOKIE, &session);
+            let builder = builder.header(ORIGIN, origin).header(SESSION, &session);
             assert_error(
                 send(&app, builder).await,
                 StatusCode::FORBIDDEN,
@@ -327,7 +348,7 @@ async fn mutations_require_an_exact_origin() {
         Method::DELETE,
         Method::OPTIONS,
     ] {
-        let builder = request(method, "/api/v1/runs").header(COOKIE, &session);
+        let builder = request(method, "/api/v1/runs").header(SESSION, &session);
         assert_error(
             send(&app, builder).await,
             StatusCode::FORBIDDEN,
@@ -339,7 +360,7 @@ async fn mutations_require_an_exact_origin() {
         &app,
         request(Method::POST, "/api/v1/runs")
             .header(ORIGIN, ORIGIN_VALUE)
-            .header(COOKIE, &session),
+            .header(SESSION, &session),
     )
     .await;
     assert_eq!(response.status(), StatusCode::CREATED);
@@ -352,7 +373,7 @@ async fn safe_reads_and_navigation_need_no_origin() {
     let session = login(&app, &token).await;
     let response = send(
         &app,
-        request(Method::GET, "/api/v1/capabilities").header(COOKIE, &session),
+        request(Method::GET, "/api/v1/capabilities").header(SESSION, &session),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -361,38 +382,40 @@ async fn safe_reads_and_navigation_need_no_origin() {
         serde_json::from_slice::<Value>(&body(response).await).unwrap(),
         json!({"nativeFolderPicker": false})
     );
-    let response = send(&app, request(Method::GET, "/").header(COOKIE, &session)).await;
+    let response = send(&app, request(Method::GET, "/")).await;
     assert_eq!(response.status(), StatusCode::OK);
     let response = send(
         &app,
         request(Method::GET, "/api/v1/capabilities")
             .header(ORIGIN, ORIGIN_VALUE)
-            .header(COOKIE, &session),
+            .header(SESSION, &session),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
 }
 
 #[tokio::test]
-async fn websocket_upgrades_require_origin_and_session() {
+async fn websocket_upgrades_require_origin_and_a_ticket() {
     let (app, token) = app();
     let session = login(&app, &token).await;
+    let issued = ticket(&app, &session).await;
     assert_error(
-        send(
-            &app,
-            upgrade(request(Method::GET, RUN_WS)).header(COOKIE, &session),
-        )
-        .await,
+        send(&app, upgrade(request(Method::GET, &with_ticket(&issued)))).await,
         StatusCode::FORBIDDEN,
         "forbidden_origin",
     )
     .await;
-    for cookie in [None, Some("orq_4317=wrong".to_owned())] {
-        let builder = upgrade(request(Method::GET, RUN_WS)).header(ORIGIN, ORIGIN_VALUE);
-        let builder = match cookie {
-            Some(cookie) => builder.header(COOKIE, cookie),
-            None => builder,
-        };
+    for target in [
+        RUN_WS.to_owned(),
+        with_ticket("wrong"),
+        with_ticket(&session),
+        with_ticket(&token),
+        format!("{}x", with_ticket(&issued)),
+    ] {
+        let builder = upgrade(request(Method::GET, &target))
+            .header(ORIGIN, ORIGIN_VALUE)
+            .header(SESSION, &session)
+            .header(COOKIE, format!("orq_4317={session}"));
         assert_error(
             send(&app, builder).await,
             StatusCode::UNAUTHORIZED,
@@ -400,54 +423,86 @@ async fn websocket_upgrades_require_origin_and_session() {
         )
         .await;
     }
+    assert_ne!(issued, ticket(&app, &session).await);
 }
 
 #[tokio::test]
-async fn requests_without_a_valid_session_are_unauthorized() {
+async fn tickets_are_issued_only_to_the_session() {
     let (app, token) = app();
     let session = login(&app, &token).await;
-    let valid = credential(&session).to_owned();
-    let cookies = [
-        None,
-        Some("orq_4317=wrong".to_owned()),
-        Some(format!("orq_4317={token}")),
-        Some(format!("orq_4318={valid}")),
-        Some(format!("orq_4317={valid}x")),
-        Some(format!("other={valid}")),
+    for builder in [
+        request(Method::POST, TICKETS).header(ORIGIN, ORIGIN_VALUE),
+        request(Method::POST, TICKETS)
+            .header(ORIGIN, ORIGIN_VALUE)
+            .header(COOKIE, format!("orq_4317={session}")),
+        request(Method::POST, TICKETS)
+            .header(ORIGIN, ORIGIN_VALUE)
+            .header(SESSION, &token),
+    ] {
+        assert_error(
+            send(&app, builder).await,
+            StatusCode::UNAUTHORIZED,
+            "authentication_required",
+        )
+        .await;
+    }
+    assert_error(
+        send(
+            &app,
+            request(Method::POST, TICKETS).header(SESSION, &session),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+        "forbidden_origin",
+    )
+    .await;
+    let issued = ticket(&app, &session).await;
+    assert_eq!(issued.len(), 32);
+    assert_ne!(issued, session);
+}
+
+#[tokio::test]
+async fn api_requests_without_the_session_header_are_unauthorized() {
+    let (app, token) = app();
+    let session = login(&app, &token).await;
+    let attempts = [
+        vec![],
+        vec![(SESSION, "wrong".to_owned())],
+        vec![(SESSION, token.clone())],
+        vec![(SESSION, format!("{session}x"))],
+        vec![(SESSION, String::new())],
+        vec![(SESSION, session.clone()), (SESSION, session.clone())],
+        vec![(COOKIE, format!("orq_4317={session}"))],
+        vec![(HeaderName::from_static("x-other"), session.clone())],
     ];
-    for cookie in cookies {
-        let with_cookie = |builder: Builder| match &cookie {
-            Some(cookie) => builder.header(COOKIE, cookie),
-            None => builder,
-        };
+    for headers in attempts {
         for uri in ["/api/v1/capabilities", "/api/v1/missing"] {
+            let builder = headers
+                .iter()
+                .fold(request(Method::GET, uri), |builder, (name, value)| {
+                    builder.header(name, value)
+                });
             assert_error(
-                send(&app, with_cookie(request(Method::GET, uri))).await,
+                send(&app, builder).await,
                 StatusCode::UNAUTHORIZED,
                 "authentication_required",
             )
             .await;
         }
-        for uri in ["/", "/index.html", "/assets/missing.js", "/missing"] {
-            assert_unauthenticated_page(send(&app, with_cookie(request(Method::GET, uri))).await)
-                .await;
-        }
     }
     let response = send(
         &app,
-        request(Method::GET, "/api/v1/capabilities")
-            .header(COOKIE, format!("theme=light; {session}; lang=es")),
+        request(Method::GET, "/api/v1/capabilities").header(SESSION, &session),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
 }
 
 #[tokio::test]
-async fn embedded_assets_are_served_with_their_media_type() {
-    let (app, token) = app();
-    let session = login(&app, &token).await;
+async fn embedded_assets_are_public_and_served_with_their_media_type() {
+    let (app, _) = app();
     let dist = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/dist");
-    let response = send(&app, request(Method::GET, "/").header(COOKIE, &session)).await;
+    let response = send(&app, request(Method::GET, "/")).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()[CONTENT_TYPE], "text/html");
     assert_eq!(
@@ -458,11 +513,7 @@ async fn embedded_assets_are_served_with_their_media_type() {
     for entry in std::fs::read_dir(dist.join("assets")).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_str().unwrap();
-        let response = send(
-            &app,
-            request(Method::GET, &format!("/assets/{name}")).header(COOKIE, &session),
-        )
-        .await;
+        let response = send(&app, request(Method::GET, &format!("/assets/{name}"))).await;
         assert_eq!(response.status(), StatusCode::OK);
         let expected = match path.extension().and_then(|extension| extension.to_str()) {
             Some("js") => Some("text/javascript"),
@@ -490,14 +541,14 @@ async fn unknown_paths_are_not_found() {
         "/assets/../../../Cargo.toml",
         "/%2e%2e/%2e%2e/Cargo.toml",
     ] {
-        let response = send(&app, request(Method::GET, uri).header(COOKIE, &session)).await;
+        let response = send(&app, request(Method::GET, uri)).await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
         assert!(body(response).await.is_empty());
     }
     assert_error(
         send(
             &app,
-            request(Method::GET, "/api/v1/missing").header(COOKIE, &session),
+            request(Method::GET, "/api/v1/missing").header(SESSION, &session),
         )
         .await,
         StatusCode::NOT_FOUND,
@@ -534,13 +585,13 @@ fn header_line<'a>(head: &'a str, name: &str) -> &'a str {
         .unwrap()
 }
 
-fn websocket_status(port: u16, origin: &str, cookie: &str) -> (StatusCode, String) {
-    let mut request = format!("ws://127.0.0.1:{port}{RUN_WS}")
+fn websocket_status(port: u16, origin: &str, ticket: &str) -> (StatusCode, String) {
+    let mut request = format!("ws://127.0.0.1:{port}{}", with_ticket(ticket))
         .into_client_request()
         .unwrap();
-    let headers = request.headers_mut();
-    headers.insert(ORIGIN, origin.parse().unwrap());
-    headers.insert(COOKIE, cookie.parse().unwrap());
+    request
+        .headers_mut()
+        .insert(ORIGIN, origin.parse().unwrap());
     let stream = std::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
     stream.set_read_timeout(Some(IO_LIMIT)).unwrap();
     let (status, headers) = block_in_place(|| match tungstenite::client(request, stream) {
@@ -570,8 +621,10 @@ async fn loopback_launch_link_bootstraps_a_websocket_session() {
     let shutdown = async {
         let _ = stopped.await;
     };
+    let app = auth::router(api(), auth);
+    let served = app.clone();
     let server = tokio::spawn(async move {
-        axum::serve(listener, auth::router(api(), auth))
+        axum::serve(listener, served)
             .with_graceful_shutdown(shutdown)
             .await
     });
@@ -584,14 +637,25 @@ async fn loopback_launch_link_bootstraps_a_websocket_session() {
     )
     .await;
     assert!(launched.starts_with("HTTP/1.1 303 "));
-    let set_cookie = header_line(&launched, "set-cookie");
-    let session = set_cookie.strip_suffix(COOKIE_ATTRIBUTES).unwrap();
-    assert!(session.starts_with(&format!("orq_{port}=")));
-    let (rejected, _) = websocket_status(port, "http://evil.example", session);
+    let session = header_line(&launched, "location")
+        .strip_prefix(SESSION_LOCATION)
+        .unwrap();
+    let issue = Request::builder()
+        .method(Method::POST)
+        .uri(TICKETS)
+        .header(HOST, format!("127.0.0.1:{port}"))
+        .header(ORIGIN, &origin)
+        .header(SESSION, session)
+        .body(Body::empty())
+        .unwrap();
+    let issued = issued_ticket(app.oneshot(issue).await.unwrap()).await;
+    let (rejected, _) = websocket_status(port, "http://evil.example", &issued);
     assert_eq!(rejected, StatusCode::FORBIDDEN);
-    let (upgraded, policy) = websocket_status(port, &origin, session);
+    let (upgraded, policy) = websocket_status(port, &origin, &issued);
     assert_eq!(upgraded, StatusCode::SWITCHING_PROTOCOLS);
     assert!(policy.contains(&format!("connect-src 'self' ws://127.0.0.1:{port};")));
+    let (reused, _) = websocket_status(port, &origin, &issued);
+    assert_eq!(reused, StatusCode::UNAUTHORIZED);
     stop.send(()).unwrap();
     timeout(IO_LIMIT, server).await.unwrap().unwrap().unwrap();
 }

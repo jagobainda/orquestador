@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
-use axum::http::header::{CONTENT_TYPE, COOKIE, HOST, ORIGIN, SET_COOKIE};
+use axum::http::header::{CONTENT_TYPE, HOST, LOCATION, ORIGIN};
 use axum::http::request::Builder;
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use orq_engine::store::paths::{DataRoot, PathEnv};
@@ -64,7 +64,7 @@ struct App {
     server: Option<BoundServer>,
     router: Router,
     port: u16,
-    cookie: String,
+    session: String,
 }
 
 struct Reply {
@@ -139,12 +139,12 @@ impl App {
             server: Some(server),
             router,
             port,
-            cookie: String::new(),
+            session: String::new(),
         };
         let launched = app.get(&launch).await;
         assert_eq!(launched.status, StatusCode::SEE_OTHER);
-        let set_cookie = launched.headers[SET_COOKIE].to_str().unwrap();
-        app.cookie = set_cookie.split(';').next().unwrap().to_owned();
+        let location = launched.headers[LOCATION].to_str().unwrap();
+        app.session = location.strip_prefix("/#session=").unwrap().to_owned();
         Ok(app)
     }
 
@@ -175,7 +175,7 @@ impl App {
             .uri(uri)
             .header(HOST, format!("127.0.0.1:{}", self.port))
             .header(ORIGIN, self.origin())
-            .header(COOKIE, &self.cookie)
+            .header("X-Orq-Session", &self.session)
     }
 
     async fn send(&self, builder: Builder, body: impl Into<Body>) -> Reply {
@@ -209,6 +209,17 @@ impl App {
 
     async fn post(&self, uri: &str, body: Value) -> Reply {
         self.json(Method::POST, uri, body).await
+    }
+
+    async fn ticket(&self) -> String {
+        let issued = self
+            .send(
+                self.request(Method::POST, "/api/v1/ws-tickets"),
+                Body::empty(),
+            )
+            .await;
+        assert_eq!(issued.status, StatusCode::OK);
+        issued.json()["ticket"].as_str().unwrap().to_owned()
     }
 
     async fn project(&self, name: &str, script: &[&str]) -> (String, PathBuf) {

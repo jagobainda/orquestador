@@ -1,5 +1,7 @@
 # Loopback authentication
 
+Partly superseded by [ADR 0030](0030-origin-bound-session.md): the session cookie is replaced by an origin-bound session secret and single-use WebSocket tickets. Host, Origin, the launch token and the CSP below still apply.
+
 ## Context
 
 Loopback alone does not distinguish an app client from a rebinding site or cross-site request.

@@ -9,6 +9,7 @@ import { chromium, expect, test } from "@playwright/test";
 
 import {
   expectLinkedShell,
+  fetchApi,
   repoRoot,
   startServer,
   stopProcessTree,
@@ -261,11 +262,7 @@ test("silent per-user setup installs, runs and uninstalls without leaving traces
           await expect.poll(() => Boolean(appPage(browser))).toBe(true);
           const page = appPage(browser)!;
           await expectLinkedShell(page);
-          expect(
-            await page.evaluate(
-              async () => (await fetch("/api/v1/capabilities")).status,
-            ),
-          ).toBe(200);
+          expect((await fetchApi(page, "/capabilities")).status).toBe(200);
         } finally {
           await browser.close();
         }

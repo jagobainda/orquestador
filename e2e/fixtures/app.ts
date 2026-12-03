@@ -117,14 +117,25 @@ export function rgbFromHex(hex: string): string {
   return `rgb(${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255})`;
 }
 
+export async function fetchApi(
+  page: Page,
+  path: string,
+): Promise<{ status: number; body: unknown }> {
+  return page.evaluate(async (path) => {
+    const response = await fetch(`/api/v1${path}`, {
+      headers: { "X-Orq-Session": sessionStorage.getItem("orq-session") ?? "" },
+    });
+    return { status: response.status, body: await response.json() };
+  }, path);
+}
+
 export async function expectLinkedShell(page: Page): Promise<void> {
   await expect(page.getByTestId("socket-state")).toHaveText(
     "Sin conexión en vivo",
   );
-  const providers = (await page.evaluate(async () => {
-    const response = await fetch("/api/v1/providers");
-    return response.json();
-  })) as { providers: { color: string }[] };
+  const providers = (await fetchApi(page, "/providers")).body as {
+    providers: { color: string }[];
+  };
   expect(providers.providers.length).toBeGreaterThan(0);
   const marker = page.getByTestId("provider-marker").first();
   await expect(marker).toHaveCSS(

@@ -2781,7 +2781,6 @@ dependencies = [
  "axum",
  "chrono",
  "clap",
- "cookie",
  "dunce",
  "orq-core",
  "orq-engine",

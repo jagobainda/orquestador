@@ -1,5 +1,6 @@
 import type { Page, WebSocketRoute } from "@playwright/test";
 
+import { fetchApi } from "../../fixtures/app";
 import { host } from "../../fixtures/fakeHost";
 import {
   capture,
@@ -10,13 +11,14 @@ import {
 } from "../../fixtures/hosted";
 
 async function storedEvents(page: Page): Promise<string> {
-  return page.evaluate(async () => {
-    const { activeRun } = await (await fetch("/api/v1/active-run")).json();
-    const response = await fetch(
-      `/api/v1/runs/${activeRun.runId}/events?after=0&limit=500`,
-    );
-    return JSON.stringify((await response.json()).events);
-  });
+  const { activeRun } = (await fetchApi(page, "/active-run")).body as {
+    activeRun: { runId: string };
+  };
+  const stored = await fetchApi(
+    page,
+    `/runs/${activeRun.runId}/events?after=0&limit=500`,
+  );
+  return JSON.stringify((stored.body as { events: unknown[] }).events);
 }
 
 async function send(page: Page, text: string): Promise<void> {

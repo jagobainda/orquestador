@@ -17,14 +17,14 @@ struct Socket {
 }
 
 impl Socket {
-    async fn open(app: &App, target: &str, origin: &str, cookie: &str) -> Self {
+    async fn open(app: &App, target: &str, origin: &str, ticket: &str) -> Self {
         let port = app.port;
-        let mut request = format!("ws://127.0.0.1:{port}{target}")
+        let mut request = format!("ws://127.0.0.1:{port}{target}&ticket={ticket}")
             .into_client_request()
             .unwrap();
-        let headers = request.headers_mut();
-        headers.insert("Origin", origin.parse().unwrap());
-        headers.insert("Cookie", cookie.parse().unwrap());
+        request
+            .headers_mut()
+            .insert("Origin", origin.parse().unwrap());
         let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
         stream.set_read_timeout(Some(WAIT)).unwrap();
         let (status, stream) = block_in_place(|| match tungstenite::client(request, stream) {
@@ -39,7 +39,7 @@ impl Socket {
 
     async fn connect(app: &App, run_id: &str, after: u64) -> Self {
         let target = format!("/api/v1/runs/{run_id}/ws?after={after}");
-        let socket = Self::open(app, &target, &app.origin(), &app.cookie).await;
+        let socket = Self::open(app, &target, &app.origin(), &app.ticket().await).await;
         assert_eq!(socket.status, 101);
         socket
     }
@@ -209,48 +209,37 @@ async fn socket_upgrade_is_refused_before_accepting_an_invalid_request() {
     let cursor = app.settled(&run_id, FIRST_RESULT).await.len() as u64;
     let run_ws = format!("/api/v1/runs/{run_id}/ws");
     let origin = app.origin();
-    for (target, origin, cookie, status) in [
-        (
-            format!("{run_ws}?after={}", cursor + 1),
-            &origin,
-            &app.cookie,
-            400,
-        ),
-        (format!("{run_ws}?after=-1"), &origin, &app.cookie, 400),
-        (format!("{run_ws}?after=x"), &origin, &app.cookie, 400),
+    let foreign = "http://evil.example".to_owned();
+    let other_port = format!("http://localhost:{}", app.port);
+    for (target, origin, status) in [
+        (format!("{run_ws}?after={}", cursor + 1), &origin, 400),
+        (format!("{run_ws}?after=-1"), &origin, 400),
+        (format!("{run_ws}?after=x"), &origin, 400),
         (
             format!("/api/v1/runs/{UNKNOWN_ID}/ws?after=0"),
             &origin,
-            &app.cookie,
             404,
         ),
         (
             "/api/v1/runs/no-es-uuid/ws?after=0".to_owned(),
             &origin,
-            &app.cookie,
             404,
         ),
-        (
-            format!("{run_ws}?after=0"),
-            &"http://evil.example".to_owned(),
-            &app.cookie,
-            403,
-        ),
-        (
-            format!("{run_ws}?after=0"),
-            &format!("http://localhost:{}", app.port),
-            &app.cookie,
-            403,
-        ),
-        (
-            format!("{run_ws}?after=0"),
-            &origin,
-            &"orq_0=nada".to_owned(),
-            401,
-        ),
+        (format!("{run_ws}?after=0"), &foreign, 403),
+        (format!("{run_ws}?after=0"), &other_port, 403),
     ] {
-        let refused = Socket::open(&app, &target, origin, cookie).await;
+        let refused = Socket::open(&app, &target, origin, &app.ticket().await).await;
         assert_eq!(refused.status, status, "{target} from {origin}");
+    }
+    let target = format!("{run_ws}?after={cursor}");
+    let ticket = app.ticket().await;
+    for (ticket, status) in [
+        ("nada", 401),
+        (ticket.as_str(), 101),
+        (ticket.as_str(), 401),
+    ] {
+        let socket = Socket::open(&app, &target, &origin, ticket).await;
+        assert_eq!(socket.status, status, "ticket {ticket}");
     }
     let plain = app.get(&format!("{run_ws}?after=0")).await;
     plain.assert_error(axum::http::StatusCode::BAD_REQUEST, "invalid_request");

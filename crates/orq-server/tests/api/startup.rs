@@ -114,7 +114,7 @@ fn binary_prints_one_launch_line_and_serves_the_bound_port() {
     assert!(
         exchanged
             .to_ascii_lowercase()
-            .contains(&format!("set-cookie: orq_{}=", launched.port))
+            .contains("location: /#session=")
     );
     assert!(exchange(launched.port, &launched.path).starts_with("HTTP/1.1 401 "));
     assert_eq!(

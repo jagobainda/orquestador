@@ -7,6 +7,7 @@ import { chromium, expect, test } from "@playwright/test";
 import {
   expectedCsp,
   expectLinkedShell,
+  fetchApi,
   repoRoot,
   stopProcessTree,
   targetDir,
@@ -63,10 +64,7 @@ test("the desktop window serves the app on loopback, keeps navigation inside it 
             expectedCsp(origin),
           );
           await expectLinkedShell(page);
-          const capabilities = await page.evaluate(async () => {
-            const response = await fetch("/api/v1/capabilities");
-            return { status: response.status, body: await response.json() };
-          });
+          const capabilities = await fetchApi(page, "/capabilities");
           expect(capabilities).toMatchObject({
             status: 200,
             body: { nativeFolderPicker: true },

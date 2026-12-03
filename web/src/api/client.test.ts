@@ -1,6 +1,21 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError, api, isApiError, request } from "./client";
+import {
+  ApiError,
+  adoptLaunchSession,
+  api,
+  isApiError,
+  request,
+} from "./client";
+
+function stubSession(entries: [string, string][]) {
+  const stored = new Map(entries);
+  vi.stubGlobal("sessionStorage", {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => stored.set(key, value),
+  });
+  return stored;
+}
 
 function stubFetch(response: () => Response) {
   const fetchMock = vi.fn<
@@ -14,7 +29,41 @@ function errorResponse(status: number, code: string, message: string) {
   return Response.json({ error: { code, message } }, { status });
 }
 
+describe("adoptLaunchSession", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("moves the launch secret from the fragment to session storage", () => {
+    const stored = stubSession([]);
+    const replaceState = vi.fn();
+    vi.stubGlobal("history", { replaceState });
+    vi.stubGlobal("location", {
+      hash: "#session=abc123",
+      pathname: "/",
+      search: "",
+    });
+    adoptLaunchSession();
+    expect(stored.get("orq-session")).toBe("abc123");
+    expect(replaceState).toHaveBeenCalledWith(null, "", "/");
+  });
+
+  it("keeps the stored secret when the page has no launch fragment", () => {
+    const stored = stubSession([["orq-session", "abc123"]]);
+    const replaceState = vi.fn();
+    vi.stubGlobal("history", { replaceState });
+    vi.stubGlobal("location", { hash: "", pathname: "/", search: "" });
+    adoptLaunchSession();
+    expect(stored.get("orq-session")).toBe("abc123");
+    expect(replaceState).not.toHaveBeenCalled();
+  });
+});
+
 describe("request", () => {
+  beforeEach(() => {
+    stubSession([["orq-session", "s-1"]]);
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -67,8 +116,32 @@ describe("request", () => {
 });
 
 describe("api", () => {
+  beforeEach(() => {
+    stubSession([["orq-session", "s-1"]]);
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("sends an empty session header when the tab has no secret", async () => {
+    stubSession([]);
+    const fetchMock = stubFetch(() => Response.json({ projects: [] }));
+    await api.projects();
+    expect(fetchMock.mock.calls[0][1]?.headers).toEqual({
+      "X-Orq-Session": "",
+    });
+  });
+
+  it("requests a socket ticket with the session header", async () => {
+    const fetchMock = stubFetch(() => Response.json({ ticket: "t-1" }));
+    await expect(api.socketTicket()).resolves.toBe("t-1");
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("/api/v1/ws-tickets");
+    expect(init).toEqual({
+      method: "POST",
+      headers: { "X-Orq-Session": "s-1" },
+    });
   });
 
   it("sends JSON mutations to the versioned same-origin paths", async () => {
@@ -78,10 +151,9 @@ describe("api", () => {
     await api.sendMessage("run 1", "m-1", "Hola");
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("/api/v1/runs/run%201/messages");
-    expect(init).toMatchObject({
+    expect(init).toEqual({
       method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "X-Orq-Session": "s-1" },
       body: JSON.stringify({ messageId: "m-1", text: "Hola" }),
     });
   });

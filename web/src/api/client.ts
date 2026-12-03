@@ -16,6 +16,13 @@ import type {
 
 export const API_ROOT = "/api/v1";
 
+const SESSION_KEY = "orq-session";
+const SESSION_FRAGMENT = "#session=";
+
+type ApiInit = Omit<RequestInit, "headers"> & {
+  headers?: Record<string, string>;
+};
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code: ErrorCode;
@@ -36,10 +43,23 @@ export function isApiError(
   );
 }
 
-async function send(path: string, init: RequestInit = {}): Promise<Response> {
+export function adoptLaunchSession(): void {
+  if (location.hash.startsWith(SESSION_FRAGMENT)) {
+    sessionStorage.setItem(
+      SESSION_KEY,
+      location.hash.slice(SESSION_FRAGMENT.length),
+    );
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+}
+
+async function send(path: string, init: ApiInit = {}): Promise<Response> {
   const response = await fetch(`${API_ROOT}${path}`, {
-    credentials: "same-origin",
     ...init,
+    headers: {
+      ...init.headers,
+      "X-Orq-Session": sessionStorage.getItem(SESSION_KEY) ?? "",
+    },
   });
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as ErrorBody | null;
@@ -52,10 +72,7 @@ async function send(path: string, init: RequestInit = {}): Promise<Response> {
   return response;
 }
 
-export async function request<T>(
-  path: string,
-  init: RequestInit = {},
-): Promise<T> {
+export async function request<T>(path: string, init: ApiInit = {}): Promise<T> {
   const response = await send(path, init);
   if (response.status === 204) {
     return undefined as T;
@@ -67,7 +84,7 @@ function json(
   method: string,
   body: unknown,
   headers: Record<string, string> = {},
-): RequestInit {
+): ApiInit {
   return {
     method,
     headers: { "Content-Type": "application/json", ...headers },
@@ -97,6 +114,9 @@ const runPath = (runId: string) => `/runs/${encodeURIComponent(runId)}`;
 export const api = {
   capabilities: () => request<Capabilities>("/capabilities"),
   activeRun: () => request<{ activeRun: ActiveRun | null }>("/active-run"),
+  socketTicket: async () =>
+    (await request<{ ticket: string }>("/ws-tickets", { method: "POST" }))
+      .ticket,
   projects: () => request<{ projects: Project[] }>("/projects"),
   openProject: (path: string) =>
     request<{ project: Project }>("/projects", json("POST", { path })),

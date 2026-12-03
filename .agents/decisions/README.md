@@ -33,3 +33,4 @@ Each ADR records one non-obvious decision. Add the next number and a row here wh
 | [0027](0027-desktop-window-lifecycle.md) | Desktop window lifecycle |
 | [0028](0028-data-integrity-guards.md) | Data integrity guards |
 | [0029](0029-hosted-run-coordination.md) | Hosted run coordination |
+| [0030](0030-origin-bound-session.md) | Origin-bound session |
