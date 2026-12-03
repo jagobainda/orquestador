@@ -39,7 +39,7 @@ test("starts from a single full-height orchestrator card and the chosen model in
     ...host.stayOpen(),
   ]);
   const start = page.getByRole("button", { name: "Iniciar orquestador" });
-  const card = page.getByRole("heading", { name: "Orquestador", exact: true });
+  const card = page.getByRole("heading", { name: "/orquestador", exact: true });
 
   await expect(
     page.getByText("Elige un proyecto en la barra lateral."),

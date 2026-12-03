@@ -23,16 +23,13 @@ export function Sidebar({
     <aside
       className={`my-8 ml-8 flex w-80 shrink-0 flex-col gap-8 overflow-y-auto ${cardClass}`}
     >
-      <header className="flex flex-col gap-1">
-        <h1 className="text-2xl font-semibold">Orquestador Desktop</h1>
-        <p
-          role="status"
-          data-testid="socket-state"
-          className="text-sm text-accent-strong"
-        >
-          {CONNECTION_LABELS[connection]}
-        </p>
-      </header>
+      <p
+        role="status"
+        data-testid="socket-state"
+        className="text-sm text-accent-strong"
+      >
+        {CONNECTION_LABELS[connection]}
+      </p>
       <nav aria-label="Secciones">
         <ul className="flex flex-col gap-2">
           {SECTIONS.map((id) => {

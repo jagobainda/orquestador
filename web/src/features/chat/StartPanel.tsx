@@ -87,7 +87,7 @@ export function StartPanel({
       className={`flex min-h-0 flex-1 flex-col gap-4 ${cardClass}`}
     >
       <h2 id={titleId} className="text-lg font-semibold">
-        Orquestador
+        /orquestador
       </h2>
       <form onSubmit={start} className="flex min-h-0 flex-1 flex-col gap-4">
         <textarea

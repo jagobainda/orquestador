@@ -82,7 +82,7 @@ const runView = (value: RunEntry) =>
 describe("StartPanel", () => {
   it("shows only the orchestrator card with prompt, model and start", () => {
     const html = start(PROJECT_ID, models);
-    expect(html).toContain(">Orquestador</h2>");
+    expect(html).toContain(">/orquestador</h2>");
     expect(html).toMatch(/<textarea[^>]*aria-label="Prompt del orquestador"/);
     expect(html).toMatch(/<select[^>]*aria-label="Modelo del orquestador"/);
     expect(html).toContain(
