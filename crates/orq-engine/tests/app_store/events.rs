@@ -141,7 +141,7 @@ fn secrets_are_redacted_and_text_is_bounded_before_reaching_disk() {
                 transcript(
                     run.id,
                     "tool_use",
-                    json!({"callId": "c1", "name": "Bash", "inputSummary": summary}),
+                    json!({"callId": "c1", "name": "Bash", "inputSummary": summary, "console": {"command": summary, "description": long, "background": false}}),
                 ),
             )
             .unwrap(),
@@ -176,6 +176,11 @@ fn secrets_are_redacted_and_text_is_bounded_before_reaching_disk() {
     assert!(text.starts_with(REDACTED) && text.len() <= TEXT_LIMIT);
     assert!(text.len() > TEXT_LIMIT - 2);
     assert!(input.starts_with(REDACTED) && input.len() <= INPUT_SUMMARY_LIMIT);
+    let console = &data[1]["content"]["console"];
+    let command = console["command"].as_str().unwrap();
+    let description = console["description"].as_str().unwrap();
+    assert!(command.starts_with(REDACTED) && command.len() <= INPUT_SUMMARY_LIMIT);
+    assert!(description.starts_with(REDACTED) && description.len() > INPUT_SUMMARY_LIMIT);
     assert_eq!(data[2]["report"], format!("Informe con {REDACTED}"));
     assert_eq!(store.replay(run.id).unwrap()[1..4], frames);
     drop(store);

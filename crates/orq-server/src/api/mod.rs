@@ -6,7 +6,7 @@ mod session;
 
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::future::Future;
-use std::io;
+use std::io::{self, ErrorKind};
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -44,6 +44,7 @@ pub trait FolderPicker: Send + Sync {
 #[derive(Clone, Default)]
 pub struct ServerOptions {
     pub port: u16,
+    pub fall_back_to_free_port: bool,
     pub folder_picker: Option<Arc<dyn FolderPicker>>,
     pub data_root: Option<DataRoot>,
     pub host: Option<Arc<dyn OrchestratorHost>>,
@@ -91,7 +92,7 @@ pub struct ServerActivity(Shared);
 
 impl ServerActivity {
     pub fn has_active_run(&self) -> bool {
-        self.0.active().is_some()
+        self.0.has_active_run()
     }
 }
 
@@ -104,7 +105,7 @@ pub(crate) struct AppState {
     pub(crate) store: Arc<Mutex<AppStore>>,
     host: Arc<dyn OrchestratorHost>,
     folder_picker: Option<Arc<dyn FolderPicker>>,
-    active: Mutex<Option<Arc<ActiveRun>>>,
+    active: Mutex<Vec<Arc<ActiveRun>>>,
     drivers: Mutex<JoinSet<()>>,
     import: Mutex<Option<Preview>>,
     _server_lock: File,
@@ -115,16 +116,23 @@ impl AppState {
         locked(&self.store)
     }
 
-    pub(crate) fn active(&self) -> Option<Arc<ActiveRun>> {
+    fn has_active_run(&self) -> bool {
+        !locked(&self.active).is_empty()
+    }
+
+    pub(crate) fn active_runs(&self) -> Vec<Arc<ActiveRun>> {
         locked(&self.active).clone()
     }
 
     pub(crate) fn active_run(&self, run_id: Uuid) -> Option<Arc<ActiveRun>> {
-        self.active().filter(|active| active.run_id == run_id)
+        locked(&self.active)
+            .iter()
+            .find(|active| active.run_id == run_id)
+            .cloned()
     }
 
     async fn shutdown(&self) {
-        if let Some(active) = self.active() {
+        for active in self.active_runs() {
             let _ = session::request_stop(&active).await;
         }
         let mut drivers = std::mem::take(&mut *locked(&self.drivers));
@@ -147,9 +155,13 @@ pub async fn bind(options: ServerOptions) -> Result<BoundServer, StartError> {
     let (store, server_lock) = tokio::task::spawn_blocking(move || prepare(&prepared))
         .await
         .map_err(StartError::data)??;
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, options.port))
-        .await
-        .map_err(|_| StartError::Port(options.port))?;
+    let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, options.port)).await {
+        Err(error) if error.kind() == ErrorKind::AddrInUse && options.fall_back_to_free_port => {
+            TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await
+        }
+        bound => bound,
+    }
+    .map_err(|_| StartError::Port(options.port))?;
     let port = listener
         .local_addr()
         .map_err(|_| StartError::Port(options.port))?
@@ -166,7 +178,7 @@ pub async fn bind(options: ServerOptions) -> Result<BoundServer, StartError> {
             ))
         }),
         folder_picker: options.folder_picker,
-        active: Mutex::new(None),
+        active: Mutex::new(Vec::new()),
         drivers: Mutex::new(JoinSet::new()),
         import: Mutex::new(None),
         _server_lock: server_lock,

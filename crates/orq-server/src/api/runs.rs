@@ -16,6 +16,7 @@ use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use super::projects::local_directory;
+use super::providers::orchestrator_models;
 use super::session::{self, ActiveRun};
 use super::{Confirmation, JsonBody, PathParam, Shared, blocking, body, confirmed, locked, path};
 use crate::error::ApiError;
@@ -30,6 +31,7 @@ const MAX_PAGE: u32 = 500;
 struct StartRun {
     project_id: Uuid,
     prompt: String,
+    model: String,
 }
 
 #[derive(Deserialize)]
@@ -56,7 +58,7 @@ struct OpenedRun {
 
 pub(super) fn routes() -> Router<Shared> {
     Router::new()
-        .route("/active-run", get(active_run))
+        .route("/active-runs", get(active_runs))
         .route("/runs", post(start))
         .route("/runs/{run_id}", get(snapshot))
         .route("/runs/{run_id}/events", get(events))
@@ -68,34 +70,34 @@ pub(super) fn routes() -> Router<Shared> {
         )
 }
 
-async fn active_run(State(state): State<Shared>) -> Json<Value> {
-    Json(json!({"activeRun": state.active().map(|active| active.summary())}))
+async fn active_runs(State(state): State<Shared>) -> Json<Value> {
+    let summaries: Vec<_> = state
+        .active_runs()
+        .iter()
+        .map(|active| active.summary())
+        .collect();
+    Json(json!({"activeRuns": summaries}))
 }
 
 async fn start(
     State(state): State<Shared>,
     request: JsonBody<StartRun>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    let StartRun { project_id, prompt } = body(request)?;
-    let prompt = nonblank(prompt)?;
+    let mut start = body(request)?;
+    start.prompt = nonblank(start.prompt)?;
     let (created, run) = oneshot::channel();
     {
         let mut drivers = locked(&state.drivers);
         while drivers.try_join_next().is_some() {}
-        drivers.spawn(launch(Arc::clone(&state), project_id, prompt, created));
+        drivers.spawn(launch(Arc::clone(&state), start, created));
     }
     let run = run.await.map_err(ApiError::internal)??;
     Ok((StatusCode::CREATED, Json(json!({"run": run}))))
 }
 
-async fn launch(
-    state: Shared,
-    project_id: Uuid,
-    prompt: String,
-    created: oneshot::Sender<Result<Run, ApiError>>,
-) {
+async fn launch(state: Shared, start: StartRun, created: oneshot::Sender<Result<Run, ApiError>>) {
     let shared = Arc::clone(&state);
-    match blocking(move || open(&shared, project_id, prompt)).await {
+    match blocking(move || open(&shared, start)).await {
         Ok(opened) => {
             let _ = created.send(Ok(opened.run));
             session::drive(state, opened.active, opened.request, opened.viewer).await;
@@ -106,16 +108,30 @@ async fn launch(
     }
 }
 
-fn open(state: &Shared, project_id: Uuid, prompt: String) -> Result<OpenedRun, ApiError> {
+fn open(state: &Shared, start: StartRun) -> Result<OpenedRun, ApiError> {
+    let StartRun {
+        project_id,
+        prompt,
+        model,
+    } = start;
+    let _import = locked(&state.import);
+    if !orchestrator_models(state)?
+        .iter()
+        .any(|enabled| enabled.id == model)
+    {
+        return Err(ApiError::invalid_model(&model));
+    }
     let project = state
         .store()
         .project(project_id)?
         .ok_or_else(ApiError::not_found)?;
     let cwd = local_directory(Path::new(&project.path))?;
-    let _import = locked(&state.import);
-    let mut slot = locked(&state.active);
-    if slot.is_some() {
-        return Err(ApiError::host_busy());
+    let mut active_runs = locked(&state.active);
+    if active_runs
+        .iter()
+        .any(|active| active.project_id == project_id)
+    {
+        return Err(ApiError::project_busy());
     }
     let FramePayload::RunUpdated(run) = state.store().create_run(project_id)?.payload else {
         return Err(ApiError::internal(
@@ -135,13 +151,14 @@ fn open(state: &Shared, project_id: Uuid, prompt: String) -> Result<OpenedRun, A
         Err(error)
     })?;
     let active = Arc::new(ActiveRun::new(&run, timeline));
-    *slot = Some(Arc::clone(&active));
+    active_runs.push(Arc::clone(&active));
     let request = HostStart {
         run_id: run.id,
         cwd,
         run_dir,
         data_dir: state.root.path().to_path_buf(),
         prompt,
+        model,
     };
     Ok(OpenedRun {
         run,

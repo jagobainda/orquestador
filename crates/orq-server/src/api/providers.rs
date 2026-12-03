@@ -5,7 +5,7 @@ use axum::http::{HeaderMap, HeaderName, StatusCode};
 use axum::routing::{get, patch};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
-use orq_core::config::{self, parse_document, validate_provider_toggle};
+use orq_core::config::{self, find_provider, parse_document, validate_provider_toggle};
 use orq_core::selection::{EvaluationSource, StatisticsRow};
 use orq_engine::commands::capacity;
 use orq_engine::commands::context::CommandContext;
@@ -22,6 +22,8 @@ use crate::error::ApiError;
 
 type Tagged = ([(HeaderName, String); 1], Json<Value>);
 
+const ORCHESTRATOR_PROVIDER: &str = "claude";
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Provider {
@@ -34,6 +36,12 @@ struct Provider {
     can_enable: bool,
     disabled_reason: Option<String>,
     quotas: Vec<Quota>,
+}
+
+#[derive(Serialize)]
+pub(super) struct OrchestratorModel {
+    pub(super) id: String,
+    name: String,
 }
 
 #[derive(Serialize)]
@@ -106,6 +114,7 @@ pub(super) fn routes() -> Router<Shared> {
         .route("/providers", get(list))
         .route("/providers/{provider_id}", patch(toggle))
         .route("/stats", get(stats))
+        .route("/orchestrator-models", get(models))
 }
 
 async fn list(State(state): State<Shared>) -> Result<Tagged, ApiError> {
@@ -114,6 +123,14 @@ async fn list(State(state): State<Shared>) -> Result<Tagged, ApiError> {
         Ok(tagged(&context, json!({"providers": providers(&context)?})))
     })
     .await
+}
+
+async fn models(State(state): State<Shared>) -> Result<Json<Value>, ApiError> {
+    let models = blocking(move || orchestrator_models(&state)).await?;
+    let default_model = models.first().map(|model| model.id.clone());
+    Ok(Json(
+        json!({"models": models, "defaultModel": default_model}),
+    ))
 }
 
 async fn toggle(
@@ -177,6 +194,25 @@ fn context(state: &AppState) -> Result<CommandContext, ApiError> {
         Overrides::default(),
         &REGISTRY,
     )?)
+}
+
+pub(super) fn orchestrator_models(state: &AppState) -> Result<Vec<OrchestratorModel>, ApiError> {
+    let context = context(state)?;
+    let Some(provider) = find_provider(&context.config, ORCHESTRATOR_PROVIDER)
+        .ok()
+        .filter(|provider| provider.enabled)
+    else {
+        return Ok(Vec::new());
+    };
+    Ok(provider
+        .models
+        .iter()
+        .filter(|model| model.enabled)
+        .map(|model| OrchestratorModel {
+            id: model.id.clone(),
+            name: model.id.clone(),
+        })
+        .collect())
 }
 
 fn tagged(context: &CommandContext, body: Value) -> Tagged {

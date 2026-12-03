@@ -50,6 +50,7 @@ pub(super) struct State {
     pub(super) stopping: bool,
     pub(super) finished: bool,
     pub(super) confirmed: bool,
+    pub(super) bypass_warned: bool,
     pub(super) announce_skill: bool,
     pub(super) requests: HashMap<String, oneshot::Sender<Option<Value>>>,
     pub(super) messages: HashMap<Uuid, String>,
@@ -107,6 +108,7 @@ pub(super) async fn open(
             stopping: false,
             finished: false,
             confirmed: false,
+            bypass_warned: false,
             announce_skill: matches!(launch, Launch::New(_)),
             requests: HashMap::new(),
             messages: HashMap::new(),
@@ -438,6 +440,8 @@ fn root_context(run_id: Uuid) -> TranscriptContext {
         effort: None,
         received_at: Utc::now(),
         correlation: HashMap::new(),
+        consoles: HashMap::new(),
+        held: Vec::new(),
     }
 }
 

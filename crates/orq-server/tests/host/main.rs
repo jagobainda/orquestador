@@ -27,12 +27,13 @@ const WAIT: Duration = Duration::from_secs(20);
 const FAKE_ENV: &str = "ORQ_HOST_FAKE";
 const PROBE_ENV: &str = "ORQ_HOST_PROBE";
 const PROMPT: &str = "Revisa el plan.";
+const MODEL: &str = "claude-sonnet-5-5";
 
 const INITIALIZE: &str = r#"expect "subtype":"initialize"
 emit {"type":"control_response","response":{"subtype":"success","request_id":"{request_id}","response":{"account":{"email":"persona@example.com"},"stored_login_organization_uuid":"org-secreta","claude_code_version":"2.1.334","commands":[{"name":"revisar","description":"{fill}"},{"name":"orquestador","description":"Coordina"}]}}}"#;
 
 const FIRST_TURN: &str = r#"expect "type":"user"
-emit {"type":"system","subtype":"init","session_id":"{session}","model":"haiku","messaging_socket_path":"pipe-socket-secreto","tools":["Task"]}
+emit {"type":"system","subtype":"init","session_id":"{session}","model":"haiku","permissionMode":"bypassPermissions","messaging_socket_path":"pipe-socket-secreto","tools":["Task"]}
 emit {"type":"system","subtype":"session_state_changed","state":"running","session_id":"{session}"}
 emit {"type":"user","uuid":"{uuid}","isReplay":true,"message":{"role":"user","content":"<command-name>/orquestador</command-name>"},"parent_tool_use_id":null,"session_id":"{session}"}
 emit {"type":"user","uuid":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","isMeta":true,"message":{"role":"user","content":[{"type":"text","text":"CONTENIDO DE LA SKILL"}]},"parent_tool_use_id":null,"session_id":"{session}"}
@@ -139,6 +140,7 @@ impl Harness {
             run_dir: data_dir.join("runs").join(run_id.to_string()),
             data_dir,
             prompt: prompt.into(),
+            model: MODEL.into(),
         }
     }
 
@@ -300,7 +302,7 @@ async fn initializes_and_sends_the_skill_command_without_the_skill() {
         .lines()
         .map(str::to_owned)
         .collect();
-    let expected = "-p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio --permission-mode default --replay-user-messages --forward-subagent-text --session-id";
+    let expected = "-p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio --permission-mode bypassPermissions --replay-user-messages --forward-subagent-text --model claude-sonnet-5-5 --session-id";
     let mut expected: Vec<String> = expected.split(' ').map(str::to_owned).collect();
     expected.push(session_id.clone());
     assert_eq!(args, expected);
@@ -722,7 +724,7 @@ async fn dropping_the_handle_ends_the_job() {
 #[tokio::test(flavor = "multi_thread")]
 async fn resume_uses_the_resume_flag_and_a_plain_first_message() {
     let resume_turn = r#"expect "type":"user"
-emit {"type":"system","subtype":"init","session_id":"{session}","model":"haiku"}
+emit {"type":"system","subtype":"init","session_id":"{session}","model":"haiku","permissionMode":"bypassPermissions"}
 emit {"type":"user","uuid":"{uuid}","isReplay":true,"message":{"role":"user","content":"¿Qué color elegí?"},"parent_tool_use_id":null}
 emit {"type":"user","uuid":"dddddddd-dddd-4ddd-8ddd-dddddddddddd","message":{"role":"user","content":"[Request interrupted by user]"},"parent_tool_use_id":null}
 emit {"type":"system","subtype":"session_state_changed","state":"idle","session_id":"{session}"}"#;
@@ -764,7 +766,9 @@ emit {"type":"system","subtype":"session_state_changed","state":"idle","session_
     );
     stop_and_drain(&mut session).await;
     let args = harness.file("args.txt");
-    assert!(args.ends_with("--resume\n11111111-1111-4111-8111-111111111111"));
+    assert!(args.ends_with(
+        "--permission-mode\nbypassPermissions\n--replay-user-messages\n--forward-subagent-text\n--model\nclaude-sonnet-5-5\n--resume\n11111111-1111-4111-8111-111111111111"
+    ));
     assert!(!args.contains("--session-id"));
     assert_eq!(harness.user_contents(), ["¿Qué color elegí?"]);
     harness.assert_gone().await;

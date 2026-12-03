@@ -24,7 +24,7 @@ const WINDOW_ERROR: &str =
     "No se pudo abrir la ventana. Comprueba que WebView2 Runtime está instalado.";
 const TRAY_ERROR: &str = "No se pudo crear el icono de la bandeja del sistema.";
 const QUIT_QUESTION: &str =
-    "Hay una ejecución activa y se detendrá. ¿Quieres salir de Orquestador Desktop?";
+    "Se detendrán las ejecuciones activas. ¿Quieres salir de Orquestador Desktop?";
 
 struct RunningServer {
     activity: ServerActivity,

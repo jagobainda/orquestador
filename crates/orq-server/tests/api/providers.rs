@@ -1,8 +1,9 @@
 use std::fs;
 use std::path::Path;
 
-use axum::http::header::{ETAG, IF_MATCH};
-use axum::http::{Method, StatusCode};
+use axum::body::Body;
+use axum::http::header::{ETAG, HOST, IF_MATCH, ORIGIN};
+use axum::http::{Method, Request, StatusCode};
 use orq_engine::commands::context::CommandContext;
 use orq_engine::commands::provider::set_enabled;
 use orq_engine::commands::record::record;
@@ -15,6 +16,7 @@ use tempfile::TempDir;
 use crate::{App, Reply, data_dir, data_root};
 
 const PROVIDERS: &str = "/api/v1/providers";
+const ORCHESTRATOR_MODELS: &str = "/api/v1/orchestrator-models";
 
 fn configured() -> TempDir {
     let dir = tempfile::tempdir().unwrap();
@@ -305,4 +307,77 @@ async fn stats_map_history_rows_to_the_wire_names() {
             "{query}"
         );
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn orchestrator_models_follow_the_enabled_claude_configuration() {
+    let app = App::new().await;
+    let models = app.get(ORCHESTRATOR_MODELS).await;
+    assert_eq!(models.status, StatusCode::OK);
+    assert_eq!(
+        models.json(),
+        json!({
+            "models": [
+                {"id": "claude-opus-5-5", "name": "claude-opus-5-5"},
+                {"id": "claude-sonnet-5-5", "name": "claude-sonnet-5-5"},
+                {"id": "claude-haiku-5-5", "name": "claude-haiku-5-5"},
+                {"id": "claude-fable-5-2", "name": "claude-fable-5-2"},
+            ],
+            "defaultModel": "claude-opus-5-5",
+        })
+    );
+
+    let path = app.data().join("proveedores.json");
+    let mut providers: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    let claude = providers["proveedores"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|provider| provider["id"] == "claude")
+        .unwrap();
+    let models = claude["modelos"].as_array_mut().unwrap();
+    models.swap(0, 1);
+    models[3]["habilitado"] = false.into();
+    fs::write(&path, serde_json::to_string_pretty(&providers).unwrap()).unwrap();
+    let listed = app.get(ORCHESTRATOR_MODELS).await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.json());
+    assert_eq!(
+        listed.json(),
+        json!({
+            "models": [
+                {"id": "claude-sonnet-5-5", "name": "claude-sonnet-5-5"},
+                {"id": "claude-opus-5-5", "name": "claude-opus-5-5"},
+                {"id": "claude-haiku-5-5", "name": "claude-haiku-5-5"},
+            ],
+            "defaultModel": "claude-sonnet-5-5",
+        })
+    );
+
+    let claude = context(app.dir.path());
+    set_enabled(&claude, "claude", false).unwrap();
+    assert_eq!(
+        app.get(ORCHESTRATOR_MODELS).await.json(),
+        json!({"models": [], "defaultModel": null})
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn orchestrator_models_and_active_runs_require_the_session() {
+    let app = App::new().await;
+    for uri in [ORCHESTRATOR_MODELS, "/api/v1/active-runs"] {
+        let builder = Request::builder()
+            .method(Method::GET)
+            .uri(uri)
+            .header(HOST, format!("127.0.0.1:{}", app.port))
+            .header(ORIGIN, app.origin());
+        assert_eq!(
+            app.send(builder, Body::empty()).await.status,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(app.get(uri).await.status, StatusCode::OK);
+    }
+    assert_eq!(
+        app.get("/api/v1/active-run").await.status,
+        StatusCode::NOT_FOUND
+    );
 }

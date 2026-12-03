@@ -7,14 +7,19 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use axum::http::StatusCode;
+use axum::body::Body;
+use axum::http::header::{HOST, ORIGIN};
+use axum::http::{Request, StatusCode};
 use orq_engine::store::config::{DEFAULT_POLICY, DEFAULT_PROVIDERS};
 use orq_server::{ServerOptions, StartError, bind};
+use tower::ServiceExt;
 
 use crate::{App, WAIT, data_dir, options};
 
 const BINARY: &str = env!("CARGO_BIN_EXE_orq-server");
 const PORT_ENV: &str = "ORQ_PORT";
+const DEFAULT_PORT: u16 = 4317;
+const LOCKED: &str = "Ya hay un servidor de Orquestador Desktop usando esta carpeta de datos. Para trabajar en varios proyectos a la vez, usa la instancia abierta.";
 
 struct Launched {
     child: Child,
@@ -123,26 +128,42 @@ fn binary_prints_one_launch_line_and_serves_the_bound_port() {
     );
     assert!(data.join("server.lock").is_file());
 
-    let second = refused(server(&data).args(["--port", "0"]), 1);
-    let diagnostic = String::from_utf8_lossy(&second.stderr).into_owned();
-    assert!(diagnostic.contains("Ya hay un servidor"), "{diagnostic}");
+    for second in [
+        refused(server(&data).args(["--port", "0"]), 1),
+        refused(&mut server(&data), 1),
+    ] {
+        assert_eq!(String::from_utf8_lossy(&second.stderr).trim_end(), LOCKED);
+    }
 
     let other = dir.path().join("otros");
-    let busy = refused(
-        server(&other).args(["--port", &launched.port.to_string()]),
-        1,
-    );
-    let diagnostic = String::from_utf8_lossy(&busy.stderr).into_owned();
-    assert!(
-        diagnostic.contains(&format!("puerto {}", launched.port)),
-        "{diagnostic}"
-    );
+    let busy_port = launched.port.to_string();
+    for busy in [
+        refused(server(&other).args(["--port", &busy_port]), 1),
+        refused(server(&other).env(PORT_ENV, &busy_port), 1),
+    ] {
+        let diagnostic = String::from_utf8_lossy(&busy.stderr).into_owned();
+        assert!(
+            diagnostic.contains(&format!("puerto {busy_port}")),
+            "{diagnostic}"
+        );
+    }
     drop(launched);
 
     let mut by_environment = server(&data);
     by_environment.env(PORT_ENV, "0");
     let relaunched = launch(by_environment);
     assert!(exchange(relaunched.port, &relaunched.path).starts_with("HTTP/1.1 303 "));
+}
+
+#[test]
+fn binary_without_a_port_falls_back_to_a_free_one_when_the_default_is_busy() {
+    let dir = tempfile::tempdir().unwrap();
+    let occupant = TcpListener::bind((Ipv4Addr::LOCALHOST, DEFAULT_PORT));
+    let launched = launch(server(&dir.path().join("datos")));
+    if occupant.is_ok() {
+        assert_ne!(launched.port, DEFAULT_PORT);
+    }
+    assert!(exchange(launched.port, &launched.path).starts_with("HTTP/1.1 303 "));
 }
 
 #[test]
@@ -226,6 +247,38 @@ async fn one_server_owns_a_data_root_at_a_time() {
     })
     .await;
     assert!(matches!(busy, Err(StartError::Port(refused)) if refused == port));
+    let fallback = bind(ServerOptions {
+        port,
+        fall_back_to_free_port: true,
+        ..options(other.path(), None)
+    })
+    .await
+    .unwrap();
+    assert_ne!(fallback.port(), port);
+    assert!(
+        fallback
+            .launch_url()
+            .starts_with(&format!("http://127.0.0.1:{}/auth?token=", fallback.port()))
+    );
+    let bound = format!("127.0.0.1:{}", fallback.port());
+    let original = format!("127.0.0.1:{port}");
+    for (host, origin, status) in [
+        (&original, None, StatusCode::MISDIRECTED_REQUEST),
+        (&bound, Some(&original), StatusCode::FORBIDDEN),
+        (&bound, Some(&bound), StatusCode::UNAUTHORIZED),
+    ] {
+        let mut request = Request::get("/api/v1/active-runs").header(HOST, host);
+        if let Some(origin) = origin {
+            request = request.header(ORIGIN, format!("http://{origin}"));
+        }
+        let response = fallback
+            .router()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status, "{host} {origin:?}");
+    }
+    drop(fallback);
     let freed = App::open(other, None).await;
     assert!(freed.is_ok());
 

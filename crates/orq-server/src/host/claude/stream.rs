@@ -31,6 +31,8 @@ const SENSITIVE_FIELDS: [&str; 4] = [
 const AGENT_CALL_LIMIT: usize = 4096;
 const SKILL_EVENT_ID: &str = "skill:orquestador";
 const SKILL_LOADED: &str = "Skill orquestador cargada.";
+const BYPASS_EVENT_ID: &str = "system:bypass-degraded";
+const BYPASS_DEGRADED: &str = "El modo sin confirmaciones está deshabilitado por una política de Claude Code; esta sesión pedirá permisos.";
 const UNSUPPORTED_REQUEST: &str = "Solicitud de control no admitida.";
 const LAUNCH_SUBCOMMAND: &str = "lanzar";
 const META_FLAG: &str = "--meta";
@@ -174,7 +176,10 @@ impl State {
             (Some("user"), _) if is_expansion(&entry) => {
                 return self.skill_loaded().into_iter().collect();
             }
-            (Some("system"), Some("init")) => observations.extend(self.init(&entry, session_id)),
+            (Some("system"), Some("init")) => {
+                observations.extend(self.init(&entry, session_id));
+                observations.extend(self.bypass_warning(&entry, session_id));
+            }
             (Some("system"), Some("task_started")) => observations.extend(self.task_link(&entry)),
             _ => {}
         }
@@ -204,16 +209,35 @@ impl State {
     }
 
     fn skill_loaded(&mut self) -> Option<HostObservation> {
-        std::mem::take(&mut self.announce_skill).then(|| {
-            HostObservation::Transcript(self.event(
-                SKILL_EVENT_ID.into(),
-                EventBody::Message(Message {
-                    speaker: Speaker::System,
-                    text: SKILL_LOADED.into(),
-                    provisional: false,
-                }),
-            ))
-        })
+        std::mem::take(&mut self.announce_skill)
+            .then(|| self.system_message(SKILL_EVENT_ID, SKILL_LOADED))
+    }
+
+    fn bypass_warning(&mut self, entry: &Value, session_id: Uuid) -> Option<HostObservation> {
+        let root = entry["parent_tool_use_id"].is_null()
+            && entry["session_id"]
+                .as_str()
+                .and_then(|id| Uuid::parse_str(id).ok())
+                == Some(session_id);
+        let degraded = entry["permissionMode"]
+            .as_str()
+            .is_some_and(|mode| mode != "bypassPermissions");
+        if self.bypass_warned || !root || !degraded {
+            return None;
+        }
+        self.bypass_warned = true;
+        Some(self.system_message(BYPASS_EVENT_ID, BYPASS_DEGRADED))
+    }
+
+    fn system_message(&mut self, id: &str, text: &str) -> HostObservation {
+        HostObservation::Transcript(self.event(
+            id.into(),
+            EventBody::Message(Message {
+                speaker: Speaker::System,
+                text: text.into(),
+                provisional: false,
+            }),
+        ))
     }
 
     fn init(&mut self, entry: &Value, session_id: Uuid) -> Option<HostObservation> {
@@ -235,6 +259,9 @@ impl State {
     }
 
     fn task_link(&self, entry: &Value) -> Option<HostObservation> {
+        if entry["task_type"] == "local_bash" {
+            return None;
+        }
         let task_id = entry["task_id"].as_str()?;
         let tool_use_id = entry["tool_use_id"].as_str()?;
         let (parent_agent_id, role) = self.agent_calls.get(tool_use_id)?;
@@ -412,4 +439,140 @@ fn line(value: Value) -> Vec<u8> {
     let mut bytes = value.to_string().into_bytes();
     bytes.push(b'\n');
     bytes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orq_core::projection::ROOT_AGENT_ID;
+    use orq_engine::providers::TranscriptContext;
+
+    fn state() -> State {
+        State {
+            run: RunState::Starting,
+            stopping: false,
+            finished: false,
+            confirmed: false,
+            bypass_warned: false,
+            announce_skill: false,
+            requests: Default::default(),
+            messages: Default::default(),
+            agent_calls: Default::default(),
+            context: TranscriptContext {
+                run_id: Uuid::nil(),
+                agent_id: ROOT_AGENT_ID.into(),
+                parent_agent_id: None,
+                role: Some(WorkerRole::Orchestrator),
+                provider: "claude".into(),
+                model: None,
+                effort: None,
+                received_at: Utc::now(),
+                correlation: Default::default(),
+                consoles: Default::default(),
+                held: Vec::new(),
+            },
+        }
+    }
+
+    #[test]
+    fn degraded_bypass_publishes_one_final_system_message_at_the_root() {
+        let session_id = Uuid::new_v4();
+        let mut state = state();
+        let init = json!({"type": "system", "subtype": "init", "session_id": session_id});
+        let with = |fields: Value| {
+            let mut entry = init.clone();
+            entry
+                .as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+            entry
+        };
+        let mut messages = |entries: Vec<Value>| -> Vec<Event> {
+            entries
+                .into_iter()
+                .flat_map(|entry| state.observe(entry, 0, session_id))
+                .filter_map(|observation| match observation {
+                    HostObservation::Transcript(event)
+                        if matches!(event.body, EventBody::Message(_)) =>
+                    {
+                        Some(event)
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        assert!(
+            messages(vec![
+                init.clone(),
+                with(json!({"permissionMode": "default", "parent_tool_use_id": "call_agent"})),
+                with(json!({"permissionMode": "default", "session_id": Uuid::new_v4()})),
+                with(json!({"permissionMode": "bypassPermissions"})),
+            ])
+            .is_empty()
+        );
+        let messages = messages(vec![
+            with(json!({"permissionMode": "default"})),
+            with(json!({"permissionMode": "default"})),
+        ]);
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].agent_id, ROOT_AGENT_ID);
+        assert_eq!(
+            messages[0].body,
+            EventBody::Message(Message {
+                speaker: Speaker::System,
+                provisional: false,
+                text: "El modo sin confirmaciones está deshabilitado por una política de Claude Code; esta sesión pedirá permisos.".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn hosted_console_events_follow_the_original_agent_and_do_not_create_shell_workers() {
+        let mut state = state();
+        let events: Vec<_> = include_str!("../../../tests/viewer/fixtures/claude/background.jsonl")
+            .lines()
+            .enumerate()
+            .flat_map(|(offset, line)| {
+                state.observe(
+                    serde_json::from_str(line).unwrap(),
+                    offset as u64,
+                    Uuid::nil(),
+                )
+            })
+            .collect();
+        let tasks: Vec<_> = events
+            .iter()
+            .filter_map(|item| match item {
+                HostObservation::Task(link) => Some(link.task_id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tasks, ["child1"]);
+        let console: Vec<_> = events
+            .iter()
+            .filter_map(|item| match item {
+                HostObservation::Transcript(event) => match &event.body {
+                    EventBody::ToolUse(tool) if tool.console.is_some() => {
+                        Some(("tool_use", tool.call_id.as_str(), event.agent_id.as_str()))
+                    }
+                    EventBody::ConsoleEnded(ended) => Some((
+                        "console_ended",
+                        ended.call_id.as_str(),
+                        event.agent_id.as_str(),
+                    )),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            console,
+            [
+                ("tool_use", "shell_root", "root"),
+                ("console_ended", "shell_root", "root"),
+                ("tool_use", "shell_child", "task:child1"),
+                ("console_ended", "shell_child", "task:child1"),
+            ]
+        );
+    }
 }

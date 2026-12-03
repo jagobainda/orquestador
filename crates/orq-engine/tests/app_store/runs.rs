@@ -95,12 +95,11 @@ fn session_reference_is_stored_and_published() {
 }
 
 #[test]
-fn runs_list_newest_first_and_the_active_run_is_not_terminal() {
+fn runs_list_newest_first() {
     let fixture = Fixture::new();
     let mut store = fixture.store();
     let older = started_run(&mut store);
     store.transition(older.id, RunState::Failed).unwrap();
-    assert_eq!(store.active_run().unwrap(), None);
     let newer = started_run(&mut store);
     let ids: Vec<Uuid> = store
         .list_runs(newer.project_id)
@@ -109,7 +108,6 @@ fn runs_list_newest_first_and_the_active_run_is_not_terminal() {
         .map(|run| run.id)
         .collect();
     assert_eq!(ids, [newer.id, older.id]);
-    assert_eq!(store.active_run().unwrap(), Some(newer));
     assert!(store.list_runs(Uuid::new_v4()).unwrap().is_empty());
 }
 
@@ -152,7 +150,6 @@ fn restart_interrupts_orphaned_runs_and_expires_their_pending_interactions() {
     assert!(interrupted.ended_at.is_some());
     assert_eq!(store.snapshot(orphan.id).unwrap().unwrap().run, interrupted);
     assert_eq!(store.snapshot(finished.run.id).unwrap().unwrap(), finished);
-    assert_eq!(store.active_run().unwrap(), None);
     assert!(store.recover_interrupted_runs().unwrap().is_empty());
     assert!(matches!(
         store.replay(orphan.id).unwrap()[3].payload,

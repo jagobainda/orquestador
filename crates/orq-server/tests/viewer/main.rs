@@ -1,3 +1,4 @@
+mod console;
 mod lifecycle;
 mod tailing;
 mod tree;

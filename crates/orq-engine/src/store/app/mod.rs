@@ -185,10 +185,6 @@ impl AppStore {
         )
     }
 
-    pub fn active_run(&self) -> Result<Option<Run>, AppStoreError> {
-        Ok(active_runs(&self.conn)?.into_iter().next())
-    }
-
     pub fn append(
         &mut self,
         run_id: Uuid,
@@ -425,6 +421,11 @@ fn sanitize(value: &mut Value, limit: usize) {
         Value::Array(items) => items.iter_mut().for_each(|item| sanitize(item, limit)),
         Value::Object(fields) => {
             for (key, field) in fields {
+                if key == "console"
+                    && let Some(command) = field.get_mut("command")
+                {
+                    sanitize(command, INPUT_SUMMARY_LIMIT);
+                }
                 let limit = if key == "inputSummary" {
                     INPUT_SUMMARY_LIMIT
                 } else {

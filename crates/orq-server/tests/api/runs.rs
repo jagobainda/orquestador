@@ -2,7 +2,9 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use axum::http::StatusCode;
+use axum::body::Body;
+use axum::http::header::CONTENT_TYPE;
+use axum::http::{Method, StatusCode};
 use orq_core::interaction::{Interaction, InteractionKind, InteractionRef, Permission};
 use orq_core::projection::{FramePayload, OpenedInteraction, RunState};
 use orq_engine::store::app::AppStore;
@@ -11,12 +13,13 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
-    App, CLOSE, FIRST_TURN, INITIALIZE, PERMISSION, PROMPT, SECOND_END, SECOND_TURN, UNKNOWN_ID,
-    WAIT, assert_contiguous, data_root,
+    App, CLOSE, FIRST_TURN, INITIALIZE, MODEL, PERMISSION, PROMPT, SECOND_END, SECOND_TURN,
+    UNKNOWN_ID, WAIT, assert_contiguous, data_root,
 };
 
 const MESSAGE_ID: &str = "22222222-2222-4222-8222-222222222222";
 const FOLLOW_UP: &str = "Sigue con la segunda parte.";
+const RACE_ROUNDS: usize = 6;
 
 async fn assert_gone(project: &Path) {
     let pid: u32 = fs::read_to_string(project.join("pid.txt"))
@@ -59,12 +62,12 @@ async fn hosted_run_goes_from_start_to_stop_through_a_message_and_a_permission()
         CLOSE,
     ];
     let (project_id, project) = app.project("proyecto con espacios ñ", &script).await;
-    assert_eq!(app.active_run().await, Value::Null);
+    assert!(app.active_runs().await.is_empty());
 
     let started = app
         .post(
             "/api/v1/runs",
-            json!({"projectId": project_id, "prompt": PROMPT}),
+            json!({"projectId": project_id, "prompt": PROMPT, "model": MODEL}),
         )
         .await;
     assert_eq!(started.status, StatusCode::CREATED);
@@ -76,17 +79,17 @@ async fn hosted_run_goes_from_start_to_stop_through_a_message_and_a_permission()
     assert_eq!(run["hostSessionId"], Value::Null);
     assert_eq!(run["resumeCommand"], Value::Null);
 
-    let idle = app.until_state("idle").await;
+    let idle = app.until_state(run_id, "idle").await;
     assert_eq!(
         idle,
         json!({"runId": run_id, "projectId": project_id, "state": "idle", "pendingInteractions": 0})
     );
     app.post(
         "/api/v1/runs",
-        json!({"projectId": project_id, "prompt": PROMPT}),
+        json!({"projectId": project_id, "prompt": PROMPT, "model": MODEL}),
     )
     .await
-    .assert_error(StatusCode::CONFLICT, "host_busy");
+    .assert_error(StatusCode::CONFLICT, "project_busy");
     let listed = app
         .get(&format!("/api/v1/projects/{project_id}/runs"))
         .await
@@ -119,7 +122,7 @@ async fn hosted_run_goes_from_start_to_stop_through_a_message_and_a_permission()
     }
 
     let waiting = app
-        .until_active(|active| active["pendingInteractions"] == 1)
+        .until_active(run_id, |active| active["pendingInteractions"] == 1)
         .await;
     assert_eq!(waiting["state"], "awaiting_input");
     let snapshot = app.get(&run_uri).await.json();
@@ -148,7 +151,7 @@ async fn hosted_run_goes_from_start_to_stop_through_a_message_and_a_permission()
     )
     .await
     .assert_error(StatusCode::CONFLICT, "interaction_stale");
-    assert_eq!(app.active_run().await["pendingInteractions"], 1);
+    assert_eq!(app.active(run_id).await["pendingInteractions"], 1);
     let preview = app
         .post(
             &format!("/api/v1/data/import/{UNKNOWN_ID}/commit"),
@@ -164,7 +167,9 @@ async fn hosted_run_goes_from_start_to_stop_through_a_message_and_a_permission()
         .await
         .assert_error(StatusCode::CONFLICT, "interaction_stale");
     let settled = app
-        .until_active(|active| active["state"] == "idle" && active["pendingInteractions"] == 0)
+        .until_active(run_id, |active| {
+            active["state"] == "idle" && active["pendingInteractions"] == 0
+        })
         .await;
     assert_eq!(settled["runId"], run_id);
     assert_eq!(app.get(&run_uri).await.json()["interactions"], json!([]));
@@ -295,7 +300,7 @@ async fn hosted_run_goes_from_start_to_stop_through_a_message_and_a_permission()
     app.post(&answer, allow)
         .await
         .assert_error(StatusCode::CONFLICT, "run_inactive");
-    assert_eq!(app.active_run().await, Value::Null);
+    assert!(app.active_runs().await.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -323,7 +328,7 @@ async fn unknown_runs_and_projects_are_not_found() {
         ),
         (
             "/api/v1/runs".to_owned(),
-            json!({"projectId": UNKNOWN_ID, "prompt": PROMPT}),
+            json!({"projectId": UNKNOWN_ID, "prompt": PROMPT, "model": MODEL}),
         ),
     ] {
         app.post(&uri, body)
@@ -331,9 +336,10 @@ async fn unknown_runs_and_projects_are_not_found() {
             .assert_error(StatusCode::NOT_FOUND, "not_found");
     }
     for body in [
-        json!({"projectId": UNKNOWN_ID, "prompt": " "}),
-        json!({"projectId": UNKNOWN_ID}),
-        json!({"projectId": UNKNOWN_ID, "prompt": PROMPT, "agentId": "task:1"}),
+        json!({"projectId": UNKNOWN_ID, "prompt": " ", "model": MODEL}),
+        json!({"projectId": UNKNOWN_ID, "model": MODEL}),
+        json!({"projectId": UNKNOWN_ID, "prompt": PROMPT}),
+        json!({"projectId": UNKNOWN_ID, "prompt": PROMPT, "model": MODEL, "agentId": "task:1"}),
     ] {
         app.post("/api/v1/runs", body)
             .await
@@ -347,7 +353,7 @@ async fn startup_failure_becomes_a_failed_run_and_frees_the_host() {
     let outdated = INITIALIZE.replace("2.1.334", "2.1.333");
     let (project_id, project) = app.project("antiguo", &[&outdated, CLOSE]).await;
     let run_id = app.start(&project_id).await;
-    app.until_active(Value::is_null).await;
+    app.until_active(&run_id, Value::is_null).await;
     let failed = app.get(&format!("/api/v1/runs/{run_id}")).await.json();
     assert_eq!(failed["run"]["state"], "failed");
     assert!(failed["run"]["endedAt"].is_string());
@@ -359,11 +365,11 @@ async fn startup_failure_becomes_a_failed_run_and_frees_the_host() {
     fs::remove_dir_all(&project).unwrap();
     app.post(
         "/api/v1/runs",
-        json!({"projectId": project_id, "prompt": PROMPT}),
+        json!({"projectId": project_id, "prompt": PROMPT, "model": MODEL}),
     )
     .await
     .assert_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid_path");
-    assert_eq!(app.active_run().await, Value::Null);
+    assert!(app.active_runs().await.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -371,7 +377,7 @@ async fn stop_cancels_a_run_that_is_still_starting() {
     let app = App::new().await;
     let (project_id, project) = app.project("lento", &["hang"]).await;
     let run_id = app.start(&project_id).await;
-    assert_eq!(app.active_run().await["state"], "starting");
+    assert_eq!(app.active(&run_id).await["state"], "starting");
     app.post(
         &format!("/api/v1/runs/{run_id}/messages"),
         json!({"messageId": MESSAGE_ID, "text": "Hola"}),
@@ -390,13 +396,21 @@ async fn stop_cancels_a_run_that_is_still_starting() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn restart_marks_the_interrupted_run_and_expires_its_interactions() {
+async fn restart_marks_every_interrupted_run_and_expires_their_interactions() {
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("proyecto");
+    let other = dir.path().join("otro");
     fs::create_dir_all(&project).unwrap();
+    fs::create_dir_all(&other).unwrap();
     let interaction_id = Uuid::new_v4();
-    let run_id = {
+    let (run_id, other_run) = {
         let mut store = AppStore::open(&data_root(dir.path())).unwrap();
+        let other = store.open_project(other.to_str().unwrap()).unwrap();
+        let FramePayload::RunUpdated(other_run) = store.create_run(other.id).unwrap().payload
+        else {
+            panic!("run frame expected");
+        };
+        store.transition(other_run.id, RunState::Running).unwrap();
         let project = store.open_project(project.to_str().unwrap()).unwrap();
         let FramePayload::RunUpdated(run) = store.create_run(project.id).unwrap().payload else {
             panic!("run frame expected");
@@ -420,14 +434,14 @@ async fn restart_marks_the_interrupted_run_and_expires_its_interactions() {
         store
             .append(run.id, FramePayload::InteractionOpened(opened))
             .unwrap();
-        run.id
+        (run.id, other_run.id)
     };
 
     let app = App::open(dir, None)
         .await
         .map_err(|(_, error)| error)
         .unwrap();
-    assert_eq!(app.active_run().await, Value::Null);
+    assert!(app.active_runs().await.is_empty());
     let recovered = app.get(&format!("/api/v1/runs/{run_id}")).await.json();
     assert_eq!(recovered["run"]["state"], "interrupted");
     assert!(recovered["run"]["endedAt"].is_string());
@@ -452,6 +466,9 @@ async fn restart_marks_the_interrupted_run_and_expires_its_interactions() {
         json!({"id": interaction_id, "outcome": "expired"})
     );
     assert_eq!(events.last().unwrap()["data"]["state"], "interrupted");
+    let other = app.get(&format!("/api/v1/runs/{other_run}")).await.json();
+    assert_eq!(other["run"]["state"], "interrupted");
+    assert!(other["run"]["endedAt"].is_string());
     for (uri, body) in [
         ("stop", json!({"confirmed": true})),
         ("messages", json!({"messageId": MESSAGE_ID, "text": "Hola"})),
@@ -474,20 +491,20 @@ async fn a_canceled_start_request_still_leaves_a_supervised_run() {
     let (project_id, project) = app.project("abandonado", &["hang"]).await;
     let request = app.post(
         "/api/v1/runs",
-        json!({"projectId": project_id, "prompt": PROMPT}),
+        json!({"projectId": project_id, "prompt": PROMPT, "model": MODEL}),
     );
     tokio::select! {
         biased;
         _ = request => panic!("the start request answered on its first poll"),
         () = std::future::ready(()) => {}
     }
-    let active = app.until_active(|active| !active.is_null()).await;
+    let active = app.until_listed(|listed| !listed.is_empty()).await;
     let deadline = Instant::now() + WAIT;
     while !project.join("pid.txt").exists() {
         assert!(Instant::now() < deadline, "fake Claude did not start");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    app.stop(active["runId"].as_str().unwrap()).await;
+    app.stop(active[0]["runId"].as_str().unwrap()).await;
     assert_gone(&project).await;
 }
 
@@ -519,7 +536,7 @@ async fn worker_output_written_as_the_host_exits_precedes_the_terminal_state() {
         "report": null,
     });
     let first_turn = r#"expect "type":"user"
-emit {"type":"system","subtype":"init","session_id":"{session}","model":"haiku"}"#;
+emit {"type":"system","subtype":"init","session_id":"{session}","model":"haiku","permissionMode":"bypassPermissions"}"#;
     let record = format!("file workers/{launch_id}.json {record}");
     let script = [
         INITIALIZE,
@@ -530,7 +547,7 @@ emit {"type":"system","subtype":"init","session_id":"{session}","model":"haiku"}
     ];
     let (project_id, project) = app.project("cierre", &script).await;
     let run_id = app.start(&project_id).await;
-    app.until_active(Value::is_null).await;
+    app.until_active(&run_id, Value::is_null).await;
     assert_gone(&project).await;
 
     let events = app.events(&run_id).await;
@@ -555,4 +572,240 @@ emit {"type":"system","subtype":"init","session_id":"{session}","model":"haiku"}
             .any(|event| event["data"]["id"] == worker.as_str()
                 && event["data"]["state"] == "completed")
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn runs_of_two_projects_are_active_at_once_and_stay_isolated() {
+    let app = App::new().await;
+    let (first_id, first) = app
+        .project("primero", &[INITIALIZE, FIRST_TURN, CLOSE])
+        .await;
+    let script = [
+        INITIALIZE,
+        FIRST_TURN,
+        SECOND_TURN,
+        PERMISSION,
+        SECOND_END,
+        CLOSE,
+    ];
+    let (second_id, second) = app.project("segundo", &script).await;
+    let first_run = app.start(&first_id).await;
+    let started = app
+        .post(
+            "/api/v1/runs",
+            json!({"projectId": second_id, "prompt": PROMPT, "model": "claude-sonnet-5-5"}),
+        )
+        .await;
+    assert_eq!(started.status, StatusCode::CREATED);
+    let second_run = started.json()["run"]["id"].as_str().unwrap().to_owned();
+    app.until_state(&first_run, "idle").await;
+    app.until_state(&second_run, "idle").await;
+    let listed: Vec<Value> = app
+        .active_runs()
+        .await
+        .iter()
+        .map(|active| json!([active["runId"], active["projectId"]]))
+        .collect();
+    assert_eq!(
+        listed,
+        [json!([first_run, first_id]), json!([second_run, second_id])]
+    );
+    for (project, model) in [(&first, MODEL), (&second, "claude-sonnet-5-5")] {
+        let args = fs::read_to_string(project.join("args.txt")).unwrap();
+        assert!(args.contains("--permission-mode\nbypassPermissions\n"));
+        assert!(args.contains(&format!("\n--model\n{model}\n")));
+    }
+    app.post(
+        "/api/v1/runs",
+        json!({"projectId": second_id, "prompt": PROMPT, "model": MODEL}),
+    )
+    .await
+    .assert_error(StatusCode::CONFLICT, "project_busy");
+
+    let accepted = app
+        .post(
+            &format!("/api/v1/runs/{second_run}/messages"),
+            json!({"messageId": MESSAGE_ID, "text": FOLLOW_UP}),
+        )
+        .await;
+    assert_eq!(accepted.status, StatusCode::ACCEPTED);
+    let waiting = app
+        .until_active(&second_run, |active| active["pendingInteractions"] == 1)
+        .await;
+    assert_eq!(waiting["state"], "awaiting_input");
+    let interactions =
+        app.get(&format!("/api/v1/runs/{second_run}")).await.json()["interactions"].take();
+    let interaction_id = interactions[0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        app.get(&format!("/api/v1/runs/{first_run}")).await.json()["interactions"],
+        json!([])
+    );
+    let allow = json!({"kind": "permission", "decision": "allow", "remember": false});
+    app.post(
+        &format!("/api/v1/runs/{first_run}/interactions/{interaction_id}/answer"),
+        allow.clone(),
+    )
+    .await
+    .assert_error(StatusCode::CONFLICT, "interaction_stale");
+    assert_eq!(app.active(&second_run).await["pendingInteractions"], 1);
+    assert_eq!(app.active(&first_run).await["state"], "idle");
+    let commit = format!("/api/v1/data/import/{UNKNOWN_ID}/commit");
+    app.post(&commit, json!({"confirmed": true}))
+        .await
+        .assert_error(StatusCode::CONFLICT, "host_busy");
+
+    app.stop(&first_run).await;
+    assert_gone(&first).await;
+    assert_eq!(user_contents(&first), [format!("/orquestador {PROMPT}")]);
+    let remaining = app.active_runs().await;
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0]["runId"], second_run.as_str());
+    assert_eq!(remaining[0]["pendingInteractions"], 1);
+    app.post(
+        &format!("/api/v1/runs/{first_run}/messages"),
+        json!({"messageId": MESSAGE_ID, "text": FOLLOW_UP}),
+    )
+    .await
+    .assert_error(StatusCode::CONFLICT, "run_inactive");
+    app.post(&commit, json!({"confirmed": true}))
+        .await
+        .assert_error(StatusCode::CONFLICT, "host_busy");
+
+    let answered = app
+        .post(
+            &format!("/api/v1/runs/{second_run}/interactions/{interaction_id}/answer"),
+            allow,
+        )
+        .await;
+    assert_eq!(answered.status, StatusCode::NO_CONTENT);
+    app.until_active(&second_run, |active| {
+        active["state"] == "idle" && active["pendingInteractions"] == 0
+    })
+    .await;
+    let restarted = app.start(&first_id).await;
+    app.until_state(&restarted, "idle").await;
+    assert_eq!(app.active_runs().await.len(), 2);
+    app.stop(&second_run).await;
+    app.stop(&restarted).await;
+    assert_gone(&second).await;
+    assert_eq!(
+        user_contents(&second),
+        [format!("/orquestador {PROMPT}"), FOLLOW_UP.to_owned()]
+    );
+    assert!(app.active_runs().await.is_empty());
+    app.post(&commit, json!({"confirmed": true}))
+        .await
+        .assert_error(StatusCode::CONFLICT, "import_stale");
+    let first_state = app.get(&format!("/api/v1/runs/{first_run}")).await.json();
+    assert_eq!(first_state["run"]["state"], "canceled");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_model_outside_the_enabled_claude_models_starts_nothing() {
+    let app = App::new().await;
+    let (project_id, project) = app.project("modelos", &["hang"]).await;
+    for model in [
+        "--foo",
+        "opus; rm",
+        "opus",
+        "",
+        "claude-fable-5-1",
+        "gpt-6.2-sol",
+        "CLAUDE-OPUS-5-5",
+    ] {
+        let rejected = app
+            .post(
+                "/api/v1/runs",
+                json!({"projectId": project_id, "prompt": PROMPT, "model": model}),
+            )
+            .await;
+        rejected.assert_error(StatusCode::BAD_REQUEST, "invalid_model");
+        assert_eq!(
+            rejected.json()["error"]["message"],
+            format!("El modelo «{model}» no está habilitado para el orquestador.")
+        );
+    }
+    let providers = app.data().join("proveedores.json");
+    let disabled = fs::read_to_string(&providers).unwrap().replacen(
+        "\"habilitado\": true",
+        "\"habilitado\": false",
+        1,
+    );
+    fs::write(&providers, disabled).unwrap();
+    app.post(
+        "/api/v1/runs",
+        json!({"projectId": project_id, "prompt": PROMPT, "model": MODEL}),
+    )
+    .await
+    .assert_error(StatusCode::BAD_REQUEST, "invalid_model");
+
+    assert!(app.active_runs().await.is_empty());
+    let listed = app
+        .get(&format!("/api/v1/projects/{project_id}/runs"))
+        .await
+        .json();
+    assert_eq!(listed["runs"], json!([]));
+    assert!(!project.join("pid.txt").exists());
+    assert!(!app.data().join("runs").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_that_disables_the_model_never_lets_a_racing_start_through() {
+    let app = App::new().await;
+    let (project_id, _) = app.project("carrera", &["hang"]).await;
+    let providers = app.data().join("proveedores.json");
+    let enabled = fs::read_to_string(&providers).unwrap();
+    let disabled = enabled.replacen("\"habilitado\": true", "\"habilitado\": false", 1);
+    fs::write(&providers, disabled).unwrap();
+    let archive = app.get("/api/v1/data/export").await.body;
+    for _ in 0..RACE_ROUNDS {
+        fs::write(&providers, &enabled).unwrap();
+        let preview = app
+            .request(Method::POST, "/api/v1/data/import/preview")
+            .header(CONTENT_TYPE, "application/zip");
+        let staged = app.send(preview, Body::from(archive.clone())).await.json();
+        let commit = format!(
+            "/api/v1/data/import/{}/commit",
+            staged["importId"].as_str().unwrap()
+        );
+        let (committed, started) = tokio::join!(
+            app.post(&commit, json!({"confirmed": true})),
+            app.post(
+                "/api/v1/runs",
+                json!({"projectId": project_id, "prompt": PROMPT, "model": MODEL}),
+            ),
+        );
+        assert!(
+            committed.status != StatusCode::NO_CONTENT || started.status != StatusCode::CREATED
+        );
+        if started.status == StatusCode::CREATED {
+            app.stop(started.json()["run"]["id"].as_str().unwrap())
+                .await;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_published_terminal_state_is_never_listed_as_active() {
+    let app = App::new().await;
+    let (project_id, _) = app.project("terminal", &["hang"]).await;
+    let run_id = app.start(&project_id).await;
+    let stopped = app
+        .post(
+            &format!("/api/v1/runs/{run_id}/stop"),
+            json!({"confirmed": true}),
+        )
+        .await;
+    assert_eq!(stopped.status, StatusCode::ACCEPTED);
+    let deadline = Instant::now() + WAIT;
+    while !app
+        .events(&run_id)
+        .await
+        .iter()
+        .any(|event| event["type"] == "run.updated" && event["data"]["state"] == "canceled")
+    {
+        assert!(Instant::now() < deadline, "the run never ended");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(app.active_runs().await.is_empty());
 }

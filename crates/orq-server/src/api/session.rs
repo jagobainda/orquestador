@@ -16,7 +16,7 @@ use crate::viewer::{Timeline, ViewerHandle};
 
 pub(crate) struct ActiveRun {
     pub(crate) run_id: Uuid,
-    project_id: Uuid,
+    pub(super) project_id: Uuid,
     timeline: Timeline,
     live: Mutex<Live>,
     start_canceled: Notify,
@@ -166,8 +166,8 @@ pub(super) async fn drive(
     locked(&active.live).session.take();
     viewer.observe(&HostObservation::State(ending)).await;
     let _ = tokio::task::spawn_blocking(move || viewer.stop()).await;
+    locked(&state.active).retain(|entry| entry.run_id != active.run_id);
     record(&active, Change::State(ending)).await;
-    locked(&state.active).take();
 }
 
 async fn follow(

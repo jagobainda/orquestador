@@ -24,7 +24,7 @@ const ARGS: [&str; 12] = [
     "--permission-prompt-tool",
     "stdio",
     "--permission-mode",
-    "default",
+    "bypassPermissions",
     "--replay-user-messages",
     "--forward-subagent-text",
 ];
@@ -108,7 +108,12 @@ fn command(executable: PathBuf, request: &HostStart, launch: Launch) -> CommandS
     spec.args = ARGS
         .into_iter()
         .map(str::to_owned)
-        .chain([launch.flag().to_owned(), launch.session_id().to_string()])
+        .chain([
+            "--model".to_owned(),
+            request.model.clone(),
+            launch.flag().to_owned(),
+            launch.session_id().to_string(),
+        ])
         .collect();
     spec.cwd = Some(request.cwd.clone());
     spec.env_remove = inherited_claude_variables(std::env::vars_os().map(|(name, _)| name));

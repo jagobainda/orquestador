@@ -63,7 +63,25 @@ impl ApiError {
     }
 
     pub fn host_busy() -> Self {
-        Self::conflict("host_busy", "Ya hay una ejecución activa.")
+        Self::conflict(
+            "host_busy",
+            "Hay ejecuciones activas. Espera a que terminen para importar.",
+        )
+    }
+
+    pub fn project_busy() -> Self {
+        Self::conflict(
+            "project_busy",
+            "Este proyecto ya tiene un orquestador activo. Detenlo o espera a que termine.",
+        )
+    }
+
+    pub fn invalid_model(model: &str) -> Self {
+        Self::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_model",
+            format!("El modelo «{model}» no está habilitado para el orquestador."),
+        )
     }
 
     pub fn internal(cause: impl Display) -> Self {
@@ -168,7 +186,9 @@ impl From<PortableError> for ApiError {
 
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
-    #[error("Ya hay un servidor de Orquestador Desktop usando esta carpeta de datos.")]
+    #[error(
+        "Ya hay un servidor de Orquestador Desktop usando esta carpeta de datos. Para trabajar en varios proyectos a la vez, usa la instancia abierta."
+    )]
     Locked,
     #[error("No se pudo abrir el puerto {0} en 127.0.0.1.")]
     Port(u16),

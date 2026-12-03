@@ -44,21 +44,22 @@ async fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
     };
-    let port = match options.port {
-        Some(port) => port,
+    let explicit = match options.port {
+        Some(port) => Some(port),
         None => match std::env::var(PORT_ENV) {
             Ok(value) => match value.parse() {
-                Ok(port) => port,
+                Ok(port) => Some(port),
                 Err(_) => {
                     eprintln!("{PORT_ENV} no es un puerto válido.");
                     return ExitCode::from(2);
                 }
             },
-            Err(_) => DEFAULT_PORT,
+            Err(_) => None,
         },
     };
     let server = match bind(ServerOptions {
-        port,
+        port: explicit.unwrap_or(DEFAULT_PORT),
+        fall_back_to_free_port: explicit.is_none(),
         ..ServerOptions::default()
     })
     .await

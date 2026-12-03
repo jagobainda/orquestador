@@ -99,6 +99,7 @@ pub struct HostStart {
     pub run_dir: PathBuf,
     pub data_dir: PathBuf,
     pub prompt: String,
+    pub model: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

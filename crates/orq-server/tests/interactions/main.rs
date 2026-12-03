@@ -580,6 +580,7 @@ async fn hosted_claude_receives_answers_and_withdrawals_through_the_broker() {
             run_dir: dir.path().join("datos").join(run_id.to_string()),
             data_dir: dir.path().join("datos"),
             prompt: "Pregunta".into(),
+            model: "claude-opus-5-5".into(),
         })
         .await
         .unwrap();
@@ -711,6 +712,7 @@ async fn answers_survive_a_late_withdrawal_and_a_concurrent_stop() {
             run_dir: dir.path().join("datos").join(run_id.to_string()),
             data_dir: dir.path().join("datos"),
             prompt: "Carrera".into(),
+            model: "claude-opus-5-5".into(),
         })
         .await
         .unwrap();

@@ -80,6 +80,8 @@ pub(super) fn context(record: &LaunchRecord, parent: &str, run_id: Uuid) -> Tran
         effort: record.effort.clone(),
         received_at: Utc::now(),
         correlation: HashMap::new(),
+        consoles: HashMap::new(),
+        held: Vec::new(),
     }
 }
 

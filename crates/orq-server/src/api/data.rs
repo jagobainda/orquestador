@@ -70,6 +70,7 @@ async fn preview(
     let preview = blocking(move || {
         let lock = portable::lock_shared(&shared.root).map_err(ApiError::internal)?;
         let staged = portable::stage_import(&lock, &shared.root, &archive, &REGISTRY.validation())?;
+        drop(lock);
         let preview = json!({
             "importId": id,
             "willReplace": staged.will_replace(),
@@ -95,7 +96,7 @@ async fn commit(
     confirmed(request)?;
     blocking(move || {
         let mut import = locked(&state.import);
-        if state.active().is_some() {
+        if state.has_active_run() {
             return Err(ApiError::host_busy());
         }
         let preview = take(&mut import, import_id).ok_or_else(|| {

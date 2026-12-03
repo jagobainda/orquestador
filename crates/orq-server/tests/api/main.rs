@@ -30,6 +30,7 @@ use tower::ServiceExt;
 
 const WAIT: Duration = Duration::from_secs(20);
 const PROMPT: &str = "Revisa el plan.";
+const MODEL: &str = "claude-opus-5-5";
 const UNKNOWN_ID: &str = "99999999-9999-4999-8999-999999999999";
 const FIRST_RESULT: &str = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const SECOND_RESULT: &str = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
@@ -38,7 +39,7 @@ const INITIALIZE: &str = r#"expect "subtype":"initialize"
 emit {"type":"control_response","response":{"subtype":"success","request_id":"{request_id}","response":{"claude_code_version":"2.1.334","commands":[{"name":"orquestador","description":"Coordina"}]}}}"#;
 
 const FIRST_TURN: &str = r#"expect "type":"user"
-emit {"type":"system","subtype":"init","session_id":"{session}","model":"haiku","tools":["Task"]}
+emit {"type":"system","subtype":"init","session_id":"{session}","model":"haiku","permissionMode":"bypassPermissions","tools":["Task"]}
 emit {"type":"system","subtype":"session_state_changed","state":"running","session_id":"{session}"}
 emit {"type":"user","uuid":"{uuid}","isReplay":true,"message":{"role":"user","content":"<command-name>/orquestador</command-name>"},"parent_tool_use_id":null,"session_id":"{session}"}
 emit {"type":"assistant","uuid":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","message":{"model":"haiku","content":[{"type":"text","text":"Inicio el trabajo."}]},"parent_tool_use_id":null,"session_id":"{session}"}
@@ -238,33 +239,45 @@ impl App {
         let started = self
             .post(
                 "/api/v1/runs",
-                json!({"projectId": project_id, "prompt": PROMPT}),
+                json!({"projectId": project_id, "prompt": PROMPT, "model": MODEL}),
             )
             .await;
         assert_eq!(started.status, StatusCode::CREATED);
         started.json()["run"]["id"].as_str().unwrap().to_owned()
     }
 
-    async fn active_run(&self) -> Value {
-        let reply = self.get("/api/v1/active-run").await;
+    async fn active_runs(&self) -> Vec<Value> {
+        let reply = self.get("/api/v1/active-runs").await;
         assert_eq!(reply.status, StatusCode::OK);
-        reply.json()["activeRun"].take()
+        reply.json()["activeRuns"].as_array().unwrap().clone()
     }
 
-    async fn until_active(&self, done: impl Fn(&Value) -> bool) -> Value {
+    async fn active(&self, run_id: &str) -> Value {
+        entry(&self.active_runs().await, run_id)
+    }
+
+    async fn until_listed(&self, done: impl Fn(&[Value]) -> bool) -> Vec<Value> {
         let deadline = Instant::now() + WAIT;
         loop {
-            let active = self.active_run().await;
-            if done(&active) {
-                return active;
+            let listed = self.active_runs().await;
+            if done(&listed) {
+                return listed;
             }
-            assert!(Instant::now() < deadline, "active run stuck at {active}");
+            assert!(Instant::now() < deadline, "active runs stuck at {listed:?}");
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     }
 
-    async fn until_state(&self, state: &str) -> Value {
-        self.until_active(|active| active["state"] == state).await
+    async fn until_active(&self, run_id: &str, done: impl Fn(&Value) -> bool) -> Value {
+        let listed = self
+            .until_listed(|listed| done(&entry(listed, run_id)))
+            .await;
+        entry(&listed, run_id)
+    }
+
+    async fn until_state(&self, run_id: &str, state: &str) -> Value {
+        self.until_active(run_id, |active| active["state"] == state)
+            .await
     }
 
     async fn settled(&self, run_id: &str, result_id: &str) -> Vec<Value> {
@@ -294,7 +307,7 @@ impl App {
             .await;
         assert_eq!(stopped.status, StatusCode::ACCEPTED);
         assert_eq!(stopped.json(), json!({"state": "stopping"}));
-        self.until_active(Value::is_null).await;
+        self.until_active(run_id, Value::is_null).await;
     }
 
     async fn events(&self, run_id: &str) -> Vec<Value> {
@@ -306,6 +319,14 @@ impl App {
         assert_eq!(page["hasMore"], false);
         page["events"].as_array().unwrap().clone()
     }
+}
+
+fn entry(listed: &[Value], run_id: &str) -> Value {
+    listed
+        .iter()
+        .find(|active| active["runId"] == run_id)
+        .cloned()
+        .unwrap_or(Value::Null)
 }
 
 fn data_dir(base: &Path) -> PathBuf {
@@ -323,6 +344,7 @@ fn data_root(base: &Path) -> DataRoot {
 fn options(base: &Path, folder_picker: Option<Arc<dyn FolderPicker>>) -> ServerOptions {
     ServerOptions {
         port: 0,
+        fall_back_to_free_port: false,
         folder_picker,
         data_root: Some(data_root(base)),
         host: Some(Arc::new(ClaudeHost::new(
