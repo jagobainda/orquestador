@@ -41,6 +41,7 @@ Solo desde un orquestador Claude. Prefiere Agent cuando permita fijar el modelo 
 - En versiones compatibles, `model` de la invocación acepta alias y `effort` permite el override. Una definición de subagente puede usar ID completo o `model: inherit` y `effort: high`.
 - `CLAUDE_CODE_EFFORT_LEVEL` puede prevalecer sobre la definición e invocación. Overrides de modelo y políticas también pueden cambiar la selección. Verifica el modelo/esfuerzo efectivo en metadatos o `/tasks`, cuando esté disponible.
 - No elijas Explore/Haiku por costumbre: usa el modelo que indique la selección. Un nombre de rol no garantiza su modelo. Para revisión, un tipo de agente sin herramientas de edición reduce el riesgo, pero conserva Bash: su solo lectura es `parcial`, no forzada.
+- Empieza `description` por el ID de la tarea de `plan.json` entre corchetes y un espacio, por ejemplo `[R1-revision] Revisa el diff`. Orquestador Desktop deriva de ese ID el rol, la fase y los archivos del subagente.
 - Incluye explícitamente rutas de `always` y skills del proyecto. No presupongas que un subagente hereda todo el contexto ni todas las skills cargadas por el principal.
 - Si el esquema no permite cumplir la selección, utiliza una definición compatible ya disponible o el CLI. No modifiques ajustes globales para todos los futuros agentes.
 
