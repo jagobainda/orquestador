@@ -269,7 +269,7 @@ test("silent per-user setup installs, runs and uninstalls without leaving traces
         expect(closeMainWindow(app.pid!)).toBe(true);
         await expect.poll(() => app.exitCode, { timeout: 15_000 }).toBe(0);
       } finally {
-        stopProcessTree(app);
+        await stopProcessTree(app);
       }
       expect(existsSync(join(sandbox.dataDir, "proveedores.json"))).toBe(true);
     });
@@ -283,7 +283,7 @@ test("silent per-user setup installs, runs and uninstalls without leaving traces
         const origin = new URL(server.launchUrl).origin;
         expect((await fetch(`${origin}/api/v1/capabilities`)).status).toBe(401);
       } finally {
-        stopProcessTree(server.process);
+        await stopProcessTree(server.process);
       }
     });
 

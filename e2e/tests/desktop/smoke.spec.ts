@@ -150,7 +150,7 @@ test("the desktop window serves the app on loopback, keeps navigation inside it 
           .toBe(false);
       });
     } finally {
-      stopProcessTree(app);
+      await stopProcessTree(app);
     }
   } finally {
     sandbox.remove();

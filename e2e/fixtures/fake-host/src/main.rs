@@ -1,7 +1,7 @@
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{self, Child, Command, Stdio};
 use std::thread;
 use std::time::Duration;
@@ -9,6 +9,7 @@ use std::time::Duration;
 const SCRIPT_ENV: &str = "ORQ_FAKE_HOST_SCRIPT";
 const LOG_ENV: &str = "ORQ_FAKE_HOST_LOG";
 const ARGV_ENV: &str = "ORQ_FAKE_HOST_ARGV";
+const RUN_DIR_ENV: &str = "ORQ_APP_RUN_DIR";
 const GATE_POLL: Duration = Duration::from_millis(50);
 const STDIN_CLOSED: i32 = 3;
 
@@ -76,6 +77,13 @@ fn main() {
                 for mut child in children.drain(..) {
                     child.wait().unwrap();
                 }
+            }
+            "file" => {
+                let (name, content) = argument.split_once(' ').unwrap();
+                let run_dir = PathBuf::from(env::var_os(RUN_DIR_ENV).unwrap());
+                let partial = run_dir.join(format!("{name}.partial"));
+                fs::write(&partial, content).unwrap();
+                fs::rename(partial, run_dir.join(name)).unwrap();
             }
             "gate" => {
                 while !Path::new(argument).exists() {

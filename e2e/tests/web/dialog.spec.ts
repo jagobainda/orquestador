@@ -64,6 +64,10 @@ test("opens the conversation pop-up on demand and by itself for a question, with
   const cards = dialog
     .getByRole("region", { name: "Preguntas y permisos" })
     .getByRole("article");
+  await runTree(page)
+    .locator('[data-node-id="task:ayudante"]')
+    .getByRole("checkbox", { name: "Mostrar completadas (1)" })
+    .check();
   await expect(
     runTree(page)
       .getByRole("treeitem", { name: /^Consola/ })

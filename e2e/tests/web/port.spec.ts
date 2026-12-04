@@ -36,7 +36,7 @@ test("falls back to a free port when 4317 is taken and fails when that port is e
       await page.goto(server.launchUrl);
       await expectLinkedShell(page);
     } finally {
-      stopProcessTree(server.process);
+      await stopProcessTree(server.process);
     }
 
     const refused = spawnSync(

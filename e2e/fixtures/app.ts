@@ -1,4 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import {
   existsSync,
   lstatSync,
@@ -73,10 +74,15 @@ export async function freePort(): Promise<number> {
   });
 }
 
-export function stopProcessTree(child: ChildProcess): void {
-  if (child.pid === undefined || child.exitCode !== null) {
+export async function stopProcessTree(child: ChildProcess): Promise<void> {
+  if (
+    child.pid === undefined ||
+    child.exitCode !== null ||
+    child.signalCode !== null
+  ) {
     return;
   }
+  const exited = once(child, "exit");
   if (process.platform === "win32") {
     spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
       stdio: "ignore",
@@ -84,6 +90,7 @@ export function stopProcessTree(child: ChildProcess): void {
   } else {
     child.kill("SIGKILL");
   }
+  await exited;
 }
 
 export async function startServer(

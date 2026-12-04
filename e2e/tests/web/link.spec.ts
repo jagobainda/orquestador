@@ -39,7 +39,7 @@ test("the web UI authenticates, connects its socket and renders provider markers
     });
     expect(reused.status()).toBe(401);
   } finally {
-    stopProcessTree(server.process);
+    await stopProcessTree(server.process);
     sandbox.remove();
   }
 });
@@ -80,7 +80,7 @@ test("another loopback port the browser visits gets no credential and a new tab 
     ).toBeVisible();
   } finally {
     attacker.close();
-    stopProcessTree(server.process);
+    await stopProcessTree(server.process);
     sandbox.remove();
   }
 });

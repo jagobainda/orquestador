@@ -170,7 +170,7 @@ export const test = base.extend<{ app: App }>({
           script: (steps) => writeScript(sandbox.scriptPath, steps),
         });
       } finally {
-        stopProcessTree(server.process);
+        await stopProcessTree(server.process);
       }
     } finally {
       sandbox.remove();

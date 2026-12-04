@@ -39,7 +39,7 @@ export async function startDesktop(
       );
     }
     if (Date.now() > deadline) {
-      stopProcessTree(app);
+      await stopProcessTree(app);
       throw new Error(
         "WebView2 no abrió el puerto de depuración en 30 s (ADR 0022).",
       );

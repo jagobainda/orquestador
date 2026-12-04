@@ -146,6 +146,12 @@ function controlRequest(id: string, request: object): Step[] {
   ];
 }
 
+export interface PlanTask {
+  id: string;
+  phase: string;
+  files: string[];
+}
+
 export const host = {
   initialize(): Step[] {
     return [
@@ -198,14 +204,17 @@ export const host = {
     ];
   },
 
-  followUp(reply: string): Step[] {
+  reply(text: string): Step[] {
     return [
       expectLine(`"type":"user"`),
       state("running"),
       replay(),
-      host.say(reply),
-      ...host.turnEnd(),
+      host.say(text),
     ];
+  },
+
+  followUp(reply: string): Step[] {
+    return [...host.reply(reply), ...host.turnEnd()];
   },
 
   say(text: string, agent: Subagent | null = null): Step {
@@ -358,6 +367,29 @@ export const host = {
         duration_ms: durationMs,
       }),
     ];
+  },
+
+  hook(id: string, toolName: string, toolInput: object): Step[] {
+    return [
+      emit({
+        type: "control_request",
+        request_id: id,
+        request: {
+          subtype: "hook_callback",
+          callback_id: "orq_pause",
+          input: {
+            hook_event_name: "PreToolUse",
+            tool_name: toolName,
+            tool_input: toolInput,
+          },
+        },
+      }),
+      expectLine(`"request_id":"${id}"`),
+    ];
+  },
+
+  plan(tasks: PlanTask[]): Step {
+    return `file plan.json ${JSON.stringify({ tasks })}`;
   },
 
   gate(path: string): Step {
