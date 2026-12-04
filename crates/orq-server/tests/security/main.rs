@@ -14,8 +14,12 @@ use axum::http::{HeaderName, Method, Request, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use orq_core::projection::{FramePayload, RunState};
+use orq_engine::store::app::AppStore;
+use orq_engine::store::paths::{DataRoot, PathEnv};
 use orq_server::auth::{self, Auth};
 use orq_server::error::ApiError;
+use orq_server::{ServerOptions, bind};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -658,4 +662,114 @@ async fn loopback_launch_link_bootstraps_a_websocket_session() {
     assert_eq!(reused, StatusCode::UNAUTHORIZED);
     stop.send(()).unwrap();
     timeout(IO_LIMIT, server).await.unwrap().unwrap().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn run_pause_and_resume_need_the_host_the_session_the_origin_and_a_live_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = DataRoot::resolve(&PathEnv {
+        data_dir: Some(dir.path().join("datos").into()),
+        ..PathEnv::default()
+    })
+    .unwrap();
+    let ended = {
+        let mut store = AppStore::open(&root).unwrap();
+        let project = store.open_project(dir.path().to_str().unwrap()).unwrap();
+        let FramePayload::RunUpdated(run) = store.create_run(project.id).unwrap().payload else {
+            panic!("run frame expected");
+        };
+        store.transition(run.id, RunState::Running).unwrap();
+        store.transition(run.id, RunState::Paused).unwrap();
+        run.id
+    };
+    let server = bind(ServerOptions {
+        data_root: Some(root),
+        ..ServerOptions::default()
+    })
+    .await
+    .unwrap();
+    let origin = format!("http://127.0.0.1:{}", server.port());
+    let host = origin.strip_prefix("http://").unwrap().to_owned();
+    let app = server.router();
+    let call = |method: Method, uri: &str| {
+        Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(HOST, &host)
+    };
+    let oneshot = |builder: Builder| app.clone().oneshot(builder.body(Body::empty()).unwrap());
+    let launch = server.launch_url().strip_prefix(&origin).unwrap();
+    let session = session_from(&oneshot(call(Method::GET, launch)).await.unwrap());
+    for control in ["pause", "resume"] {
+        let target = |run: &str| format!("/api/v1/runs/{run}/{control}");
+        let missing_origin =
+            call(Method::POST, &target(&ended.to_string())).header(SESSION, &session);
+        assert_error(
+            oneshot(missing_origin).await.unwrap(),
+            StatusCode::FORBIDDEN,
+            "forbidden_origin",
+        )
+        .await;
+        let missing_session =
+            call(Method::POST, &target(&ended.to_string())).header(ORIGIN, &origin);
+        assert_error(
+            oneshot(missing_session).await.unwrap(),
+            StatusCode::UNAUTHORIZED,
+            "authentication_required",
+        )
+        .await;
+        for foreign in [
+            format!("localhost:{}", server.port()),
+            "evil.example".into(),
+        ] {
+            let misdirected = Request::builder()
+                .method(Method::POST)
+                .uri(target(&ended.to_string()))
+                .header(HOST, foreign)
+                .header(ORIGIN, &origin)
+                .header(SESSION, &session);
+            assert_error(
+                oneshot(misdirected).await.unwrap(),
+                StatusCode::MISDIRECTED_REQUEST,
+                "invalid_host",
+            )
+            .await;
+        }
+        let cross_site = call(Method::POST, &target(&ended.to_string()))
+            .header(ORIGIN, "http://evil.example")
+            .header(CONTENT_TYPE, "text/plain");
+        assert_error(
+            oneshot(cross_site).await.unwrap(),
+            StatusCode::FORBIDDEN,
+            "forbidden_origin",
+        )
+        .await;
+        let oversized = call(Method::POST, &target(&ended.to_string()))
+            .header(ORIGIN, &origin)
+            .header(SESSION, &session)
+            .header(CONTENT_TYPE, "text/plain")
+            .body(Body::from(vec![b'x'; 2 << 20]))
+            .unwrap();
+        let ignored = app.clone().oneshot(oversized).await.unwrap();
+        assert_eq!(ignored.status(), StatusCode::CONFLICT);
+        let error: Value = serde_json::from_slice(&body(ignored).await).unwrap();
+        assert_eq!(
+            error["error"],
+            json!({"code": "run_inactive", "message": "La ejecución no está activa."})
+        );
+        for (run, status, code) in [
+            (
+                "99999999-9999-4999-8999-999999999999".to_owned(),
+                StatusCode::NOT_FOUND,
+                "not_found",
+            ),
+            ("no-es-uuid".to_owned(), StatusCode::NOT_FOUND, "not_found"),
+            (ended.to_string(), StatusCode::CONFLICT, "run_inactive"),
+        ] {
+            let builder = call(Method::POST, &target(&run))
+                .header(ORIGIN, &origin)
+                .header(SESSION, &session);
+            assert_error(oneshot(builder).await.unwrap(), status, code).await;
+        }
+    }
 }

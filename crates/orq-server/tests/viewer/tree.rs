@@ -1,10 +1,12 @@
 use std::fs;
+use std::thread;
 
 use orq_core::event::{Event, EventBody, Message, Speaker, Status, StatusState, TimestampSource};
 use orq_core::projection::{RunState, WorkerRole, WorkerState};
 use orq_server::host::{HostObservation, LaunchLink, TaskLink};
+use serde_json::{Value, json};
 
-use super::{Fixture, LAUNCH, STARTED, agent, fixture_lines, uuid};
+use super::{Fixture, LAUNCH, SETTLE, STARTED, View, agent, fixture_lines, uuid, write_atomic};
 
 #[test]
 fn nested_tasks_of_a_launched_worker_keep_their_real_parents() {
@@ -88,6 +90,7 @@ async fn host_observations_build_the_root_tree() {
             tool_use_id: format!("toolu_{task}"),
             parent_agent_id: parent.into(),
             role,
+            plan_task_id: None,
             description: None,
         })
     };
@@ -175,6 +178,7 @@ async fn a_launch_hangs_from_the_agent_that_ran_it_only_with_a_unique_link() {
             tool_use_id: "toolu_sub".into(),
             parent_agent_id: "root".into(),
             role: Some(WorkerRole::Implementation),
+            plan_task_id: None,
             description: None,
         }),
     ] {
@@ -200,4 +204,190 @@ async fn a_launch_hangs_from_the_agent_that_ran_it_only_with_a_unique_link() {
             "{event:?}"
         );
     }
+}
+
+fn write_plan(fixture: &Fixture, tasks: Value) {
+    write_atomic(
+        &fixture.run_dir.join("plan.json"),
+        json!({"validatedAt": STARTED, "tasks": tasks})
+            .to_string()
+            .as_bytes(),
+    );
+}
+
+fn assignment(view: &View, id: &str) -> (Option<WorkerRole>, Option<String>, Vec<String>) {
+    let worker = &view.workers[id];
+    (
+        worker.role,
+        worker.phase.clone(),
+        worker.assigned_files.clone(),
+    )
+}
+
+#[tokio::test]
+async fn native_tasks_take_role_phase_and_files_from_the_plan_task_in_their_description() {
+    let fixture = Fixture::new();
+    let viewer = fixture.start();
+    write_plan(
+        &fixture,
+        json!([
+            {"id": "R1", "phase": "revision", "files": ["src/a.rs"]},
+            {"id": "X1", "phase": "otra", "files": []},
+        ]),
+    );
+    thread::sleep(SETTLE);
+    let link = |task: &str, plan_task_id: Option<&str>, role| {
+        HostObservation::Task(TaskLink {
+            task_id: task.into(),
+            tool_use_id: format!("toolu_{task}"),
+            parent_agent_id: "root".into(),
+            role,
+            plan_task_id: plan_task_id.map(str::to_owned),
+            description: None,
+        })
+    };
+    let finished = host_event(
+        &fixture,
+        uuid(1),
+        "task:revisor",
+        Some("root"),
+        EventBody::Status(Status {
+            state: StatusState::Completed,
+            detail: None,
+        }),
+    );
+    for observation in [
+        link("revisor", Some("R1"), None),
+        link("explorador", None, Some(WorkerRole::Exploration)),
+        link("anonimo", None, None),
+        link("perdido", Some("Z9"), Some(WorkerRole::Exploration)),
+        link("otro", Some("X1"), None),
+        HostObservation::Transcript(finished),
+    ] {
+        viewer.observe(&observation).await;
+    }
+    let view = fixture.wait("subagentes nativos", |view| {
+        view.workers
+            .get("task:revisor")
+            .is_some_and(|worker| worker.state == WorkerState::Completed)
+            && view.workers.len() == 5
+    });
+    let reviewer = view.workers["task:revisor"].clone();
+    assert_eq!(
+        assignment(&view, "task:revisor"),
+        (
+            Some(WorkerRole::Review),
+            Some("revision".into()),
+            vec!["src/a.rs".into()]
+        )
+    );
+    assert_eq!(
+        assignment(&view, "task:explorador"),
+        (Some(WorkerRole::Exploration), None, Vec::new())
+    );
+    assert_eq!(assignment(&view, "task:anonimo"), (None, None, Vec::new()));
+    assert_eq!(
+        assignment(&view, "task:perdido"),
+        (Some(WorkerRole::Exploration), None, Vec::new())
+    );
+    assert_eq!(
+        assignment(&view, "task:otro"),
+        (None, Some("otra".into()), Vec::new())
+    );
+
+    write_plan(
+        &fixture,
+        json!([
+            {"id": "R1", "phase": "pistas", "files": ["src/b.rs", "src/c.rs"]},
+            {"id": "Z9", "phase": "integracion", "files": ["src/d.rs"]},
+        ]),
+    );
+    let view = fixture.wait("plan actualizado", |view| {
+        view.workers["task:perdido"].phase.as_deref() == Some("integracion")
+    });
+    assert_eq!(
+        assignment(&view, "task:revisor"),
+        (
+            Some(WorkerRole::Implementation),
+            Some("pistas".into()),
+            vec!["src/b.rs".into(), "src/c.rs".into()]
+        )
+    );
+    let updated = &view.workers["task:revisor"];
+    assert_eq!(
+        (
+            updated.state,
+            updated.started_at,
+            updated.duration_ms,
+            updated.parent_id.as_deref()
+        ),
+        (
+            WorkerState::Completed,
+            reviewer.started_at,
+            reviewer.duration_ms,
+            Some("root")
+        )
+    );
+    assert_eq!(
+        assignment(&view, "task:perdido"),
+        (
+            Some(WorkerRole::Integration),
+            Some("integracion".into()),
+            vec!["src/d.rs".into()]
+        )
+    );
+    assert_eq!(assignment(&view, "task:otro"), (None, None, Vec::new()));
+    assert_eq!(
+        assignment(&view, "task:explorador"),
+        (Some(WorkerRole::Exploration), None, Vec::new())
+    );
+}
+
+#[tokio::test]
+async fn an_oversized_or_irregular_plan_never_assigns_native_tasks() {
+    let fixture = Fixture::new();
+    let viewer = fixture.start();
+    let plan = fixture.run_dir.join("plan.json");
+    fs::create_dir_all(&plan).unwrap();
+    viewer
+        .observe(&HostObservation::Task(TaskLink {
+            task_id: "nativo".into(),
+            tool_use_id: "toolu_nativo".into(),
+            parent_agent_id: "root".into(),
+            role: Some(WorkerRole::Exploration),
+            plan_task_id: Some("R1".into()),
+            description: None,
+        }))
+        .await;
+    let fallback = (Some(WorkerRole::Exploration), None, Vec::new());
+    let view = fixture.wait("subagente nativo", |view| {
+        view.workers.contains_key("task:nativo")
+    });
+    assert_eq!(assignment(&view, "task:nativo"), fallback);
+    thread::sleep(SETTLE);
+    assert_eq!(assignment(&fixture.view(), "task:nativo"), fallback);
+
+    fs::remove_dir(&plan).unwrap();
+    let task = json!({"id": "R1", "phase": "revision", "files": ["src/a.rs"]});
+    write_atomic(
+        &plan,
+        json!({"validatedAt": STARTED, "relleno": "x".repeat(1 << 20), "tasks": [task]})
+            .to_string()
+            .as_bytes(),
+    );
+    thread::sleep(SETTLE);
+    assert_eq!(assignment(&fixture.view(), "task:nativo"), fallback);
+
+    write_plan(&fixture, json!([task]));
+    let view = fixture.wait("plan válido", |view| {
+        view.workers["task:nativo"].phase.as_deref() == Some("revision")
+    });
+    assert_eq!(
+        assignment(&view, "task:nativo"),
+        (
+            Some(WorkerRole::Review),
+            Some("revision".into()),
+            vec!["src/a.rs".into()]
+        )
+    );
 }

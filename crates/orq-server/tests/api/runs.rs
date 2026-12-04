@@ -1,5 +1,7 @@
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
@@ -9,12 +11,17 @@ use orq_core::interaction::{Interaction, InteractionKind, InteractionRef, Permis
 use orq_core::projection::{FramePayload, OpenedInteraction, RunState};
 use orq_engine::store::app::AppStore;
 use orq_engine::supervisor::process::pid_is_alive;
+use orq_server::host::{
+    HostError, HostFuture, HostKind, HostObservation, HostSession, HostStart, HostedSession,
+    InteractionAnswer, InteractionId, MessageReceipt, OrchestratorHost, SessionRef, UserMessage,
+};
 use serde_json::{Value, json};
+use tokio::sync::{Notify, mpsc};
 use uuid::Uuid;
 
 use crate::{
-    App, CLOSE, FIRST_TURN, INITIALIZE, MODEL, PERMISSION, PROMPT, SECOND_END, SECOND_TURN,
-    UNKNOWN_ID, WAIT, assert_contiguous, data_root,
+    App, CLOSE, FIRST_TURN, INITIALIZE, MODEL, PERMISSION, PROMPT, SECOND_END, SECOND_RESULT,
+    SECOND_TURN, UNKNOWN_ID, WAIT, assert_contiguous, data_root,
 };
 
 const MESSAGE_ID: &str = "22222222-2222-4222-8222-222222222222";
@@ -384,6 +391,11 @@ async fn stop_cancels_a_run_that_is_still_starting() {
     )
     .await
     .assert_error(StatusCode::CONFLICT, "run_inactive");
+    for control in ["pause", "resume"] {
+        app.post_empty(&format!("/api/v1/runs/{run_id}/{control}"))
+            .await
+            .assert_error(StatusCode::CONFLICT, "run_inactive");
+    }
     let deadline = Instant::now() + WAIT;
     while !project.join("pid.txt").exists() {
         assert!(Instant::now() < deadline, "fake Claude did not start");
@@ -411,6 +423,7 @@ async fn restart_marks_every_interrupted_run_and_expires_their_interactions() {
             panic!("run frame expected");
         };
         store.transition(other_run.id, RunState::Running).unwrap();
+        store.transition(other_run.id, RunState::Paused).unwrap();
         let project = store.open_project(project.to_str().unwrap()).unwrap();
         let FramePayload::RunUpdated(run) = store.create_run(project.id).unwrap().payload else {
             panic!("run frame expected");
@@ -808,4 +821,586 @@ async fn a_published_terminal_state_is_never_listed_as_active() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     assert!(app.active_runs().await.is_empty());
+}
+
+const RESUME_MESSAGE: &str = "Reanudado por el usuario: continúa donde lo dejaste.";
+const PAUSED_MESSAGE: &str = "El orquestador está en pausa. Reanúdalo para continuar.";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_paused_run_keeps_its_project_rejects_input_resumes_and_stops() {
+    let app = App::new().await;
+    let resumed = r#"expect Reanudado por el usuario
+emit {"type":"user","uuid":"{uuid}","isReplay":true,"message":{"role":"user","content":"Reanudado por el usuario: continúa donde lo dejaste."},"parent_tool_use_id":null}
+emit {"type":"system","subtype":"session_state_changed","state":"running","session_id":"{session}"}
+emit {"type":"assistant","uuid":"dddddddd-dddd-4ddd-8ddd-dddddddddddd","message":{"model":"haiku","content":[{"type":"text","text":"Sigo con ello."}]},"parent_tool_use_id":null,"session_id":"{session}"}"#;
+    let script = [INITIALIZE, FIRST_TURN, resumed, SECOND_END, CLOSE];
+    let (project_id, project) = app.project("pausa", &script).await;
+    let run_id = app.start(&project_id).await;
+    app.until_state(&run_id, "idle").await;
+    let run_uri = format!("/api/v1/runs/{run_id}");
+    let (pause, resume) = (format!("{run_uri}/pause"), format!("{run_uri}/resume"));
+    app.post_empty(&resume)
+        .await
+        .assert_error(StatusCode::CONFLICT, "run_not_paused");
+
+    for _ in 0..2 {
+        let paused = app.post_empty(&pause).await;
+        assert_eq!(paused.status, StatusCode::ACCEPTED);
+        assert_eq!(paused.json(), json!({"state": "paused"}));
+    }
+    let listed = app.until_state(&run_id, "paused").await;
+    assert_eq!(listed["pendingInteractions"], 0);
+    assert_eq!(app.get(&run_uri).await.json()["run"]["state"], "paused");
+    for (uri, body) in [
+        (
+            format!("{run_uri}/messages"),
+            json!({"messageId": MESSAGE_ID, "text": FOLLOW_UP}),
+        ),
+        (
+            format!("{run_uri}/interactions/{UNKNOWN_ID}/answer"),
+            json!({"kind": "question", "dismiss": true}),
+        ),
+    ] {
+        let rejected = app.post(&uri, body).await;
+        rejected.assert_error(StatusCode::CONFLICT, "run_paused");
+        assert_eq!(rejected.json()["error"]["message"], PAUSED_MESSAGE);
+    }
+    app.post(
+        "/api/v1/runs",
+        json!({"projectId": project_id, "prompt": PROMPT, "model": MODEL}),
+    )
+    .await
+    .assert_error(StatusCode::CONFLICT, "project_busy");
+    app.post(
+        &format!("/api/v1/data/import/{UNKNOWN_ID}/commit"),
+        json!({"confirmed": true}),
+    )
+    .await
+    .assert_error(StatusCode::CONFLICT, "host_busy");
+
+    let resumed = app.post_empty(&resume).await;
+    assert_eq!(resumed.status, StatusCode::ACCEPTED);
+    assert_eq!(resumed.json(), json!({"state": "running"}));
+    app.settled(&run_id, SECOND_RESULT).await;
+    let paused = app.post_empty(&pause).await;
+    assert_eq!(paused.status, StatusCode::ACCEPTED);
+    app.until_state(&run_id, "paused").await;
+    app.stop(&run_id).await;
+    assert_gone(&project).await;
+    for control in [&pause, &resume] {
+        app.post_empty(control)
+            .await
+            .assert_error(StatusCode::CONFLICT, "run_inactive");
+    }
+
+    let events = app.events(&run_id).await;
+    assert_contiguous(&events, 1);
+    let mut states: Vec<&str> = of_type(&events, "run.updated")
+        .iter()
+        .filter_map(|event| event["data"]["state"].as_str())
+        .collect();
+    states.dedup();
+    assert_eq!(
+        states,
+        [
+            "starting", "running", "idle", "paused", "running", "idle", "paused", "stopping",
+            "canceled"
+        ]
+    );
+    let messages: Vec<(&str, &str)> = of_type(&events, "transcript.upserted")
+        .iter()
+        .filter(|event| event["data"]["kind"] == "message")
+        .map(|event| {
+            let content = &event["data"]["content"];
+            (
+                content["speaker"].as_str().unwrap(),
+                content["text"].as_str().unwrap(),
+            )
+        })
+        .filter(|(speaker, _)| *speaker != "assistant")
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            ("user", PROMPT),
+            ("system", "Orquestador en pausa."),
+            ("system", "Orquestador reanudado."),
+            ("system", "Orquestador en pausa."),
+        ]
+    );
+    assert_eq!(
+        user_contents(&project),
+        [format!("/orquestador {PROMPT}"), RESUME_MESSAGE.to_owned()]
+    );
+    let interrupts = fs::read_to_string(project.join("stdin.jsonl"))
+        .unwrap()
+        .matches(r#""subtype":"interrupt""#)
+        .count();
+    assert_eq!(interrupts, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resume_reports_awaiting_input_while_a_permission_opened_during_the_pause_is_pending() {
+    let app = App::new().await;
+    let subagent = r#"await pausado.txt
+emit {"type":"system","subtype":"session_state_changed","state":"requires_action","session_id":"{session}"}
+emit {"type":"control_request","request_id":"perm-2","request":{"subtype":"can_use_tool","tool_name":"Bash","display_name":"Bash","input":{"command":"echo ok"},"tool_use_id":"toolu_sub","agent_id":"a1"}}
+expect Reanudado por el usuario
+expect "perm-2"
+emit {"type":"system","subtype":"session_state_changed","state":"running","session_id":"{session}"}"#;
+    let script = [INITIALIZE, FIRST_TURN, subagent, CLOSE];
+    let (project_id, project) = app.project("pausa con permiso", &script).await;
+    let run_id = app.start(&project_id).await;
+    app.until_state(&run_id, "idle").await;
+    let run_uri = format!("/api/v1/runs/{run_id}");
+    let paused = app.post_empty(&format!("{run_uri}/pause")).await;
+    assert_eq!(paused.json(), json!({"state": "paused"}));
+    fs::write(project.join("pausado.txt"), "1").unwrap();
+    let waiting = app
+        .until_active(&run_id, |active| active["pendingInteractions"] == 1)
+        .await;
+    assert_eq!(waiting["state"], "paused");
+    let snapshot = app.get(&run_uri).await.json();
+    let interaction_id = snapshot["interactions"][0]["id"].as_str().unwrap();
+    let answer = format!("{run_uri}/interactions/{interaction_id}/answer");
+    let allow = json!({"kind": "permission", "decision": "allow", "remember": false});
+    app.post(&answer, allow.clone())
+        .await
+        .assert_error(StatusCode::CONFLICT, "run_paused");
+
+    let resumed = app.post_empty(&format!("{run_uri}/resume")).await;
+    assert_eq!(resumed.status, StatusCode::ACCEPTED);
+    assert_eq!(resumed.json(), json!({"state": "awaiting_input"}));
+    assert_eq!(app.active(&run_id).await["state"], "awaiting_input");
+    let answered = app.post(&answer, allow).await;
+    assert_eq!(answered.status, StatusCode::NO_CONTENT);
+    app.until_state(&run_id, "running").await;
+    app.stop(&run_id).await;
+    assert_gone(&project).await;
+
+    let events = app.events(&run_id).await;
+    let mut states: Vec<&str> = of_type(&events, "run.updated")
+        .iter()
+        .filter_map(|event| event["data"]["state"].as_str())
+        .collect();
+    states.dedup();
+    assert_eq!(
+        states,
+        [
+            "starting",
+            "running",
+            "idle",
+            "paused",
+            "awaiting_input",
+            "running",
+            "stopping",
+            "canceled"
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_pauses_resumes_and_a_stop_settle_without_duplicates() {
+    let app = App::new().await;
+    let (project_id, project) = app
+        .project("carreras de pausa", &[INITIALIZE, FIRST_TURN, CLOSE])
+        .await;
+    let run_id = app.start(&project_id).await;
+    app.until_state(&run_id, "idle").await;
+    let run_uri = format!("/api/v1/runs/{run_id}");
+    let (pause, resume, messages) = (
+        format!("{run_uri}/pause"),
+        format!("{run_uri}/resume"),
+        format!("{run_uri}/messages"),
+    );
+    let mut sent = vec![format!("/orquestador {PROMPT}")];
+    for round in 0..RACE_ROUNDS {
+        let (first, second, third) = tokio::join!(
+            app.post_empty(&pause),
+            app.post_empty(&pause),
+            app.post_empty(&pause)
+        );
+        for paused in [first, second, third] {
+            assert_eq!(paused.status, StatusCode::ACCEPTED);
+            assert_eq!(paused.json(), json!({"state": "paused"}));
+        }
+        app.post(
+            &messages,
+            json!({"messageId": Uuid::new_v4(), "text": FOLLOW_UP}),
+        )
+        .await
+        .assert_error(StatusCode::CONFLICT, "run_paused");
+        let (first, second, third) = tokio::join!(
+            app.post_empty(&resume),
+            app.post_empty(&resume),
+            app.post_empty(&resume)
+        );
+        let (accepted, rejected): (Vec<_>, Vec<_>) = [first, second, third]
+            .into_iter()
+            .partition(|reply| reply.status == StatusCode::ACCEPTED);
+        assert_eq!(accepted.len(), 1);
+        assert_eq!(accepted[0].json(), json!({"state": "running"}));
+        for reply in rejected {
+            reply.assert_error(StatusCode::CONFLICT, "run_not_paused");
+        }
+        let text = format!("Mensaje {round}");
+        let delivered = app
+            .post(
+                &messages,
+                json!({"messageId": Uuid::new_v4(), "text": text}),
+            )
+            .await;
+        assert_eq!(delivered.status, StatusCode::ACCEPTED);
+        sent.extend([RESUME_MESSAGE.to_owned(), text]);
+    }
+    let stop = format!("{run_uri}/stop");
+    let (first, stopped, second) = tokio::join!(
+        app.post_empty(&pause),
+        app.post(&stop, json!({"confirmed": true})),
+        app.post_empty(&pause)
+    );
+    assert_eq!(stopped.status, StatusCode::ACCEPTED);
+    for paused in [first, second] {
+        if paused.status == StatusCode::ACCEPTED {
+            assert_eq!(paused.json(), json!({"state": "paused"}));
+        } else {
+            paused.assert_error(StatusCode::CONFLICT, "run_inactive");
+        }
+    }
+    app.until_active(&run_id, Value::is_null).await;
+    assert_gone(&project).await;
+
+    assert_eq!(user_contents(&project), sent);
+    let events = app.events(&run_id).await;
+    let mut states: Vec<&str> = of_type(&events, "run.updated")
+        .iter()
+        .filter_map(|event| event["data"]["state"].as_str())
+        .collect();
+    states.dedup();
+    assert_eq!(states[states.len() - 2..], ["stopping", "canceled"]);
+    assert!(states.iter().filter(|state| **state == "paused").count() >= RACE_ROUNDS);
+    let notices = |text: &str| {
+        of_type(&events, "transcript.upserted")
+            .iter()
+            .filter(|event| event["data"]["content"]["text"] == text)
+            .count()
+    };
+    assert_eq!(notices("Orquestador reanudado."), RACE_ROUNDS);
+    assert!((RACE_ROUNDS..=RACE_ROUNDS + 1).contains(&notices("Orquestador en pausa.")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shutting_down_the_server_stops_a_paused_run_and_ends_its_host() {
+    let mut app = App::new().await;
+    let serving = app.serve();
+    let (project_id, project) = app
+        .project("apagado en pausa", &[INITIALIZE, FIRST_TURN, CLOSE])
+        .await;
+    let run_id = app.start(&project_id).await;
+    app.until_state(&run_id, "idle").await;
+    let paused = app
+        .post_empty(&format!("/api/v1/runs/{run_id}/pause"))
+        .await;
+    assert_eq!(paused.json(), json!({"state": "paused"}));
+    serving.stop().await;
+    assert_gone(&project).await;
+    assert!(app.active_runs().await.is_empty());
+    let events = app.events(&run_id).await;
+    let mut states: Vec<&str> = of_type(&events, "run.updated")
+        .iter()
+        .filter_map(|event| event["data"]["state"].as_str())
+        .collect();
+    states.dedup();
+    assert_eq!(
+        states,
+        [
+            "starting", "running", "idle", "paused", "stopping", "canceled"
+        ]
+    );
+}
+
+const FAST_TURN: Duration = Duration::from_millis(200);
+
+struct GatedHost {
+    paused: Arc<Mutex<bool>>,
+    gate: Arc<Notify>,
+    faults: Arc<Faults>,
+}
+
+#[derive(Default)]
+struct Faults {
+    refuse_resume: AtomicBool,
+    hold_stop: AtomicBool,
+    stop_gate: Notify,
+}
+
+struct GatedSession {
+    paused: Arc<Mutex<bool>>,
+    gate: Arc<Notify>,
+    gated: AtomicBool,
+    faults: Arc<Faults>,
+    observations: mpsc::Sender<HostObservation>,
+}
+
+impl GatedHost {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            paused: Arc::new(Mutex::new(false)),
+            gate: Arc::new(Notify::new()),
+            faults: Arc::default(),
+        })
+    }
+
+    fn is_paused(&self) -> bool {
+        *self.paused.lock().unwrap()
+    }
+}
+
+impl OrchestratorHost for GatedHost {
+    fn start(&self, _: HostStart) -> HostFuture<HostedSession> {
+        let (observations, receiver) = mpsc::channel(16);
+        let session = GatedSession {
+            paused: Arc::clone(&self.paused),
+            gate: Arc::clone(&self.gate),
+            gated: AtomicBool::new(false),
+            faults: Arc::clone(&self.faults),
+            observations: observations.clone(),
+        };
+        Box::pin(async move {
+            observations
+                .send(HostObservation::State(RunState::Running))
+                .await
+                .unwrap();
+            Ok(HostedSession {
+                id: SessionRef {
+                    kind: HostKind::Claude,
+                    session_id: Uuid::new_v4().to_string(),
+                    confirmed: false,
+                },
+                handle: Box::new(session),
+                observations: receiver,
+            })
+        })
+    }
+
+    fn resume_command(&self, _: &SessionRef) -> Option<String> {
+        None
+    }
+}
+
+impl HostSession for GatedSession {
+    fn send_user_message(&self, message: UserMessage) -> HostFuture<MessageReceipt> {
+        let receipt = if *self.paused.lock().unwrap() {
+            Err(HostError::Paused)
+        } else {
+            Ok(MessageReceipt {
+                message_id: message.id,
+            })
+        };
+        Box::pin(async move { receipt })
+    }
+
+    fn answer(&self, _: InteractionId, _: InteractionAnswer) -> HostFuture<()> {
+        Box::pin(async { Err(HostError::StaleInteraction) })
+    }
+
+    fn stop(&self) -> HostFuture<()> {
+        let observations = self.observations.clone();
+        let faults = Arc::clone(&self.faults);
+        Box::pin(async move {
+            if faults.hold_stop.load(Ordering::SeqCst) {
+                faults.stop_gate.notified().await;
+            }
+            let _ = observations
+                .send(HostObservation::State(RunState::Canceled))
+                .await;
+            Ok(())
+        })
+    }
+
+    fn pause(&self) -> HostFuture<()> {
+        let already = std::mem::replace(&mut *self.paused.lock().unwrap(), true);
+        let first = !already && !self.gated.swap(true, Ordering::SeqCst);
+        let gate = Arc::clone(&self.gate);
+        Box::pin(async move {
+            if first {
+                gate.notified().await;
+            }
+            Ok(())
+        })
+    }
+
+    fn resume(&self) -> HostFuture<()> {
+        if self.faults.refuse_resume.load(Ordering::SeqCst) {
+            return Box::pin(async { Err(HostError::QueueFull) });
+        }
+        let paused = std::mem::replace(&mut *self.paused.lock().unwrap(), false);
+        let observations = self.observations.clone();
+        Box::pin(async move {
+            if !paused {
+                return Err(HostError::NotPaused);
+            }
+            for state in [RunState::Running, RunState::Idle] {
+                let _ = observations.send(HostObservation::State(state)).await;
+            }
+            tokio::time::sleep(FAST_TURN).await;
+            Ok(())
+        })
+    }
+}
+
+async fn states(app: &App, run_id: &str) -> Vec<String> {
+    let events = app.events(run_id).await;
+    let mut states: Vec<String> = of_type(&events, "run.updated")
+        .iter()
+        .filter_map(|event| event["data"]["state"].as_str().map(str::to_owned))
+        .collect();
+    states.dedup();
+    states
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_pause_serializes_a_racing_pause_and_resume_with_the_host() {
+    let host = GatedHost::new();
+    let app = App::hosted(host.clone()).await;
+    let (project_id, _) = app.project("pausa lenta", &[]).await;
+    let run_id = app.start(&project_id).await;
+    app.until_state(&run_id, "running").await;
+    let run_uri = format!("/api/v1/runs/{run_id}");
+    let (pause, resume) = (format!("{run_uri}/pause"), format!("{run_uri}/resume"));
+    let delayed = |delay: u64, uri: &str| {
+        let uri = uri.to_owned();
+        let app = &app;
+        async move {
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+            app.post_empty(&uri).await
+        }
+    };
+    let release = async {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert!(host.is_paused());
+        assert_eq!(app.active(&run_id).await["state"], "running");
+        host.gate.notify_one();
+    };
+    let (slow, fast, resumed, ()) = tokio::join!(
+        app.post_empty(&pause),
+        delayed(100, &pause),
+        delayed(200, &resume),
+        release
+    );
+    for paused in [slow, fast] {
+        assert_eq!(paused.status, StatusCode::ACCEPTED);
+        assert_eq!(paused.json(), json!({"state": "paused"}));
+    }
+    assert_eq!(resumed.status, StatusCode::ACCEPTED);
+    assert_eq!(resumed.json(), json!({"state": "running"}));
+    app.until_state(&run_id, "idle").await;
+    assert!(!host.is_paused());
+    app.post_empty(&resume)
+        .await
+        .assert_error(StatusCode::CONFLICT, "run_not_paused");
+    let delivered = app
+        .post(
+            &format!("{run_uri}/messages"),
+            json!({"messageId": MESSAGE_ID, "text": FOLLOW_UP}),
+        )
+        .await;
+    assert_eq!(delivered.status, StatusCode::ACCEPTED);
+    let paused = app.post_empty(&pause).await;
+    assert_eq!(paused.json(), json!({"state": "paused"}));
+    assert!(host.is_paused());
+    app.stop(&run_id).await;
+    assert_eq!(
+        states(&app, &run_id).await,
+        [
+            "starting", "running", "paused", "running", "idle", "paused", "stopping", "canceled"
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_resumed_turn_that_ends_at_once_publishes_idle() {
+    let host = GatedHost::new();
+    host.gate.notify_one();
+    let app = App::hosted(host.clone()).await;
+    let (project_id, _) = app.project("turno rápido", &[]).await;
+    let run_id = app.start(&project_id).await;
+    app.until_state(&run_id, "running").await;
+    let run_uri = format!("/api/v1/runs/{run_id}");
+    let paused = app.post_empty(&format!("{run_uri}/pause")).await;
+    assert_eq!(paused.json(), json!({"state": "paused"}));
+    let resumed = app.post_empty(&format!("{run_uri}/resume")).await;
+    assert_eq!(resumed.status, StatusCode::ACCEPTED);
+    assert_eq!(resumed.json(), json!({"state": "running"}));
+    app.until_state(&run_id, "idle").await;
+    assert_eq!(
+        states(&app, &run_id).await,
+        ["starting", "running", "paused", "running", "idle"]
+    );
+    app.stop(&run_id).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_resume_the_host_refuses_leaves_the_run_paused() {
+    let host = GatedHost::new();
+    host.gate.notify_one();
+    let app = App::hosted(host.clone()).await;
+    let (project_id, _) = app.project("reanudación rechazada", &[]).await;
+    let run_id = app.start(&project_id).await;
+    app.until_state(&run_id, "running").await;
+    let run_uri = format!("/api/v1/runs/{run_id}");
+    let resume = format!("{run_uri}/resume");
+    app.post_empty(&format!("{run_uri}/pause")).await;
+    host.faults.refuse_resume.store(true, Ordering::SeqCst);
+    app.post_empty(&resume)
+        .await
+        .assert_error(StatusCode::INTERNAL_SERVER_ERROR, "internal_error");
+    assert_eq!(app.active(&run_id).await["state"], "paused");
+    assert!(host.is_paused());
+    host.faults.refuse_resume.store(false, Ordering::SeqCst);
+    assert_eq!(
+        app.post_empty(&resume).await.json(),
+        json!({"state": "running"})
+    );
+    app.until_state(&run_id, "idle").await;
+    assert_eq!(
+        states(&app, &run_id).await,
+        [
+            "starting", "running", "paused", "running", "paused", "running", "idle"
+        ]
+    );
+    app.stop(&run_id).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn answers_after_the_stop_request_report_an_inactive_run_before_the_host_stops() {
+    let host = GatedHost::new();
+    host.gate.notify_one();
+    host.faults.hold_stop.store(true, Ordering::SeqCst);
+    let app = App::hosted(host.clone()).await;
+    let (project_id, _) = app.project("respuesta al detener", &[]).await;
+    let run_id = app.start(&project_id).await;
+    app.until_state(&run_id, "running").await;
+    let run_uri = format!("/api/v1/runs/{run_id}");
+    app.post_empty(&format!("{run_uri}/pause")).await;
+    let stopping = app
+        .post(&format!("{run_uri}/stop"), json!({"confirmed": true}))
+        .await;
+    assert_eq!(stopping.json(), json!({"state": "stopping"}));
+    for (uri, body) in [
+        (
+            format!("{run_uri}/messages"),
+            json!({"messageId": MESSAGE_ID, "text": FOLLOW_UP}),
+        ),
+        (
+            format!("{run_uri}/interactions/{UNKNOWN_ID}/answer"),
+            json!({"kind": "question", "dismiss": true}),
+        ),
+    ] {
+        app.post(&uri, body)
+            .await
+            .assert_error(StatusCode::CONFLICT, "run_inactive");
+    }
+    host.faults.stop_gate.notify_one();
+    app.until_active(&run_id, Value::is_null).await;
 }

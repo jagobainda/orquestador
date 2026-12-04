@@ -11,7 +11,7 @@ use orq_engine::store::app::AppStoreError;
 use serde_json::Value;
 
 use super::Timeline;
-use super::handoff::elapsed_ms;
+use super::handoff::{Assignment, elapsed_ms};
 use crate::host::TaskLink;
 
 pub(super) struct Projection {
@@ -67,7 +67,7 @@ impl Projection {
         }
     }
 
-    pub fn task(&mut self, link: TaskLink) {
+    pub fn task(&mut self, link: TaskLink, assignment: Assignment) {
         let id = task_agent_id(&link.task_id);
         let provider = self
             .workers
@@ -80,8 +80,13 @@ impl Projection {
             .cloned()
             .unwrap_or_else(|| running(id, provider, Utc::now()));
         worker.parent_id = Some(link.parent_agent_id);
-        worker.role = link.role.or(worker.role);
-        self.worker(worker);
+        self.worker(assigned(worker, assignment));
+    }
+
+    pub fn assign(&mut self, id: &str, assignment: Assignment) {
+        if let Some(worker) = self.workers.get(id).cloned() {
+            self.worker(assigned(worker, assignment));
+        }
     }
 
     pub fn host_state(&mut self, state: RunState) {
@@ -150,6 +155,15 @@ impl Projection {
             eprintln!("No se pudo registrar un evento del visor: {error}");
         }
         published.is_ok()
+    }
+}
+
+fn assigned(worker: Worker, assignment: Assignment) -> Worker {
+    Worker {
+        role: assignment.role,
+        phase: assignment.phase,
+        assigned_files: assignment.files,
+        ..worker
     }
 }
 

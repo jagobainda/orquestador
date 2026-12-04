@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use chrono::{DateTime, Utc};
-use orq_core::projection::{Worker, launch_agent_id};
+use orq_core::projection::{Worker, WorkerRole, launch_agent_id};
 use orq_engine::providers::{ObservedRun, TranscriptContext};
 use orq_engine::supervisor::worker::LaunchRecord;
 use serde::Deserialize;
@@ -29,11 +29,43 @@ struct PlanTask {
     files: Vec<String>,
 }
 
+pub(super) struct Assignment {
+    pub role: Option<WorkerRole>,
+    pub phase: Option<String>,
+    pub files: Vec<String>,
+}
+
+impl Plan {
+    fn task(&self, id: Option<&str>) -> Option<&PlanTask> {
+        let id = id?;
+        self.tasks.iter().find(|task| task.id == id)
+    }
+}
+
+pub(super) fn assignment(
+    task_id: Option<&str>,
+    fallback: Option<WorkerRole>,
+    plan: &Plan,
+) -> Assignment {
+    let task = plan.task(task_id);
+    let phase = task.and_then(|task| task.phase.clone());
+    Assignment {
+        role: phase.as_deref().and_then(phase_role).or(fallback),
+        phase,
+        files: task.map(|task| task.files.clone()).unwrap_or_default(),
+    }
+}
+
+fn phase_role(phase: &str) -> Option<WorkerRole> {
+    match phase {
+        "pistas" => Some(WorkerRole::Implementation),
+        "exploracion" | "integracion" | "revision" => WorkerRole::from_legacy(phase),
+        _ => None,
+    }
+}
+
 pub(super) fn worker(record: &LaunchRecord, parent: &str, plan: &Plan) -> Worker {
-    let task = record
-        .task_id
-        .as_ref()
-        .and_then(|id| plan.tasks.iter().find(|task| task.id == *id));
+    let task = plan.task(record.task_id.as_deref());
     Worker {
         id: launch_agent_id(record.launch_id),
         parent_id: Some(parent.into()),

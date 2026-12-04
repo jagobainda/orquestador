@@ -98,6 +98,23 @@ impl InteractionBroker for TestBroker {
         })
     }
 
+    fn withdraw_all(&mut self, reason: &str) -> Vec<(ClosedInteraction, ControlReply)> {
+        self.pending
+            .drain()
+            .map(|(id, request)| {
+                let closed = ClosedInteraction {
+                    id,
+                    outcome: InteractionOutcome::Withdrawn,
+                };
+                let reply = ControlReply {
+                    request_id: request.request_id,
+                    response: json!({"behavior": "deny", "message": reason}),
+                };
+                (closed, reply)
+            })
+            .collect()
+    }
+
     fn close_all(&mut self) -> Vec<ClosedInteraction> {
         self.pending
             .drain()
@@ -311,7 +328,7 @@ async fn initializes_and_sends_the_skill_command_without_the_skill() {
     assert_eq!(stdin[0]["type"], "control_request");
     assert_eq!(
         stdin[0]["request"],
-        json!({"subtype": "initialize", "hooks": null})
+        json!({"subtype": "initialize", "hooks": {"PreToolUse": [{"matcher": null, "hookCallbackIds": ["orq_pause"]}]}})
     );
     let first = &stdin[1];
     let first_id = first["uuid"].as_str().unwrap().to_owned();
@@ -388,6 +405,7 @@ emit {"type":"assistant","uuid":"eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee","message"
 emit {"type":"system","subtype":"task_started","task_id":"a37be","tool_use_id":"toolu_agent","description":"Explorar","session_id":"{session}"}
 emit {"type":"assistant","uuid":"ffffffff-ffff-4fff-8fff-ffffffffffff","agent_id":"a37be","message":{"content":[{"type":"text","text":"Trabajo del subagente."}]},"parent_tool_use_id":"toolu_agent"}
 emit {"type":"assistant","uuid":"abababab-abab-4bab-8bab-abababababab","agent_id":"a37be","message":{"content":[{"type":"tool_use","id":"toolu_lanzar","name":"Bash","input":{"command":"orq lanzar --proveedor demo --meta \"C:\\scratch dir\\meta\\T1.json\" --brief b.md","description":"Lanza"}}]},"parent_tool_use_id":"toolu_agent"}
+emit {"type":"assistant","uuid":"adadadad-adad-4dad-8dad-adadadadadad","agent_id":"a37be","message":{"content":[{"type":"tool_use","id":"toolu_cadena","name":"Bash","input":{"command":"true&&orq lanzar --meta C:\\scratch\\T2.json --brief b.md"}}]},"parent_tool_use_id":"toolu_agent"}
 emit {"type":"assistant","uuid":"acacacac-acac-4cac-8cac-acacacacacac","message":{"content":[{"type":"tool_use","id":"toolu_comando","name":"Bash","input":{"command":"orq comando --meta otro.json"}}]},"parent_tool_use_id":null}
 emit {"type":"system","subtype":"task_notification","task_id":"a37be","tool_use_id":"toolu_agent","status":"completed","summary":"Hecho","output_file":"C:\\tmp\\salida-secreta.txt"}
 emit {"type":"result","subtype":"success","is_error":false,"result":"Listo","session_id":"{session}"}
@@ -439,6 +457,7 @@ emit {"type":"system","subtype":"session_state_changed","state":"idle","session_
         tool_use_id: "toolu_agent".into(),
         parent_agent_id: "root".into(),
         role: Some(WorkerRole::Exploration),
+        plan_task_id: None,
         description: Some("Explorar".into()),
     })));
     let child = turn.iter().find_map(|observation| match observation {
@@ -466,10 +485,16 @@ emit {"type":"system","subtype":"session_state_changed","state":"idle","session_
         .collect();
     assert_eq!(
         launches,
-        [&HostObservation::Launch(LaunchLink {
-            meta_path: r"C:\scratch dir\meta\T1.json".into(),
-            parent_agent_id: "task:a37be".into(),
-        })]
+        [
+            &HostObservation::Launch(LaunchLink {
+                meta_path: r"C:\scratch dir\meta\T1.json".into(),
+                parent_agent_id: "task:a37be".into(),
+            }),
+            &HostObservation::Launch(LaunchLink {
+                meta_path: r"C:\scratch\T2.json".into(),
+                parent_agent_id: "task:a37be".into(),
+            })
+        ]
     );
 
     for text in ["Tercer mensaje", "Cuarto mensaje"] {
@@ -907,4 +932,571 @@ async fn environment_probe() {
     }
     assert!(request.run_dir.is_dir());
     fs::write(root.join("probe.ok"), "1").unwrap();
+}
+
+const PAUSE_REASON: &str = "Orquestador en pausa: no ejecutes herramientas ni lances trabajadores hasta que el usuario lo reanude.";
+const RESUME_MESSAGE: &str = "Reanudado por el usuario: continúa donde lo dejaste.";
+const PAUSED_FLAG: &str = "pausado.txt";
+
+fn hook(id: &str, callback: &str, agent: Option<&str>, tool: &str, input: Value) -> String {
+    let mut hook_input =
+        json!({"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": input});
+    if let Some(agent) = agent {
+        hook_input["agent_id"] = json!(agent);
+    }
+    let request = json!({"type": "control_request", "request_id": id, "request": {"subtype": "hook_callback", "callback_id": callback, "input": hook_input}});
+    format!("emit {request}\nexpect \"{id}\"")
+}
+
+fn deny_hook() -> Value {
+    json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": PAUSE_REASON}})
+}
+
+fn replies(harness: &Harness) -> HashMap<String, Value> {
+    harness
+        .stdin()
+        .into_iter()
+        .filter(|line| line["type"] == "control_response")
+        .map(|line| {
+            let response = &line["response"];
+            (
+                response["request_id"].as_str().unwrap().to_owned(),
+                response["response"].clone(),
+            )
+        })
+        .collect()
+}
+
+fn interrupts(harness: &Harness) -> usize {
+    harness
+        .stdin()
+        .iter()
+        .filter(|line| line["request"]["subtype"] == "interrupt")
+        .count()
+}
+
+fn system_messages(observations: &[HostObservation]) -> Vec<String> {
+    messages(observations)
+        .into_iter()
+        .filter(|(agent, speaker, _)| agent == "root" && *speaker == Speaker::System)
+        .map(|(_, _, text)| text)
+        .collect()
+}
+
+fn is_message(text: &'static str) -> impl Fn(&HostObservation) -> bool {
+    move |observation| {
+        matches!(observation, HostObservation::Transcript(event)
+            if matches!(&event.body, EventBody::Message(message) if message.text == text))
+    }
+}
+
+fn has_state(observations: &[HostObservation]) -> bool {
+    observations
+        .iter()
+        .any(|observation| matches!(observation, HostObservation::State(_)))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pause_with_a_live_subagent_denies_the_root_agents_and_launches_without_interrupting() {
+    let agent_turn = r#"emit {"type":"assistant","uuid":"eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee","message":{"content":[{"type":"tool_use","id":"toolu_agent","name":"Agent","input":{"description":"[A-backend] Implementa la pausa","subagent_type":"general-purpose","run_in_background":true}}]},"parent_tool_use_id":null}
+emit {"type":"system","subtype":"task_started","task_id":"a1","tool_use_id":"toolu_agent","description":"[A-backend] Implementa la pausa","task_type":"local_agent","is_backgrounded":true,"session_id":"{session}"}
+emit {"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a1","task_type":"local_agent"}],"session_id":"{session}"}
+emit {"type":"control_request","request_id":"perm-1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"echo ok"},"tool_use_id":"toolu_bash","agent_id":"a1"}}"#;
+    let paused = [
+        format!("await {PAUSED_FLAG}\nexpect \"perm-1\""),
+        hook("hook-root", "orq_pause", None, "Bash", json!({"command": "ls"})),
+        hook("hook-agent", "orq_pause", Some("a1"), "Agent", json!({"description": "Otro"})),
+        hook(
+            "hook-launch",
+            "orq_pause",
+            Some("a1"),
+            "Bash",
+            json!({"command": "orq lanzar --proveedor demo --brief b.md"}),
+        ),
+        hook("hook-read", "orq_pause", Some("a1"), "Read", json!({"file_path": "a.rs"})),
+        hook("hook-other", "otro", None, "Bash", json!({"command": "ls"})),
+        TURN_END.to_owned(),
+        r#"emit {"type":"system","subtype":"task_notification","task_id":"a1","tool_use_id":"toolu_agent","status":"completed","summary":"Hecho"}
+emit {"type":"system","subtype":"background_tasks_changed","tasks":[],"session_id":"{session}"}"#
+            .to_owned(),
+    ]
+    .join("\n");
+    let resumed = r#"expect Reanudado por el usuario
+emit {"type":"user","uuid":"{uuid}","isReplay":true,"message":{"role":"user","content":"Reanudado por el usuario: continúa donde lo dejaste."},"parent_tool_use_id":null}
+emit {"type":"system","subtype":"session_state_changed","state":"running","session_id":"{session}"}
+emit {"type":"system","subtype":"session_state_changed","state":"idle","session_id":"{session}"}"#;
+    let allowed = hook(
+        "hook-free",
+        "orq_pause",
+        None,
+        "Bash",
+        json!({"command": "ls"}),
+    );
+    let harness = Harness::new(&[
+        INITIALIZE, FIRST_TURN, &allowed, agent_turn, &paused, resumed, CLOSE,
+    ]);
+    let mut session = harness.start().await;
+    let started = until(&mut session.observations, |observation| {
+        matches!(observation, HostObservation::InteractionOpened(_))
+    })
+    .await;
+    assert!(started.contains(&HostObservation::Task(TaskLink {
+        task_id: "a1".into(),
+        tool_use_id: "toolu_agent".into(),
+        parent_agent_id: "root".into(),
+        role: None,
+        plan_task_id: Some("A-backend".into()),
+        description: Some("[A-backend] Implementa la pausa".into()),
+    })));
+    let [permission] = opened(&started)[..] else {
+        panic!("one interaction expected: {started:?}");
+    };
+
+    session.handle.pause().await.unwrap();
+    session.handle.pause().await.unwrap();
+    fs::write(harness.project.join(PAUSED_FLAG), "1").unwrap();
+    let pausing = until(&mut session.observations, |observation| {
+        matches!(observation, HostObservation::Transcript(event)
+            if event.agent_id == "task:a1" && matches!(event.body, EventBody::Status(_)))
+    })
+    .await;
+    assert_eq!(system_messages(&pausing), ["Orquestador en pausa."]);
+    assert_eq!(
+        closed(&pausing),
+        [ClosedInteraction {
+            id: permission,
+            outcome: InteractionOutcome::Withdrawn
+        }]
+    );
+    assert!(!has_state(&pausing), "{pausing:?}");
+    assert!(matches!(
+        session
+            .handle
+            .send_user_message(UserMessage {
+                id: Uuid::new_v4(),
+                text: "Durante la pausa".into(),
+            })
+            .await,
+        Err(HostError::Paused)
+    ));
+    assert!(matches!(
+        session.handle.answer(permission, allow()).await,
+        Err(HostError::Paused)
+    ));
+
+    session.handle.resume().await.unwrap();
+    assert!(matches!(
+        session.handle.resume().await,
+        Err(HostError::NotPaused)
+    ));
+    let resuming = until(&mut session.observations, is_state(RunState::Idle)).await;
+    assert_eq!(system_messages(&resuming), ["Orquestador reanudado."]);
+    assert!(
+        messages(&resuming)
+            .iter()
+            .all(|(_, speaker, _)| *speaker != Speaker::User)
+    );
+    assert_eq!(
+        resuming
+            .iter()
+            .filter(|observation| matches!(observation, HostObservation::State(_)))
+            .collect::<Vec<_>>(),
+        [
+            &HostObservation::State(RunState::Running),
+            &HostObservation::State(RunState::Idle)
+        ]
+    );
+    stop_and_drain(&mut session).await;
+
+    let replies = replies(&harness);
+    assert_eq!(replies["hook-free"], json!({}));
+    assert_eq!(
+        replies["perm-1"],
+        json!({"behavior": "deny", "message": PAUSE_REASON})
+    );
+    for denied in ["hook-root", "hook-agent", "hook-launch"] {
+        assert_eq!(replies[denied], deny_hook(), "{denied}");
+    }
+    for allowed in ["hook-read", "hook-other"] {
+        assert_eq!(replies[allowed], json!({}), "{allowed}");
+    }
+    assert_eq!(interrupts(&harness), 0);
+    let stdin = harness.stdin();
+    let resume = stdin
+        .iter()
+        .find(|line| line["type"] == "user" && line["message"]["content"] == RESUME_MESSAGE)
+        .unwrap();
+    assert!(Uuid::parse_str(resume["uuid"].as_str().unwrap()).is_ok());
+    assert_eq!(resume["session_id"], session.id.session_id.as_str());
+    assert_eq!(
+        harness.user_contents(),
+        [format!("/orquestador {PROMPT}").as_str(), RESUME_MESSAGE]
+    );
+    harness.assert_gone().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pause_interrupts_a_busy_turn_without_live_workers() {
+    let interrupted = r#"expect "subtype":"interrupt"
+emit {"type":"control_response","response":{"subtype":"success","request_id":"{request_id}","response":{"still_queued":[]}}}
+emit {"type":"result","subtype":"error_during_execution","is_error":true,"session_id":"{session}"}
+emit {"type":"system","subtype":"session_state_changed","state":"idle","session_id":"{session}"}
+emit {"type":"assistant","uuid":"dddddddd-dddd-4ddd-8ddd-dddddddddddd","message":{"content":[{"type":"text","text":"Marca"}]},"parent_tool_use_id":null}
+expect Reanudado por el usuario
+emit {"type":"system","subtype":"session_state_changed","state":"running","session_id":"{session}"}"#;
+    let harness = Harness::new(&[INITIALIZE, FIRST_TURN, interrupted, CLOSE]);
+    let mut session = harness.start().await;
+    until(&mut session.observations, is_message("Inicio el trabajo.")).await;
+    session.handle.pause().await.unwrap();
+    let paused = until(&mut session.observations, is_message("Marca")).await;
+    assert!(!has_state(&paused), "{paused:?}");
+    assert_eq!(interrupts(&harness), 1);
+    session.handle.resume().await.unwrap();
+    until(&mut session.observations, is_state(RunState::Running)).await;
+    let ending = stop_and_drain(&mut session).await;
+    assert!(ending.contains(&HostObservation::State(RunState::Canceled)));
+    assert_eq!(interrupts(&harness), 2);
+    harness.assert_gone().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pause_never_interrupts_a_foreground_launch_and_stop_still_ends_a_paused_run() {
+    let launch = r#"emit {"type":"assistant","uuid":"eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee","message":{"content":[{"type":"tool_use","id":"toolu_lanzar","name":"Bash","input":{"command":"orq lanzar --proveedor demo --brief b.md"}}]},"parent_tool_use_id":null}
+await PAUSED_FLAG
+emit {"type":"user","uuid":"abababab-abab-4bab-8bab-abababababab","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_lanzar","content":"Hecho"}]},"parent_tool_use_id":null}
+emit {"type":"assistant","uuid":"dddddddd-dddd-4ddd-8ddd-dddddddddddd","message":{"content":[{"type":"text","text":"Marca"}]},"parent_tool_use_id":null}"#
+        .replace("PAUSED_FLAG", PAUSED_FLAG);
+    let harness = Harness::new(&[INITIALIZE, FIRST_TURN, &launch, CLOSE]);
+    let mut session = harness.start().await;
+    until(&mut session.observations, |observation| {
+        matches!(observation, HostObservation::Transcript(event)
+            if matches!(&event.body, EventBody::ToolUse(tool) if tool.call_id == "toolu_lanzar"))
+    })
+    .await;
+    session.handle.pause().await.unwrap();
+    fs::write(harness.project.join(PAUSED_FLAG), "1").unwrap();
+    until(&mut session.observations, is_message("Marca")).await;
+    assert_eq!(interrupts(&harness), 0);
+    let ending = stop_and_drain(&mut session).await;
+    assert_eq!(
+        ending
+            .iter()
+            .filter(|observation| matches!(observation, HostObservation::State(_)))
+            .collect::<Vec<_>>(),
+        [
+            &HostObservation::State(RunState::Stopping),
+            &HostObservation::State(RunState::Canceled)
+        ]
+    );
+    assert!(matches!(
+        session.handle.resume().await,
+        Err(HostError::Inactive)
+    ));
+    harness.assert_gone().await;
+}
+
+fn control(id: &str, request: Value) -> String {
+    let line = json!({"type": "control_request", "request_id": id, "request": request});
+    format!("emit {line}\nexpect \"{id}\"")
+}
+
+fn errors(harness: &Harness) -> Vec<String> {
+    harness
+        .stdin()
+        .into_iter()
+        .filter(|line| line["type"] == "control_response" && line["response"]["subtype"] == "error")
+        .map(|line| line["response"]["request_id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn paused_hooks_deny_launch_variants_and_malformed_callbacks_never_block_the_host() {
+    let denied_launches = [
+        ("lanzar-exe", "Bash", "orq.exe lanzar --brief b.md"),
+        (
+            "lanzar-ruta",
+            "Bash",
+            r"C:\Herramientas\orq.exe lanzar --brief b.md",
+        ),
+        (
+            "lanzar-ps",
+            "PowerShell",
+            r"& 'C:\Program Files\orq\orq.exe' lanzar --brief b.md",
+        ),
+        ("lanzar-cmd", "Bash", "cmd /c orq lanzar --brief b.md"),
+        ("lanzar-comillas", "Bash", r#"orq "lanzar" --brief b.md"#),
+        ("lanzar-concatenado", "Bash", r#"orq lan"za"r --brief b.md"#),
+        (
+            "lanzar-cadena",
+            "Bash",
+            "cd sub && orq --config c.json lanzar --brief b.md",
+        ),
+        ("lanzar-tabulador", "Bash", "orq\tlanzar --brief b.md"),
+    ];
+    let allowed_commands = [
+        ("permitida-stats", "Bash", "orq stats"),
+        ("permitida-eco", "Bash", "echo lanzar-informe"),
+        ("permitida-cargo", "Bash", "cargo test lanzar"),
+        ("permitida-rg", "PowerShell", "rg lanzar crates/"),
+        ("permitida-git", "Bash", "git log --grep lanzar"),
+        ("permitida-sin-shell", "Grep", "orq lanzar --brief b.md"),
+    ];
+    let unpaused = [
+        control(
+            "libre-sin-entrada",
+            json!({"subtype": "hook_callback", "callback_id": "orq_pause"}),
+        ),
+        control(
+            "libre-texto",
+            json!({"subtype": "hook_callback", "callback_id": "orq_pause", "input": "texto"}),
+        ),
+        hook(
+            "libre-lanzar",
+            "orq_pause",
+            Some("a1"),
+            "Bash",
+            json!({"command": "orq lanzar --brief b.md"}),
+        ),
+        control("desconocida", json!({"subtype": "desconocido"})),
+        control("sin-subtipo", json!("texto")),
+        r#"emit {"type":"control_request","request":{"subtype":"hook_callback","callback_id":"orq_pause"}}
+emit {"type":"control_request","request_id":7,"request":{"subtype":"hook_callback","callback_id":"orq_pause"}}
+emit {"type":"assistant","uuid":"edededed-eded-4ded-8ded-edededededed","message":{"content":[{"type":"text","text":"Sin pausa"}]},"parent_tool_use_id":null}"#
+            .to_owned(),
+    ]
+    .join("\n");
+    let mut paused = vec![format!("await {PAUSED_FLAG}")];
+    paused.extend(
+        denied_launches
+            .iter()
+            .chain(&allowed_commands)
+            .map(|(id, tool, command)| {
+                hook(
+                    id,
+                    "orq_pause",
+                    Some("a1"),
+                    tool,
+                    json!({"command": command}),
+                )
+            }),
+    );
+    paused.extend([
+        hook(
+            "lanzar-fondo",
+            "orq_pause",
+            Some("a1"),
+            "Bash",
+            json!({"command": "orq lanzar --brief b.md", "run_in_background": true}),
+        ),
+        hook("tarea", "orq_pause", Some("a1"), "Task", json!({"description": "Otra"})),
+        control(
+            "agente-numerico",
+            json!({"subtype": "hook_callback", "callback_id": "orq_pause", "input": {"agent_id": 7, "tool_name": "Read", "tool_input": {"file_path": "a.rs"}}}),
+        ),
+        control(
+            "pausa-sin-entrada",
+            json!({"subtype": "hook_callback", "callback_id": "orq_pause"}),
+        ),
+        r#"emit {"type":"assistant","uuid":"dddddddd-dddd-4ddd-8ddd-dddddddddddd","message":{"content":[{"type":"text","text":"Marca"}]},"parent_tool_use_id":null}"#
+            .to_owned(),
+    ]);
+    let paused = paused.join("\n");
+    let resumed = r#"expect Reanudado por el usuario
+emit {"type":"system","subtype":"session_state_changed","state":"running","session_id":"{session}"}
+emit {"type":"system","subtype":"session_state_changed","state":"idle","session_id":"{session}"}"#;
+    let harness = Harness::new(&[
+        INITIALIZE, FIRST_TURN, TURN_END, &unpaused, &paused, resumed, CLOSE,
+    ]);
+    let mut session = harness.start().await;
+    until(&mut session.observations, is_message("Sin pausa")).await;
+    session.handle.pause().await.unwrap();
+    fs::write(harness.project.join(PAUSED_FLAG), "1").unwrap();
+    until(&mut session.observations, is_message("Marca")).await;
+    session.handle.resume().await.unwrap();
+    until(&mut session.observations, is_state(RunState::Idle)).await;
+    stop_and_drain(&mut session).await;
+    harness.assert_gone().await;
+
+    let replies = replies(&harness);
+    let allowed = ["libre-sin-entrada", "libre-texto", "libre-lanzar"]
+        .into_iter()
+        .chain(allowed_commands.iter().map(|(id, _, _)| *id));
+    for allowed in allowed {
+        assert_eq!(replies[allowed], json!({}), "{allowed}");
+    }
+    let denied = denied_launches.iter().map(|(id, _, _)| *id).chain([
+        "lanzar-fondo",
+        "tarea",
+        "agente-numerico",
+        "pausa-sin-entrada",
+    ]);
+    for id in denied {
+        assert_eq!(replies[id], deny_hook(), "{id}");
+    }
+    assert_eq!(errors(&harness), ["desconocida", "sin-subtipo"]);
+    assert_eq!(interrupts(&harness), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plan_task_ids_come_only_from_an_exact_ascii_bracketed_prefix() {
+    let long_text = "é".repeat(100_000);
+    let cases: Vec<(Value, Option<&str>)> = vec![
+        (json!("[P1] Implementa"), Some("P1")),
+        (json!(r"[P1\x] Implementa"), None),
+        (json!(r"[..\..\plan] Implementa"), None),
+        (json!("[..] Revisa"), None),
+        (json!("[a..b] Revisa"), Some("a..b")),
+        (json!("[ＰＩ] Revisa"), None),
+        (json!("[Ñ1] Revisa"), None),
+        (json!("[P1\u{0301}] Revisa"), None),
+        (json!("[[P1]] Revisa"), None),
+        (json!("[P1]] Revisa"), None),
+        (json!("[P1][P2] Revisa"), None),
+        (json!("【P1】 Revisa"), None),
+        (json!("[P1]\tRevisa"), None),
+        (json!(format!("[{}", "é".repeat(400))), None),
+        (json!(format!("[P1] {long_text}")), Some("P1")),
+        (json!(5), None),
+        (Value::Null, None),
+    ];
+    let lines: Vec<String> = cases
+        .iter()
+        .enumerate()
+        .flat_map(|(index, (description, _))| {
+            let call = json!({"type": "assistant", "uuid": format!("00000000-0000-4000-8000-{index:012}"), "message": {"content": [{"type": "tool_use", "id": format!("toolu_{index}"), "name": "Agent", "input": {"description": description, "subagent_type": "general-purpose"}}]}, "parent_tool_use_id": null});
+            let started = json!({"type": "system", "subtype": "task_started", "task_id": format!("t{index}"), "tool_use_id": format!("toolu_{index}"), "description": description, "task_type": "local_agent", "session_id": "{session}"});
+            [format!("emit {call}"), format!("emit {started}")]
+        })
+        .collect();
+    let agents = lines.join("\n");
+    let harness = Harness::new(&[INITIALIZE, FIRST_TURN, &agents, TURN_END, CLOSE]);
+    let mut session = harness.start().await;
+    let turn = until(&mut session.observations, is_state(RunState::Idle)).await;
+    stop_and_drain(&mut session).await;
+    harness.assert_gone().await;
+
+    let links: HashMap<String, TaskLink> = turn
+        .into_iter()
+        .filter_map(|observation| match observation {
+            HostObservation::Task(link) => Some((link.task_id.clone(), link)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(links.len(), cases.len());
+    for (index, (description, expected)) in cases.iter().enumerate() {
+        let link = &links[&format!("t{index}")];
+        assert_eq!(link.plan_task_id.as_deref(), *expected, "{description}");
+        assert!(
+            link.description
+                .as_ref()
+                .is_none_or(|text| text.len() <= TEXT_LIMIT)
+        );
+    }
+}
+
+const MARK: &str = r#"emit {"type":"assistant","uuid":"dddddddd-dddd-4ddd-8ddd-dddddddddddd","message":{"content":[{"type":"text","text":"Marca"}]},"parent_tool_use_id":null}"#;
+
+const PAUSE_INTERRUPT: &str = r#"expect "subtype":"interrupt"
+emit {"type":"result","subtype":"error_during_execution","is_error":true,"session_id":"{session}"}
+emit {"type":"system","subtype":"session_state_changed","state":"idle","session_id":"{session}"}
+emit {"type":"assistant","uuid":"edededed-eded-4ded-8ded-edededededed","message":{"content":[{"type":"text","text":"Interrumpido"}]},"parent_tool_use_id":null}"#;
+
+async fn assert_pause_interrupts_after(busy: &str) {
+    let harness = Harness::new(&[INITIALIZE, FIRST_TURN, busy, MARK, PAUSE_INTERRUPT, CLOSE]);
+    let mut session = harness.start().await;
+    until(&mut session.observations, is_message("Marca")).await;
+    session.handle.pause().await.unwrap();
+    until(&mut session.observations, is_message("Interrumpido")).await;
+    assert_eq!(interrupts(&harness), 1);
+    stop_and_drain(&mut session).await;
+    assert_eq!(interrupts(&harness), 1);
+    harness.assert_gone().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shell_commands_that_only_mention_lanzar_never_hold_off_the_pause_interrupt() {
+    let commands = [
+        ("toolu_cargo", "Bash", "cargo test lanzar"),
+        ("toolu_rg", "PowerShell", "rg lanzar crates/"),
+        ("toolu_git", "Bash", "git log --grep lanzar"),
+    ];
+    let busy: Vec<String> = commands
+        .iter()
+        .map(|(id, tool, command)| {
+            let call = json!({"type": "assistant", "uuid": Uuid::new_v4(), "message": {"content": [{"type": "tool_use", "id": id, "name": tool, "input": {"command": command}}]}, "parent_tool_use_id": null});
+            format!("emit {call}")
+        })
+        .collect();
+    assert_pause_interrupts_after(&busy.join("\n")).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_foreground_subagent_moved_to_the_background_and_gone_never_holds_off_the_pause_interrupt()
+ {
+    let busy = r#"emit {"type":"assistant","uuid":"eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee","message":{"content":[{"type":"tool_use","id":"toolu_agent","name":"Agent","input":{"description":"[A1] Explora","subagent_type":"Explore"}}]},"parent_tool_use_id":null}
+emit {"type":"system","subtype":"task_started","task_id":"a1","tool_use_id":"toolu_agent","description":"[A1] Explora","task_type":"local_agent","session_id":"{session}"}
+emit {"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a1","task_type":"local_agent"}],"session_id":"{session}"}
+emit {"type":"user","uuid":"abababab-abab-4bab-8bab-abababababab","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_agent","content":"En segundo plano"}]},"parent_tool_use_id":null}
+emit {"type":"system","subtype":"background_tasks_changed","tasks":[],"session_id":"{session}"}"#;
+    assert_pause_interrupts_after(busy).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn answers_while_a_paused_run_stops_report_an_inactive_run() {
+    let stopping = r#"expect "subtype":"interrupt"
+expect "subtype":"interrupt"
+await detenido.txt
+emit {"type":"result","subtype":"error_during_execution","is_error":true,"session_id":"{session}"}"#;
+    let harness = Harness::new(&[INITIALIZE, FIRST_TURN, stopping, CLOSE]);
+    let mut session = harness.start().await;
+    until(&mut session.observations, is_message("Inicio el trabajo.")).await;
+    session.handle.pause().await.unwrap();
+    let stop = tokio::spawn(session.handle.stop());
+    until(&mut session.observations, is_state(RunState::Stopping)).await;
+    assert!(matches!(
+        session.handle.answer(Uuid::new_v4(), allow()).await,
+        Err(HostError::Inactive)
+    ));
+    fs::write(harness.project.join("detenido.txt"), "1").unwrap();
+    stop.await.unwrap().unwrap();
+    until(&mut session.observations, is_exit).await;
+    assert_eq!(interrupts(&harness), 2);
+    harness.assert_gone().await;
+}
+
+const AGENT_CALL: &str = r#"emit {"type":"assistant","uuid":"eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee","message":{"content":[{"type":"tool_use","id":"toolu_agent","name":"Agent","input":{"description":"[A1] Explora","subagent_type":"Explore"}}]},"parent_tool_use_id":null}
+emit {"type":"result","subtype":"success","is_error":false,"result":"Parcial","session_id":"{session}"}"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pause_never_interrupts_an_agent_call_whose_task_has_not_started_even_after_a_result() {
+    let agent = format!(
+        r#"{AGENT_CALL}
+{MARK}
+await {PAUSED_FLAG}
+emit {{"type":"system","subtype":"task_started","task_id":"a1","tool_use_id":"toolu_agent","description":"[A1] Explora","task_type":"local_agent","session_id":"{{session}}"}}
+emit {{"type":"system","subtype":"task_notification","task_id":"a1","tool_use_id":"toolu_agent","status":"completed","summary":"Hecho"}}
+emit {{"type":"user","uuid":"abababab-abab-4bab-8bab-abababababab","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"toolu_agent","content":"Hecho"}}]}},"parent_tool_use_id":null}}
+emit {{"type":"system","subtype":"session_state_changed","state":"idle","session_id":"{{session}}"}}
+emit {{"type":"assistant","uuid":"edededed-eded-4ded-8ded-edededededed","message":{{"content":[{{"type":"text","text":"Terminado"}}]}},"parent_tool_use_id":null}}"#
+    );
+    let harness = Harness::new(&[INITIALIZE, FIRST_TURN, &agent, CLOSE]);
+    let mut session = harness.start().await;
+    until(&mut session.observations, is_message("Marca")).await;
+    session.handle.pause().await.unwrap();
+    fs::write(harness.project.join(PAUSED_FLAG), "1").unwrap();
+    until(&mut session.observations, is_message("Terminado")).await;
+    assert_eq!(interrupts(&harness), 0);
+    stop_and_drain(&mut session).await;
+    assert_eq!(interrupts(&harness), 0);
+    harness.assert_gone().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_call_left_by_an_idle_turn_never_holds_off_the_pause_interrupt() {
+    let busy = format!(
+        r#"{AGENT_CALL}
+emit {{"type":"system","subtype":"session_state_changed","state":"idle","session_id":"{{session}}"}}
+emit {{"type":"system","subtype":"session_state_changed","state":"running","session_id":"{{session}}"}}"#
+    );
+    assert_pause_interrupts_after(&busy).await;
 }

@@ -19,6 +19,7 @@ use axum::http::header::{CONTENT_TYPE, HOST, LOCATION, ORIGIN};
 use axum::http::request::Builder;
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use orq_engine::store::paths::{DataRoot, PathEnv};
+use orq_server::host::OrchestratorHost;
 use orq_server::host::claude::ClaudeHost;
 use orq_server::host::interactions::ClaudeInteractions;
 use orq_server::{BoundServer, FolderPicker, ServerOptions, StartError, bind};
@@ -124,7 +125,24 @@ impl App {
         dir: TempDir,
         folder_picker: Option<Arc<dyn FolderPicker>>,
     ) -> Result<Self, (TempDir, StartError)> {
-        let server = match bind(options(dir.path(), folder_picker)).await {
+        let options = options(dir.path(), folder_picker);
+        Self::with_options(dir, options).await
+    }
+
+    async fn hosted(host: Arc<dyn OrchestratorHost>) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let options = ServerOptions {
+            host: Some(host),
+            ..options(dir.path(), None)
+        };
+        Self::with_options(dir, options).await.unwrap()
+    }
+
+    async fn with_options(
+        dir: TempDir,
+        options: ServerOptions,
+    ) -> Result<Self, (TempDir, StartError)> {
+        let server = match bind(options).await {
             Ok(server) => server,
             Err(error) => return Err((dir, error)),
         };
@@ -210,6 +228,11 @@ impl App {
 
     async fn post(&self, uri: &str, body: Value) -> Reply {
         self.json(Method::POST, uri, body).await
+    }
+
+    async fn post_empty(&self, uri: &str) -> Reply {
+        self.send(self.request(Method::POST, uri), Body::empty())
+            .await
     }
 
     async fn ticket(&self) -> String {

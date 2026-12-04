@@ -23,7 +23,7 @@ const SUBAGENT_LIMIT: usize = 64;
 pub(super) const CORRELATION_LIMIT: usize = 4096;
 pub const SUBAGENT_TOOLS: [&str; 2] = ["Agent", "Task"];
 const TASK_EVENTS: [&str; 2] = ["task_started", "task_notification"];
-const CONSOLE_TOOLS: [&str; 2] = ["Bash", "PowerShell"];
+pub const CONSOLE_TOOLS: [&str; 2] = ["Bash", "PowerShell"];
 
 struct Child {
     agent_id: String,

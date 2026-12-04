@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -19,7 +19,8 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-use super::{Launch, stream};
+use super::Launch;
+use super::stream::{self, AgentCall};
 use crate::host::{
     HostError, HostFuture, HostKind, HostObservation, HostSession, HostStart, HostedSession,
     InteractionAnswer, InteractionBroker, InteractionId, MessageReceipt, SessionRef, UserMessage,
@@ -32,6 +33,11 @@ const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(60);
 const STOP_GRACE: Duration = Duration::from_secs(5);
 const MINIMUM_VERSION: &str = "2.1.334";
 const SKILL: &str = "orquestador";
+pub(super) const PAUSE_HOOK: &str = "orq_pause";
+pub(super) const PAUSE_REASON: &str = "Orquestador en pausa: no ejecutes herramientas ni lances trabajadores hasta que el usuario lo reanude.";
+const PAUSED: &str = "Orquestador en pausa.";
+const RESUMED: &str = "Orquestador reanudado.";
+const RESUME_MESSAGE: &str = "Reanudado por el usuario: continúa donde lo dejaste.";
 
 pub(super) struct Shared {
     pub(super) session_id: Uuid,
@@ -48,13 +54,17 @@ pub(super) struct Shared {
 pub(super) struct State {
     pub(super) run: RunState,
     pub(super) stopping: bool,
+    pub(super) paused: bool,
     pub(super) finished: bool,
     pub(super) confirmed: bool,
     pub(super) bypass_warned: bool,
     pub(super) announce_skill: bool,
     pub(super) requests: HashMap<String, oneshot::Sender<Option<Value>>>,
     pub(super) messages: HashMap<Uuid, String>,
-    pub(super) agent_calls: HashMap<String, (String, Option<WorkerRole>)>,
+    pub(super) agent_calls: HashMap<String, AgentCall>,
+    pub(super) foreground_agents: HashSet<String>,
+    pub(super) background_agents: HashSet<String>,
+    pub(super) pending_calls: HashSet<String>,
     pub(super) context: TranscriptContext,
 }
 
@@ -106,6 +116,7 @@ pub(super) async fn open(
         state: Mutex::new(State {
             run: RunState::Starting,
             stopping: false,
+            paused: false,
             finished: false,
             confirmed: false,
             bypass_warned: false,
@@ -113,6 +124,9 @@ pub(super) async fn open(
             requests: HashMap::new(),
             messages: HashMap::new(),
             agent_calls: HashMap::new(),
+            foreground_agents: HashSet::new(),
+            background_agents: HashSet::new(),
+            pending_calls: HashSet::new(),
             context: root_context(request.run_id),
         }),
         broker: Mutex::new(broker),
@@ -166,6 +180,16 @@ impl HostSession for ClaudeSession {
         let shared = Arc::clone(&self.0);
         Box::pin(async move { shared.stop().await })
     }
+
+    fn pause(&self) -> HostFuture<()> {
+        let shared = Arc::clone(&self.0);
+        Box::pin(async move { shared.pause().await })
+    }
+
+    fn resume(&self) -> HostFuture<()> {
+        let shared = Arc::clone(&self.0);
+        Box::pin(async move { shared.resume().await })
+    }
 }
 
 impl Drop for ClaudeSession {
@@ -208,7 +232,10 @@ impl Shared {
     async fn initialize(&self) -> Result<(), HostError> {
         let response = tokio::time::timeout(
             INITIALIZE_TIMEOUT,
-            self.request(json!({"subtype": "initialize", "hooks": null})),
+            self.request(json!({
+                "subtype": "initialize",
+                "hooks": {"PreToolUse": [{"matcher": null, "hookCallbackIds": [PAUSE_HOOK]}]},
+            })),
         )
         .await
         .map_err(|_| {
@@ -259,9 +286,7 @@ impl Shared {
         };
         let slot = self.observations.reserve().await.ok();
         let mut state = self.state();
-        if state.stopping || state.finished {
-            return Err(HostError::Inactive);
-        }
+        state.accepts_input()?;
         match state.messages.get(&message.id) {
             Some(text) if *text == message.text => return Ok(receipt),
             Some(_) => return Err(HostError::MessageConflict),
@@ -269,10 +294,7 @@ impl Shared {
         }
         self.messages
             .try_send(stream::user_message(self.session_id, message.id, &content))
-            .map_err(|error| match error {
-                mpsc::error::TrySendError::Full(_) => HostError::QueueFull,
-                mpsc::error::TrySendError::Closed(_) => HostError::Inactive,
-            })?;
+            .map_err(queue_error)?;
         let bubble = state.event(
             message.id.to_string(),
             EventBody::Message(Message {
@@ -299,6 +321,7 @@ impl Shared {
             .await
             .map_err(|_| HostError::Inactive)?;
         let slot = self.observations.reserve().await.ok();
+        self.state().accepts_input()?;
         let mut broker = self.broker();
         let reply = broker.answer(interaction, answer)?;
         control.send(Outgoing::Line(stream::control_success(&reply)));
@@ -329,8 +352,7 @@ impl Shared {
         self.close_interactions().await;
         if interrupt {
             let mut results = self.results.subscribe();
-            let line = stream::control_request(&request_id(), json!({"subtype": "interrupt"}));
-            if self.send_control(line).await.is_ok() {
+            if self.send_control(interrupt_request()).await.is_ok() {
                 let _ = tokio::time::timeout(STOP_GRACE, results.changed()).await;
             }
         }
@@ -339,6 +361,56 @@ impl Shared {
             self.kill();
             self.wait_exit().await;
         }
+        Ok(())
+    }
+
+    async fn pause(&self) -> Result<(), HostError> {
+        let notice = {
+            let mut state = self.state();
+            if state.stopping || state.finished {
+                return Err(HostError::Inactive);
+            }
+            if state.paused {
+                return Ok(());
+            }
+            state.paused = true;
+            state.system_message(&notice_id(), PAUSED)
+        };
+        self.observe(notice).await;
+        let withdrawn = self.broker().withdraw_all(PAUSE_REASON);
+        for (closed, reply) in withdrawn {
+            self.send_control(stream::control_success(&reply)).await?;
+            self.observe(HostObservation::InteractionClosed(closed))
+                .await;
+        }
+        let state = self.state();
+        if state.paused && state.run != RunState::Idle && !state.is_working() {
+            let queued = self.control.try_send(Outgoing::Line(interrupt_request()));
+            if let Err(mpsc::error::TrySendError::Closed(_)) = queued {
+                return Err(HostError::Inactive);
+            }
+        }
+        Ok(())
+    }
+
+    async fn resume(&self) -> Result<(), HostError> {
+        let id = Uuid::new_v4();
+        let notice = {
+            let mut state = self.state();
+            if state.stopping || state.finished {
+                return Err(HostError::Inactive);
+            }
+            if !state.paused {
+                return Err(HostError::NotPaused);
+            }
+            self.messages
+                .try_send(stream::user_message(self.session_id, id, RESUME_MESSAGE))
+                .map_err(queue_error)?;
+            state.paused = false;
+            state.messages.insert(id, RESUME_MESSAGE.into());
+            state.system_message(&notice_id(), RESUMED)
+        };
+        self.observe(notice).await;
         Ok(())
     }
 
@@ -379,6 +451,16 @@ impl Shared {
 }
 
 impl State {
+    fn accepts_input(&self) -> Result<(), HostError> {
+        if self.stopping || self.finished {
+            return Err(HostError::Inactive);
+        }
+        if self.paused {
+            return Err(HostError::Paused);
+        }
+        Ok(())
+    }
+
     pub(super) fn event(&mut self, id: String, body: EventBody) -> Event {
         self.context.received_at = Utc::now();
         self.context.event(id, None, body)
@@ -447,6 +529,21 @@ fn root_context(run_id: Uuid) -> TranscriptContext {
 
 fn request_id() -> String {
     format!("req_{}", Uuid::new_v4().simple())
+}
+
+fn queue_error<T>(error: mpsc::error::TrySendError<T>) -> HostError {
+    match error {
+        mpsc::error::TrySendError::Full(_) => HostError::QueueFull,
+        mpsc::error::TrySendError::Closed(_) => HostError::Inactive,
+    }
+}
+
+fn interrupt_request() -> Vec<u8> {
+    stream::control_request(&request_id(), json!({"subtype": "interrupt"}))
+}
+
+fn notice_id() -> String {
+    format!("system:{}", Uuid::new_v4())
 }
 
 fn skill_command(prompt: &str) -> String {

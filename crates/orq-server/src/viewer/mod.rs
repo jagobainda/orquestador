@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use orq_core::event::Event;
-use orq_core::projection::{ROOT_AGENT_ID, RunEventFrame};
+use orq_core::projection::{ROOT_AGENT_ID, RunEventFrame, WorkerRole, task_agent_id};
 use orq_engine::providers::{
     ProviderAdapter, ProviderIo, Registry, TranscriptContext, TranscriptLocation, TranscriptSource,
 };
@@ -20,7 +20,7 @@ use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::{broadcast, mpsc};
 use uuid::Uuid;
 
-use crate::host::{HostObservation, LaunchLink};
+use crate::host::{HostObservation, LaunchLink, TaskLink};
 use handoff::{Plan, Watched, record_files};
 use projection::{Projection, is_terminal};
 use tail::Tail;
@@ -28,7 +28,7 @@ use tail::Tail;
 const POLL: Duration = Duration::from_millis(400);
 const SOURCE_REFRESH: Duration = Duration::from_secs(4);
 const QUEUE: usize = 1024;
-const LAUNCH_LINK_LIMIT: usize = 4096;
+const LINK_LIMIT: usize = 4096;
 
 #[derive(Clone)]
 pub struct Timeline {
@@ -98,6 +98,7 @@ pub fn start(request: ViewerStart) -> Result<ViewerHandle, AppStoreError> {
         records: HashMap::new(),
         followers: HashMap::new(),
         launch_parents: HashMap::new(),
+        native_tasks: HashMap::new(),
     };
     let (commands, receiver) = mpsc::channel(QUEUE);
     Ok(ViewerHandle {
@@ -153,6 +154,7 @@ struct Viewer {
     records: HashMap<Uuid, Watched>,
     followers: HashMap<Uuid, Follower>,
     launch_parents: HashMap<String, Option<String>>,
+    native_tasks: HashMap<String, (String, Option<WorkerRole>)>,
 }
 
 impl Viewer {
@@ -180,15 +182,27 @@ impl Viewer {
     fn observe(&mut self, observation: HostObservation) {
         match observation {
             HostObservation::Transcript(event) => self.projection.events(vec![event]),
-            HostObservation::Task(link) => self.projection.task(link),
+            HostObservation::Task(link) => self.link_task(link),
             HostObservation::Launch(link) => self.link_launch(link),
             HostObservation::State(state) => self.projection.host_state(state),
             _ => {}
         }
     }
 
+    fn link_task(&mut self, link: TaskLink) {
+        let assignment = handoff::assignment(link.plan_task_id.as_deref(), link.role, &self.plan);
+        let id = task_agent_id(&link.task_id);
+        if let Some(plan_task_id) = &link.plan_task_id
+            && (self.native_tasks.len() < LINK_LIMIT || self.native_tasks.contains_key(&id))
+        {
+            self.native_tasks
+                .insert(id, (plan_task_id.clone(), link.role));
+        }
+        self.projection.task(link, assignment);
+    }
+
     fn link_launch(&mut self, link: LaunchLink) {
-        if self.launch_parents.len() >= LAUNCH_LINK_LIMIT
+        if self.launch_parents.len() >= LINK_LIMIT
             && !self.launch_parents.contains_key(&link.meta_path)
         {
             return;
@@ -212,6 +226,10 @@ impl Viewer {
                     &follower.parent,
                     &self.plan,
                 ));
+            }
+            for (id, (plan_task_id, fallback)) in &self.native_tasks {
+                let assignment = handoff::assignment(Some(plan_task_id), *fallback, &self.plan);
+                self.projection.assign(id, assignment);
             }
         }
         for (launch_id, path) in record_files(&self.run_dir.join("workers")) {

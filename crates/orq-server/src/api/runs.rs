@@ -64,6 +64,8 @@ pub(super) fn routes() -> Router<Shared> {
         .route("/runs/{run_id}/events", get(events))
         .route("/runs/{run_id}/messages", post(message))
         .route("/runs/{run_id}/stop", post(stop))
+        .route("/runs/{run_id}/pause", post(pause))
+        .route("/runs/{run_id}/resume", post(resume))
         .route(
             "/runs/{run_id}/interactions/{interaction_id}/answer",
             post(answer),
@@ -245,6 +247,24 @@ async fn stop(
         StatusCode::ACCEPTED,
         Json(json!({"state": RunState::Stopping})),
     ))
+}
+
+async fn pause(
+    State(state): State<Shared>,
+    run_id: PathParam<Uuid>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let active = live_run(&state, path(run_id)?).await?;
+    let paused = session::request_pause(active).await?;
+    Ok((StatusCode::ACCEPTED, Json(json!({"state": paused}))))
+}
+
+async fn resume(
+    State(state): State<Shared>,
+    run_id: PathParam<Uuid>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let active = live_run(&state, path(run_id)?).await?;
+    let resumed = session::request_resume(active).await?;
+    Ok((StatusCode::ACCEPTED, Json(json!({"state": resumed}))))
 }
 
 async fn answer(

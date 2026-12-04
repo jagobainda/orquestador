@@ -62,6 +62,10 @@ impl ApiError {
         Self::conflict("run_inactive", HostError::Inactive.to_string())
     }
 
+    pub fn run_not_paused() -> Self {
+        Self::conflict("run_not_paused", HostError::NotPaused.to_string())
+    }
+
     pub fn host_busy() -> Self {
         Self::conflict(
             "host_busy",
@@ -126,6 +130,8 @@ impl From<HostError> for ApiError {
         let message = error.to_string();
         match error {
             HostError::Inactive => Self::run_inactive(),
+            HostError::Paused => Self::conflict("run_paused", message),
+            HostError::NotPaused => Self::run_not_paused(),
             HostError::StaleInteraction => Self::conflict("interaction_stale", message),
             HostError::MessageConflict => Self::conflict("message_conflict", message),
             HostError::InvalidAnswer(_) => Self::invalid_request(message),

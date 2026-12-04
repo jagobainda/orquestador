@@ -102,6 +102,19 @@ impl InteractionBroker for ClaudeInteractions {
         ))
     }
 
+    fn withdraw_all(&mut self, reason: &str) -> Vec<(ClosedInteraction, ControlReply)> {
+        self.pending
+            .drain(..)
+            .map(|pending| {
+                let reply = ControlReply {
+                    request_id: pending.request_id.clone(),
+                    response: deny(reason),
+                };
+                (closed(pending, InteractionOutcome::Withdrawn), reply)
+            })
+            .collect()
+    }
+
     fn close_all(&mut self) -> Vec<ClosedInteraction> {
         self.pending
             .drain(..)

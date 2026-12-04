@@ -362,10 +362,7 @@ fn transition(run: &mut Run, to: RunState) -> Result<(), AppStoreError> {
     if from == to {
         return Ok(());
     }
-    if is_terminal(from)
-        || to == RunState::Starting
-        || (from == RunState::Stopping && !is_terminal(to))
-    {
+    if !is_allowed(from, to) {
         return Err(AppStoreError::InvalidTransition { from, to });
     }
     run.state = to;
@@ -373,6 +370,27 @@ fn transition(run: &mut Run, to: RunState) -> Result<(), AppStoreError> {
         run.ended_at = Some(now());
     }
     Ok(())
+}
+
+fn is_allowed(from: RunState, to: RunState) -> bool {
+    if is_terminal(from) || to == RunState::Starting {
+        return false;
+    }
+    if is_terminal(to) {
+        return true;
+    }
+    match (from, to) {
+        (RunState::Stopping, _) => false,
+        (_, RunState::Paused) => matches!(
+            from,
+            RunState::Running | RunState::Idle | RunState::AwaitingInput
+        ),
+        (RunState::Paused, _) => matches!(
+            to,
+            RunState::Running | RunState::AwaitingInput | RunState::Stopping
+        ),
+        _ => true,
+    }
 }
 
 fn is_terminal(state: RunState) -> bool {

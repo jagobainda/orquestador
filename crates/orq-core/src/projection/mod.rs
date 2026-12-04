@@ -43,6 +43,7 @@ pub enum RunState {
     Running,
     Idle,
     AwaitingInput,
+    Paused,
     Stopping,
     Completed,
     Failed,
@@ -162,7 +163,9 @@ pub enum InteractionOutcome {
 
 #[cfg(test)]
 mod tests {
-    use super::{FramePayload, OpenedInteraction, RunEventFrame, WorkerRole, WorkerState};
+    use super::{
+        FramePayload, OpenedInteraction, RunEventFrame, RunState, WorkerRole, WorkerState,
+    };
 
     fn assert_round_trip(json: &str) -> RunEventFrame {
         let frame: RunEventFrame = serde_json::from_str(json).unwrap();
@@ -199,6 +202,10 @@ mod tests {
         ));
         assert_round_trip(
             r#"{"seq":4,"type":"interaction.closed","data":{"id":"22222222-2222-4222-8222-222222222222","outcome":"withdrawn"}}"#,
+        );
+        assert_eq!(
+            serde_json::to_string(&RunState::Paused).unwrap(),
+            r#""paused""#
         );
     }
 

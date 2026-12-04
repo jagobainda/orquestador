@@ -67,6 +67,11 @@ fn main() {
                     writeln!(log, "{}", line.unwrap()).unwrap();
                 }
             }
+            "await" => {
+                while !Path::new(argument).exists() {
+                    thread::sleep(Duration::from_millis(20));
+                }
+            }
             "hang" => thread::sleep(Duration::from_secs(60)),
             "exit" => process::exit(argument.parse().unwrap()),
             _ => panic!("{step}"),

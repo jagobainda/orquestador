@@ -29,6 +29,8 @@ pub trait HostSession: Send + Sync {
     fn send_user_message(&self, message: UserMessage) -> HostFuture<MessageReceipt>;
     fn answer(&self, interaction: InteractionId, answer: InteractionAnswer) -> HostFuture<()>;
     fn stop(&self) -> HostFuture<()>;
+    fn pause(&self) -> HostFuture<()>;
+    fn resume(&self) -> HostFuture<()>;
 }
 
 pub trait InteractionBroker: Send {
@@ -39,6 +41,7 @@ pub trait InteractionBroker: Send {
         answer: InteractionAnswer,
     ) -> Result<ControlReply, HostError>;
     fn withdraw(&mut self, request_id: &str) -> Option<ClosedInteraction>;
+    fn withdraw_all(&mut self, reason: &str) -> Vec<(ClosedInteraction, ControlReply)>;
     fn close_all(&mut self) -> Vec<ClosedInteraction>;
 }
 
@@ -87,6 +90,10 @@ impl InteractionBroker for UnsupportedInteractions {
         None
     }
 
+    fn withdraw_all(&mut self, _: &str) -> Vec<(ClosedInteraction, ControlReply)> {
+        Vec::new()
+    }
+
     fn close_all(&mut self) -> Vec<ClosedInteraction> {
         Vec::new()
     }
@@ -131,6 +138,7 @@ pub struct TaskLink {
     pub tool_use_id: String,
     pub parent_agent_id: String,
     pub role: Option<WorkerRole>,
+    pub plan_task_id: Option<String>,
     pub description: Option<String>,
 }
 
@@ -158,6 +166,10 @@ pub enum HostError {
     QueueFull,
     #[error("La ejecución no está activa.")]
     Inactive,
+    #[error("El orquestador está en pausa. Reanúdalo para continuar.")]
+    Paused,
+    #[error("El orquestador no está en pausa.")]
+    NotPaused,
     #[error("La interacción ya no está pendiente.")]
     StaleInteraction,
     #[error("El mensaje ya se envió con otro texto.")]

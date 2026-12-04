@@ -7,14 +7,14 @@ use orq_core::event::{Event, EventBody, Message, Speaker, TEXT_LIMIT};
 use orq_core::projection::{RunState, WorkerRole};
 use orq_core::secrets::bounded_text;
 use orq_engine::providers::claude::Adapter;
-use orq_engine::providers::claude::transcript::SUBAGENT_TOOLS;
+use orq_engine::providers::claude::transcript::{CONSOLE_TOOLS, SUBAGENT_TOOLS};
 use orq_engine::providers::{ProviderAdapter, RecordPayload, TranscriptRecord};
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::ChildStdout;
 use uuid::Uuid;
 
-use super::session::{Shared, State};
+use super::session::{PAUSE_HOOK, PAUSE_REASON, Shared, State};
 use crate::host::{
     BrokerDecision, CanUseToolRequest, ControlReply, HostKind, HostObservation, LaunchLink,
     SessionRef, TaskLink,
@@ -34,11 +34,20 @@ const SKILL_LOADED: &str = "Skill orquestador cargada.";
 const BYPASS_EVENT_ID: &str = "system:bypass-degraded";
 const BYPASS_DEGRADED: &str = "El modo sin confirmaciones está deshabilitado por una política de Claude Code; esta sesión pedirá permisos.";
 const UNSUPPORTED_REQUEST: &str = "Solicitud de control no admitida.";
+const LAUNCH_EXECUTABLE: &str = "orq";
 const LAUNCH_SUBCOMMAND: &str = "lanzar";
 const META_FLAG: &str = "--meta";
 const META_ASSIGNMENT: &str = "--meta=";
+const PLAN_TASK_SCAN: usize = 160;
+const PLAN_TASK_LIMIT: usize = 128;
 
 type Routed = (Vec<HostObservation>, Option<Vec<u8>>);
+
+pub(super) struct AgentCall {
+    parent_agent_id: String,
+    role: Option<WorkerRole>,
+    plan_task_id: Option<String>,
+}
 
 pub(super) async fn read(stdout: ChildStdout, shared: Arc<Shared>) {
     let mut reader = BufReader::new(stdout);
@@ -145,11 +154,21 @@ impl Shared {
         let Some(request_id) = entry["request_id"].as_str().map(str::to_owned) else {
             return (Vec::new(), None);
         };
-        if entry["request"]["subtype"] != "can_use_tool" {
-            return (
-                Vec::new(),
-                Some(control_error(&request_id, UNSUPPORTED_REQUEST)),
-            );
+        match entry["request"]["subtype"].as_str() {
+            Some("can_use_tool") => {}
+            Some("hook_callback") => {
+                let reply = ControlReply {
+                    request_id,
+                    response: self.state().hook_output(&entry["request"]),
+                };
+                return (Vec::new(), Some(control_success(&reply)));
+            }
+            _ => {
+                return (
+                    Vec::new(),
+                    Some(control_error(&request_id, UNSUPPORTED_REQUEST)),
+                );
+            }
         }
         let request = CanUseToolRequest {
             request_id,
@@ -180,7 +199,12 @@ impl State {
                 observations.extend(self.init(&entry, session_id));
                 observations.extend(self.bypass_warning(&entry, session_id));
             }
-            (Some("system"), Some("task_started")) => observations.extend(self.task_link(&entry)),
+            (Some("system"), Some("task_started")) => {
+                self.track_task(&entry);
+                observations.extend(self.task_link(&entry));
+            }
+            (Some("system"), Some("task_notification")) => self.track_task(&entry),
+            (Some("system"), Some("background_tasks_changed")) => self.track_background(&entry),
             _ => {}
         }
         observations.extend(self.transcript(entry, offset));
@@ -194,11 +218,80 @@ impl State {
             "idle" => RunState::Idle,
             _ => return None,
         };
+        if state == RunState::Idle {
+            self.end_idle_turn();
+        }
         if self.stopping || self.finished || state == self.run {
             return None;
         }
         self.run = state;
-        Some(HostObservation::State(state))
+        (!self.paused).then_some(HostObservation::State(state))
+    }
+
+    fn hook_output(&self, request: &Value) -> Value {
+        let input = &request["input"];
+        let denied = self.paused
+            && request["callback_id"] == PAUSE_HOOK
+            && (!input["agent_id"].is_string()
+                || input["tool_name"].as_str().is_some_and(|tool| {
+                    SUBAGENT_TOOLS.contains(&tool)
+                        || launch_words(tool, &input["tool_input"]).is_some()
+                }));
+        if !denied {
+            return json!({});
+        }
+        json!({"hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": PAUSE_REASON,
+        }})
+    }
+
+    pub(super) fn is_working(&self) -> bool {
+        !self.foreground_agents.is_empty()
+            || !self.background_agents.is_empty()
+            || !self.pending_calls.is_empty()
+    }
+
+    fn end_idle_turn(&mut self) {
+        self.foreground_agents.clear();
+        self.pending_calls.clear();
+    }
+
+    fn track_task(&mut self, entry: &Value) {
+        let Some(task_id) = entry["task_id"].as_str() else {
+            return;
+        };
+        if entry["subtype"] == "task_notification" {
+            self.foreground_agents.remove(task_id);
+            self.background_agents.remove(task_id);
+            return;
+        }
+        if entry["task_type"] == "local_bash" {
+            return;
+        }
+        let agents = if entry["is_backgrounded"] == true {
+            &mut self.background_agents
+        } else {
+            &mut self.foreground_agents
+        };
+        if agents.len() < AGENT_CALL_LIMIT {
+            agents.insert(task_id.into());
+        }
+    }
+
+    fn track_background(&mut self, entry: &Value) {
+        self.background_agents = entry["tasks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|task| task["task_type"] != "local_bash")
+            .filter_map(|task| task["task_id"].as_str())
+            .take(AGENT_CALL_LIMIT)
+            .map(str::to_owned)
+            .collect();
+        self.foreground_agents
+            .retain(|task| !self.background_agents.contains(task));
     }
 
     fn is_own(&self, entry: &Value) -> bool {
@@ -229,7 +322,7 @@ impl State {
         Some(self.system_message(BYPASS_EVENT_ID, BYPASS_DEGRADED))
     }
 
-    fn system_message(&mut self, id: &str, text: &str) -> HostObservation {
+    pub(super) fn system_message(&mut self, id: &str, text: &str) -> HostObservation {
         HostObservation::Transcript(self.event(
             id.into(),
             EventBody::Message(Message {
@@ -264,12 +357,13 @@ impl State {
         }
         let task_id = entry["task_id"].as_str()?;
         let tool_use_id = entry["tool_use_id"].as_str()?;
-        let (parent_agent_id, role) = self.agent_calls.get(tool_use_id)?;
+        let call = self.agent_calls.get(tool_use_id)?;
         Some(HostObservation::Task(TaskLink {
             task_id: task_id.into(),
             tool_use_id: tool_use_id.into(),
-            parent_agent_id: parent_agent_id.clone(),
-            role: *role,
+            parent_agent_id: call.parent_agent_id.clone(),
+            role: call.role,
+            plan_task_id: call.plan_task_id.clone(),
             description: entry["description"]
                 .as_str()
                 .map(|text| bounded_text(text, TEXT_LIMIT)),
@@ -289,6 +383,7 @@ impl State {
         let mut observations = Vec::new();
         for observed in events {
             self.remember_agent_call(&observed.event, &record);
+            self.track_pending_call(&observed.event, &record);
             let launches = launch_links(&observed.event, &record);
             observations.push(HostObservation::Transcript(observed.event));
             observations.extend(launches);
@@ -301,10 +396,36 @@ impl State {
             && SUBAGENT_TOOLS.contains(&tool.name.as_str())
             && self.agent_calls.len() < AGENT_CALL_LIMIT
         {
+            let input = tool_input(record, &tool.call_id);
             self.agent_calls.insert(
                 tool.call_id.clone(),
-                (event.agent_id.clone(), subagent_role(record, &tool.call_id)),
+                AgentCall {
+                    parent_agent_id: event.agent_id.clone(),
+                    role: input.and_then(subagent_role),
+                    plan_task_id: input
+                        .and_then(|input| input["description"].as_str())
+                        .and_then(plan_task_id),
+                },
             );
+        }
+    }
+
+    fn track_pending_call(&mut self, event: &Event, record: &TranscriptRecord) {
+        match &event.body {
+            EventBody::ToolUse(tool)
+                if self.pending_calls.len() < AGENT_CALL_LIMIT
+                    && (SUBAGENT_TOOLS.contains(&tool.name.as_str())
+                        || tool_input(record, &tool.call_id).is_some_and(|input| {
+                            input["run_in_background"] != true
+                                && launch_words(&tool.name, input).is_some()
+                        })) =>
+            {
+                self.pending_calls.insert(tool.call_id.clone());
+            }
+            EventBody::ToolResult(result) => {
+                self.pending_calls.remove(&result.call_id);
+            }
+            _ => {}
         }
     }
 }
@@ -320,26 +441,52 @@ fn tool_input<'a>(record: &'a TranscriptRecord, call_id: &str) -> Option<&'a Val
         .map(|block| &block["input"])
 }
 
-fn subagent_role(record: &TranscriptRecord, call_id: &str) -> Option<WorkerRole> {
-    match tool_input(record, call_id)?["subagent_type"].as_str()? {
+fn subagent_role(input: &Value) -> Option<WorkerRole> {
+    match input["subagent_type"].as_str()? {
         "Explore" => Some(WorkerRole::Exploration),
         kind => WorkerRole::from_legacy(kind),
     }
+}
+
+fn plan_task_id(description: &str) -> Option<String> {
+    let head: String = description.chars().take(PLAN_TASK_SCAN).collect();
+    let (id, rest) = head.strip_prefix('[')?.split_once(']')?;
+    let valid = id.len() <= PLAN_TASK_LIMIT
+        && id.starts_with(|character: char| character.is_ascii_alphanumeric())
+        && id.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | ':' | '-')
+        });
+    (valid && (rest.is_empty() || rest.starts_with(' '))).then(|| id.to_owned())
+}
+
+fn launch_words(tool: &str, input: &Value) -> Option<Vec<String>> {
+    if !CONSOLE_TOOLS.contains(&tool) {
+        return None;
+    }
+    let words = shell_words(input["command"].as_str()?);
+    let executable = words.iter().position(|word| is_launcher(word))?;
+    words[executable + 1..]
+        .iter()
+        .any(|word| word == LAUNCH_SUBCOMMAND)
+        .then_some(words)
+}
+
+fn is_launcher(word: &str) -> bool {
+    let command = word.rsplit(['&', '|', ';']).next().unwrap_or(word);
+    Path::new(command)
+        .file_stem()
+        .is_some_and(|stem| stem.eq_ignore_ascii_case(LAUNCH_EXECUTABLE))
 }
 
 fn launch_links(event: &Event, record: &TranscriptRecord) -> Vec<HostObservation> {
     let EventBody::ToolUse(tool) = &event.body else {
         return Vec::new();
     };
-    let Some(command) =
-        tool_input(record, &tool.call_id).and_then(|input| input["command"].as_str())
+    let Some(words) =
+        tool_input(record, &tool.call_id).and_then(|input| launch_words(&tool.name, input))
     else {
         return Vec::new();
     };
-    let words = shell_words(command);
-    if !words.iter().any(|word| word == LAUNCH_SUBCOMMAND) {
-        return Vec::new();
-    }
     words
         .iter()
         .enumerate()
@@ -451,6 +598,7 @@ mod tests {
         State {
             run: RunState::Starting,
             stopping: false,
+            paused: false,
             finished: false,
             confirmed: false,
             bypass_warned: false,
@@ -458,6 +606,9 @@ mod tests {
             requests: Default::default(),
             messages: Default::default(),
             agent_calls: Default::default(),
+            foreground_agents: Default::default(),
+            background_agents: Default::default(),
+            pending_calls: Default::default(),
             context: TranscriptContext {
                 run_id: Uuid::nil(),
                 agent_id: ROOT_AGENT_ID.into(),
@@ -472,6 +623,36 @@ mod tests {
                 held: Vec::new(),
             },
         }
+    }
+
+    #[test]
+    fn plan_task_ids_come_only_from_a_bounded_bracketed_prefix() {
+        let longest = format!("A{}", "b".repeat(PLAN_TASK_LIMIT - 1));
+        for (description, expected) in [
+            (
+                "[P1-desktop_sesiones.v2:a] Implementa",
+                Some("P1-desktop_sesiones.v2:a"),
+            ),
+            ("[R1]", Some("R1")),
+            (&format!("[{longest}] Revisa"), Some(longest.as_str())),
+            (&format!("[{longest}b] Revisa"), None),
+            ("[P1]Implementa", None),
+            ("[-P1] Implementa", None),
+            ("[P 1] Implementa", None),
+            ("[P1/a] Implementa", None),
+            ("[] Implementa", None),
+            (" [P1] Implementa", None),
+            ("Implementa [P1]", None),
+            ("[P1", None),
+        ] {
+            assert_eq!(
+                plan_task_id(description).as_deref(),
+                expected,
+                "{description}"
+            );
+        }
+        let beyond = format!("[{}] Implementa", "a".repeat(PLAN_TASK_SCAN));
+        assert_eq!(plan_task_id(&beyond), None);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 use orq_core::projection::{
-    ClosedInteraction, FramePayload, InteractionOutcome, OpenedInteraction, RunState,
+    ClosedInteraction, FramePayload, InteractionOutcome, OpenedInteraction, Run, RunState,
 };
-use orq_engine::store::app::AppStoreError;
+use orq_engine::store::app::{AppStore, AppStoreError};
 use uuid::Uuid;
 
 use super::{Fixture, interaction, run_of, seqs, started_run};
@@ -68,6 +68,76 @@ fn invalid_transitions_are_rejected_without_events() {
 
 fn rejected<T>(result: Result<T, AppStoreError>) -> bool {
     matches!(result, Err(AppStoreError::InvalidTransition { .. }))
+}
+
+fn paused_run(store: &mut AppStore) -> Run {
+    let run = started_run(store);
+    store.transition(run.id, RunState::Running).unwrap();
+    store.transition(run.id, RunState::Paused).unwrap();
+    run
+}
+
+#[test]
+fn turns_pause_and_a_paused_run_resumes_stops_or_ends() {
+    let fixture = Fixture::new();
+    let mut store = fixture.store();
+    for from in [RunState::Running, RunState::Idle, RunState::AwaitingInput] {
+        let run = started_run(&mut store);
+        store.transition(run.id, from).unwrap();
+        let paused = run_of(store.transition(run.id, RunState::Paused).unwrap().unwrap());
+        assert_eq!((paused.state, paused.ended_at), (RunState::Paused, None));
+        assert_eq!(store.transition(run.id, RunState::Paused).unwrap(), None);
+    }
+    for to in [
+        RunState::Running,
+        RunState::AwaitingInput,
+        RunState::Stopping,
+        RunState::Completed,
+        RunState::Failed,
+        RunState::Canceled,
+        RunState::Interrupted,
+    ] {
+        let run = paused_run(&mut store);
+        let left = run_of(store.transition(run.id, to).unwrap().unwrap());
+        assert_eq!(left.state, to, "{to:?}");
+        let ends = !matches!(
+            to,
+            RunState::Running | RunState::AwaitingInput | RunState::Stopping
+        );
+        assert_eq!(left.ended_at.is_some(), ends, "{to:?}");
+    }
+}
+
+#[test]
+fn only_a_turn_pauses_and_a_paused_run_never_idles_or_restarts() {
+    let fixture = Fixture::new();
+    let mut store = fixture.store();
+    let paused = paused_run(&mut store);
+    for to in [RunState::Idle, RunState::Starting] {
+        assert!(rejected(store.transition(paused.id, to)), "{to:?}");
+    }
+    store.transition(paused.id, RunState::Stopping).unwrap();
+    for to in [RunState::Paused, RunState::Running] {
+        assert!(rejected(store.transition(paused.id, to)), "{to:?}");
+    }
+    let run = started_run(&mut store);
+    assert!(rejected(store.transition(run.id, RunState::Paused)));
+    store.transition(run.id, RunState::Canceled).unwrap();
+    assert!(rejected(store.transition(run.id, RunState::Paused)));
+    assert_eq!(store.snapshot(run.id).unwrap().unwrap().cursor, 2);
+}
+
+#[test]
+fn restart_interrupts_a_paused_run() {
+    let fixture = Fixture::new();
+    let paused = paused_run(&mut fixture.store());
+    let mut store = fixture.store();
+    let frames = store.recover_interrupted_runs().unwrap();
+    assert_eq!(seqs(&frames), [4]);
+    let interrupted = run_of(frames[0].clone());
+    assert_eq!(interrupted.id, paused.id);
+    assert_eq!(interrupted.state, RunState::Interrupted);
+    assert!(interrupted.ended_at.is_some());
 }
 
 #[test]
