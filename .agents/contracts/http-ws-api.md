@@ -46,7 +46,9 @@ All routes below begin `/api/v1`. An empty response has status 204. List orderin
 | GET `/runs/{runId}` | — | 200 `{run:Run,workers:Worker[],interactions:Interaction[],cursor:uint}`. Snapshot and watermark are from one read transaction with the host's synchronized pending state. |
 | GET `/runs/{runId}/events?after=0&limit=200` | Sequence cursor and page size 1–500 | 200 `{events:Frame[],next:uint,hasMore:boolean}` in ascending sequence. `next` is the `after` of the following page: the last returned sequence, or `after` for an empty page. |
 | POST `/runs/{runId}/messages` | `{messageId:uuid,text:string}` | 202 `{messageId}`, accepted into the root host queue. An identical retry with the same ID returns 202 again. The same ID with different text returns 409 `message_conflict`. An inactive or still `starting` run returns 409 `run_inactive`. A full host queue returns 500 `internal_error`. |
-| POST `/runs/{runId}/stop` | `{confirmed:true}` | 202 `{state:"stopping"}`. Repeated calls during stopping return the same state. An ended run returns 409 `run_inactive`. |
+| POST `/runs/{runId}/stop` | `{confirmed:true}` | 202 `{state:"stopping"}`. Repeated calls during stopping return the same state. A paused run stops like a running one. An ended run returns 409 `run_inactive`. |
+| POST `/runs/{runId}/pause` | Empty | 202 `{state:"paused"}` from `running`, `idle` or `awaiting_input`. A repeated call while paused returns the same state. A `starting`, `stopping` or ended run returns 409 `run_inactive`. |
+| POST `/runs/{runId}/resume` | Empty | 202 `{state}` from `paused`, with the host's current turn state: `awaiting_input` while a subagent interaction opened during the pause is still pending, otherwise `running`. A `running`, `idle` or `awaiting_input` run returns 409 `run_not_paused`. A `starting`, `stopping` or ended run returns 409 `run_inactive`. |
 | POST `/runs/{runId}/interactions/{interactionId}/answer` | `Answer` in the [interaction contract](questions-permissions.md) | 204 when accepted. A duplicate, stale or closed interaction returns 409 `interaction_stale`. An inactive or still `starting` run returns 409 `run_inactive`. |
 | GET `/orchestrator-models` | — | 200 `{models:OrchestratorModel[],defaultModel:string\|null}`. Models are in configured order. `defaultModel` is the first model ID or null for an empty list. |
 | GET `/providers` | — | 200 `{providers:Provider[]}` with strong `ETag`. Configured order. Reads cached observations only. |
@@ -66,7 +68,7 @@ A server-owned task reserves, starts and supervises each run, so a canceled requ
 Project = {id, path:string, lastOpenedAt:timestamp}
 Run = {id, projectId, state:RunState, startedAt:timestamp, endedAt:timestamp|null,
        hostSessionId:string|null, resumeCommand:string|null}
-RunState = starting|running|idle|awaiting_input|stopping|completed|failed|canceled|interrupted
+RunState = starting|running|idle|awaiting_input|paused|stopping|completed|failed|canceled|interrupted
 ActiveRun = {runId:uuid, projectId:uuid, state:RunState, pendingInteractions:uint}
 OrchestratorModel = {id:string, name:string}
 Worker = {id:string, parentId:string|null, phase:string|null, role:WorkerRole|null, provider:string, model:string|null,
@@ -81,7 +83,8 @@ Stat = {provider:string, model:string, version:string|null, category:string, tas
         averageComplexity:number|null, contradictions:uint, sources:string[], operationalFailures:uint}
 ```
 
-- The `root` worker stays `running` while the run is `idle` or `awaiting_input`; `Run.state` carries the turn status.
+- The `root` worker stays `running` while the run is `idle`, `awaiting_input` or `paused`; `Run.state` carries the turn status.
+- `paused` is active, has no `endedAt` and keeps the project reservation, so it counts for `project_busy`, `host_busy`, `GET /active-runs`, shutdown and the desktop window rules. While paused, host turn changes do not change `Run.state`; only resume, stop or a terminal exit leave `paused`. Pausing withdraws pending interactions. Subagents may open new ones while paused; they stay pending until resume. `POST /runs/{runId}/messages` and interaction answers return 409 `run_paused` with «El orquestador está en pausa. Reanúdalo para continuar.» A server restart turns a paused run into `interrupted`, like any other active run. See [ADR 0035](../decisions/0035-hosted-run-pause.md).
 - `Worker.id` equals the `agentId` of the worker's normalized events: `root`, `task:<task_id>` or `launch:<launchId>` ([hosted run handoff](data.md#hosted-run-handoff)). The root worker has role `orchestrator`. Legacy Spanish roles map `exploracion → exploration`, `implementacion → implementation`, `integracion → integration`, `revision → review`, and other values to null. Legacy states map `en_curso`/`lanzado → running`, `terminado → completed`, `fallido → failed`, `timeout → timed_out`, `cancelado → canceled`, and anything else to `unknown`.
 - `OrchestratorModel.name` equals `id` today, because the configuration schema has no model display name. The catalog is empty when `claude` is disabled or has no enabled models.
 - `Provider.quotas` lists every budget configured for the provider in configured order. A budget without an observation has `remainingPct:null, blocked:false, observedAt:null, source:null`. The list is empty only when the provider has no budgets.
@@ -89,7 +92,7 @@ Stat = {provider:string, model:string, version:string|null, category:string, tas
 
 Open project paths are absolute and canonicalized from an existing directory on a local drive letter. Reject UNC paths (`\\server\share`, `\\?\UNC\…`), device paths (`\\.\…` and `\\?\` without a drive letter), alternate streams and reparses that resolve to any of those. Allow the `\\?\C:\` drive prefix produced internally by canonicalization of a verified local path. Revalidate stored project and source roots at use. There are no arbitrary-file read endpoints. An imported archive cannot control a filesystem target. Bound prompt/message body, response and live queues. Use 1 MiB for text mutations unless the archive route explicitly provides its own cap.
 
-Errors use `400 invalid_request` for malformed bodies, `400 invalid_model`, `401 authentication_required`, `403 forbidden_origin`, `404 not_found`, `409 revision_conflict|run_inactive|interaction_stale|import_stale|host_busy|project_busy|message_conflict` as listed per endpoint, `413 body_too_large`, `421 invalid_host`, `422 invalid_path|invalid_data|provider_unverified`, `428 revision_required`, and `500 internal_error` with a safe message. Refetch the provider list on a revision conflict. The UI displays the scope of a toggle when `GET /active-runs` reports any active runs. The server rejects worker-addressed messages, permissions and cancellation.
+Errors use `400 invalid_request` for malformed bodies, `400 invalid_model`, `401 authentication_required`, `403 forbidden_origin`, `404 not_found`, `409 revision_conflict|run_inactive|run_paused|run_not_paused|interaction_stale|import_stale|host_busy|project_busy|message_conflict` as listed per endpoint, `413 body_too_large`, `421 invalid_host`, `422 invalid_path|invalid_data|provider_unverified`, `428 revision_required`, and `500 internal_error` with a safe message. Refetch the provider list on a revision conflict. The UI displays the scope of a toggle when `GET /active-runs` reports any active runs. The server rejects worker-addressed messages, permissions and cancellation.
 
 ## WebSocket
 

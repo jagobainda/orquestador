@@ -18,6 +18,8 @@ pub trait HostSession: Send + Sync {
     fn send_user_message(&self, message: UserMessage) -> HostFuture<MessageReceipt>;
     fn answer(&self, interaction: InteractionId, answer: InteractionAnswer) -> HostFuture<()>;
     fn stop(&self) -> HostFuture<()>;
+    fn pause(&self) -> HostFuture<()>;
+    fn resume(&self) -> HostFuture<()>;
 }
 ```
 
@@ -53,6 +55,16 @@ Project task/tool metadata and CLI transcript sources produce observations for t
 - The user bubble shows exactly the text the user submitted, not the `/orquestador` prefix the host adds. The replayed user record with the host's UUID confirms delivery and is not rendered again. User-role records without one of the host's UUIDs, `tool_result` content or `parent_tool_use_id` come from command or skill expansion. They are not rendered. The first expansion adds one system message `Skill orquestador cargada.` with no skill content.
 
 Stdio EOF, process exit and explicit stop are separate signals. When stopping, close outstanding interactions, request interrupt if supported, wait for a result within five seconds, close stdin, then give the child up to five seconds to exit before ending the owned job. Drain and publish final state in a bounded shutdown. A crash closes the job and leaves the run interrupted.
+
+## Pause
+
+The `initialize` request registers `{"PreToolUse":[{"matcher":null,"hookCallbackIds":["orq_pause"]}]}` in `hooks`. The host answers every `hook_callback` for `orq_pause` over stdio and never fails a turn on an unknown callback ID. When not paused it allows the call with an empty hook output. While paused it denies, with `permissionDecision:"deny"` and the reason «Orquestador en pausa: no ejecutes herramientas ni lances trabajadores hasta que el usuario lo reanude.»:
+
+- every call without `agent_id` in the hook input, which comes from the root;
+- every `Agent` or `Task` call;
+- every shell call whose command launches `orq lanzar`, using the same detection as launch links.
+
+Other subagent calls are allowed, so native and CLI workers finish. The host tracks live native subagents from task start and notification events and `system/background_tasks_changed`, and every `Agent` or `Task` call and foreground shell call that runs `orq lanzar` from its `tool_use` until its `tool_result`. Only a root `idle` state clears foreground tracking; a `result` alone does not. The interrupt decision is taken under the state lock right before the request is queued. `pause` sets the paused flag, withdraws outstanding interactions (closing them as `withdrawn` and answering the CLI with `deny` and the pause reason, so a live subagent is never left blocked) and sends `interrupt` only when the CLI is busy and none of those is alive. It never interrupts a turn while any is alive, because `interrupt` cancels native subagents for good. Turns the CLI starts by itself while paused, such as task notifications, run with root tools denied. `resume` clears the flag and sends one user message, «Reanudado por el usuario: continúa donde lo dejaste.», with a host UUID. That message is not rendered as a user bubble. The root conversation shows the system messages `Orquestador en pausa.` and `Orquestador reanudado.` instead. `stop` while paused follows the stop sequence above. See [ADR 0035](../decisions/0035-hosted-run-pause.md).
 
 ## Recovery
 
