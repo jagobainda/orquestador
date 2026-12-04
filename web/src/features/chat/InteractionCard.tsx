@@ -42,6 +42,7 @@ const STATUS_LABELS: Record<CardStatus, string> = {
 interface CardProps {
   runId: string;
   card: InteractionCardModel;
+  enabled: boolean;
   onAnswered(interactionId: string): void;
 }
 
@@ -50,14 +51,23 @@ interface FormProps<T> {
   send(answer: Answer): void;
 }
 
-export function InteractionCard({ runId, card, onAnswered }: CardProps) {
+export function InteractionCard({
+  runId,
+  card,
+  enabled,
+  onAnswered,
+}: CardProps) {
   const { interaction, status } = card;
   const titleId = useId();
   const [sending, setSending] = useState(false);
   const { message, setMessage, fail } = useFailure();
   const open = status === "open";
+  const canAnswer = enabled && open && !sending;
 
   const send = (answer: Answer) => {
+    if (!canAnswer) {
+      return;
+    }
     setSending(true);
     setMessage(null);
     api
@@ -99,7 +109,7 @@ export function InteractionCard({ runId, card, onAnswered }: CardProps) {
           Origen: <span className="font-mono">{interaction.sourceAgentId}</span>
         </p>
       )}
-      <fieldset disabled={!open || sending} className="flex flex-col gap-4">
+      <fieldset disabled={!canAnswer} className="flex flex-col gap-4">
         {interaction.kind === "question" ? (
           <QuestionForm
             interaction={interaction}

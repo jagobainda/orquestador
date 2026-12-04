@@ -263,4 +263,48 @@ describe("api", () => {
       ["/api/v1/runs/r/stop", '{"confirmed":true}'],
     ]);
   });
+
+  it.each([
+    ["pause", "paused", api.pauseRun],
+    ["resume", "running", api.resumeRun],
+  ] as const)(
+    "sends %s with an empty body and a session header",
+    async (action, state, send) => {
+      const fetchMock = stubFetch(() =>
+        Response.json({ state }, { status: 202 }),
+      );
+      await expect(send("run 1")).resolves.toEqual({ state });
+      expect(fetchMock).toHaveBeenCalledWith(`/api/v1/runs/run%201/${action}`, {
+        method: "POST",
+        headers: { "X-Orq-Session": "s-1" },
+      });
+    },
+  );
+
+  it.each([
+    ["run_inactive", "La ejecución no está activa.", () => api.pauseRun("r")],
+    [
+      "run_not_paused",
+      "El orquestador no está en pausa.",
+      () => api.resumeRun("r"),
+    ],
+    [
+      "run_paused",
+      "El orquestador está en pausa. Reanúdalo para continuar.",
+      () => api.sendMessage("r", "m", "Hola"),
+    ],
+    [
+      "run_paused",
+      "El orquestador está en pausa. Reanúdalo para continuar.",
+      () => api.answer("r", "i", { kind: "question", dismiss: true }),
+    ],
+  ] as const)(
+    "preserves the server message for %s",
+    async (code, message, send) => {
+      stubFetch(() => errorResponse(409, code, message));
+      const error = await send().catch((failure: unknown) => failure);
+      expect(isApiError(error, code)).toBe(true);
+      expect(error).toMatchObject({ status: 409, code, message });
+    },
+  );
 });

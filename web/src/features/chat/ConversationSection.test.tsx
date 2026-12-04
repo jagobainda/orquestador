@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { Question, RunState } from "../../api/types";
 import { AppContext } from "../../app/AppContext";
@@ -9,6 +9,7 @@ import type { RunEntry } from "../../app/runState";
 import { withProjects } from "./ConversationSection";
 import { RunView } from "./RunView";
 import { StartPanel, type ModelChoice } from "./StartPanel";
+import * as ui from "./ui";
 
 const PROJECT_ID = "44444444-4444-4444-8444-444444444444";
 
@@ -135,6 +136,55 @@ describe("RunView", () => {
     expect(html).toContain("Nueva ejecución");
     expect(html).not.toContain("pendiente");
     expect(html).not.toContain("Detener orquestador");
+    expect(html).not.toContain("Pausar orquestador");
+    expect(html).not.toContain("Reanudar orquestador");
+  });
+
+  it.each(["running", "idle", "awaiting_input"] as const)(
+    "offers pause and stop while the run is %s",
+    (state) => {
+      const html = runView(entry(state, false));
+      expect(html).toContain("Pausar orquestador");
+      expect(html).toContain("Detener orquestador");
+      expect(html).not.toContain("Reanudar orquestador");
+    },
+  );
+
+  it.each(["starting", "stopping"] as const)(
+    "offers only stop while the run is %s",
+    (state) => {
+      const html = runView(entry(state, false));
+      expect(html).toContain("Detener orquestador");
+      expect(html).not.toContain("Pausar orquestador");
+      expect(html).not.toContain("Reanudar orquestador");
+    },
+  );
+
+  it("offers resume and stop and keeps the current run while paused", () => {
+    const html = runView(entry("paused", false));
+    expect(html).toMatch(
+      /<p role="status">[^<]*<span[^>]*>Ejecución: <\/span><span[^>]*>En pausa<\/span>/,
+    );
+    expect(html).toContain("Reanudar orquestador");
+    expect(html).toContain("Detener orquestador");
+    expect(html).not.toContain("Pausar orquestador");
+    expect(html).not.toContain("Nueva ejecución");
+  });
+
+  it("shows a run control error with the shared alert styling", () => {
+    const failure = vi.spyOn(ui, "useFailure").mockReturnValue({
+      message: "El orquestador no está en pausa.",
+      setMessage: vi.fn(),
+      fail: vi.fn(),
+    });
+    try {
+      const html = runView(entry("paused", false));
+      expect(html).toContain(
+        `<p role="alert" class="${ui.alertClass}">El orquestador no está en pausa.</p>`,
+      );
+    } finally {
+      failure.mockRestore();
+    }
   });
 
   it("waits for the run to load", () => {

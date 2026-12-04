@@ -114,4 +114,12 @@ describe("ChatPanel", () => {
     expect(html).toContain("La ejecución no admite mensajes ahora.");
     expect(html).toMatch(/<textarea[^>]*disabled/);
   });
+
+  it("disables the composer and both kinds of interaction while paused", () => {
+    const html = render("paused");
+    expect(html).toMatch(/<textarea[^>]*disabled/);
+    expect(html).toMatch(/<button type="submit"[^>]*disabled="">Enviar/);
+    expect(html.match(/<fieldset disabled=""/g)).toHaveLength(2);
+    expect(html).toContain("Reanuda el orquestador para escribir.");
+  });
 });

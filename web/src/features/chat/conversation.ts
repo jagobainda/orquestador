@@ -19,7 +19,7 @@ export interface InteractionCardModel {
 export const ORCHESTRATOR_AGENT_ID = "root";
 
 export function acceptsInput(state: RunState): boolean {
-  return isRunLive(state) && state !== "stopping";
+  return isRunLive(state) && state !== "paused" && state !== "stopping";
 }
 
 export function orchestratorMessages(

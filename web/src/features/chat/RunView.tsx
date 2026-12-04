@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useId, useRef, type RefObject } from "react";
 
-import { api } from "../../api/client";
 import {
   isRunLive,
   type PendingInteraction,
@@ -11,7 +10,7 @@ import { pendingLabel } from "../projects/projects";
 import { RunTree } from "../viewer/RunTree";
 import { ChatPanel } from "./ChatPanel";
 import { RunStatus } from "./RunStatus";
-import { alertClass, buttonClass, useFailure } from "./ui";
+import { alertClass, buttonClass } from "./ui";
 
 interface RunViewProps {
   entry: RunEntry;
@@ -87,7 +86,6 @@ function LoadedRun({ projection, visible, onNew }: LoadedRunProps) {
   const buttonRef = useRef<HTMLButtonElement>(null);
   const opener = useRef<Element | null>(null);
   const titleId = useId();
-  const { message, fail } = useFailure();
   const { run, interactions } = projection;
   const pending = interactions.length;
   const openDialog = useCallback(() => {
@@ -149,16 +147,7 @@ function LoadedRun({ projection, visible, onNew }: LoadedRunProps) {
             Cerrar
           </button>
         </div>
-        <RunStatus
-          run={run}
-          pending={pending}
-          onStop={() => api.stopRun(run.id).catch(fail)}
-        />
-        {message !== null && (
-          <p role="alert" className={alertClass}>
-            {message}
-          </p>
-        )}
+        <RunStatus run={run} pending={pending} />
         <ChatPanel projection={projection} />
       </dialog>
     </div>

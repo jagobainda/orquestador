@@ -6,6 +6,7 @@ export const RUN_STATE_LABELS: Record<RunState, string> = {
   running: "En curso",
   idle: "Esperando tu mensaje",
   awaiting_input: "Esperando tu respuesta",
+  paused: "En pausa",
   stopping: "Deteniendo",
   completed: "Completada",
   failed: "Fallida",

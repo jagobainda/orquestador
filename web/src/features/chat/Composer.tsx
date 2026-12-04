@@ -20,9 +20,11 @@ interface Outgoing {
 export function Composer({
   runId,
   enabled,
+  disabledHint = "La ejecución no admite mensajes ahora.",
 }: {
   runId: string;
   enabled: boolean;
+  disabledHint?: string;
 }) {
   const { notifyError } = useApp();
   const inputId = useId();
@@ -54,7 +56,7 @@ export function Composer({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (draft.trim() === "") {
+    if (!enabled || draft.trim() === "") {
       return;
     }
     const entry = { messageId: crypto.randomUUID(), text: draft, error: null };
@@ -86,6 +88,7 @@ export function Composer({
                     <button
                       type="button"
                       className={buttonClass}
+                      disabled={!enabled}
                       onClick={() => deliver(entry)}
                     >
                       Reintentar
@@ -120,9 +123,7 @@ export function Composer({
         />
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p id={hintId} className="text-sm text-muted">
-            {enabled
-              ? "Ctrl+Intro para enviar."
-              : "La ejecución no admite mensajes ahora."}
+            {enabled ? "Ctrl+Intro para enviar." : disabledHint}
           </p>
           <button
             type="submit"

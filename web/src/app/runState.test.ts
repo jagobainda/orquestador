@@ -199,6 +199,28 @@ describe("applyFrames", () => {
     expect(isRunLive("stopping")).toBe(true);
   });
 
+  it("keeps a paused run live and continues applying frames after pause", () => {
+    const paused = applyFrames(base, [
+      { seq: 1, type: "interaction.opened", data: permission("p-1") },
+      { seq: 2, type: "run.updated", data: run("paused") },
+      {
+        seq: 3,
+        type: "interaction.closed",
+        data: { id: "p-1", outcome: "withdrawn" },
+      },
+    ]);
+    expect(paused.run.state).toBe("paused");
+    expect(isRunLive(paused.run.state)).toBe(true);
+    expect(paused.interactions).toEqual([]);
+    expect(paused.closedInteractions).toEqual({ "p-1": "withdrawn" });
+
+    const resumed = applyFrames(paused, [
+      { seq: 4, type: "run.updated", data: run("running") },
+    ]);
+    expect(resumed.run.state).toBe("running");
+    expect(resumed.lastSeq).toBe(4);
+  });
+
   it("opens and closes interactions, resolving references later", () => {
     const next = applyFrames(base, [
       { seq: 1, type: "interaction.opened", data: permission("p-1") },
@@ -385,8 +407,8 @@ describe("appReducer", () => {
         {
           runId: OTHER_RUN,
           projectId: OTHER_PROJECT,
-          state: "awaiting_input",
-          pendingInteractions: 1,
+          state: "paused",
+          pendingInteractions: 0,
         },
       ],
     });

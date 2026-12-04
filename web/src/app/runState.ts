@@ -72,6 +72,7 @@ const LIVE_RUN_STATES: ReadonlySet<RunState> = new Set([
   "running",
   "idle",
   "awaiting_input",
+  "paused",
   "stopping",
 ]);
 

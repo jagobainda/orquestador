@@ -30,6 +30,7 @@ const SPEAKER_LABELS: Record<
 export function ChatPanel({ projection }: { projection: RunProjection }) {
   const { run, transcript, interactions, closedInteractions } = projection;
   const messages = orchestratorMessages(transcript);
+  const enabled = acceptsInput(run.state);
 
   return (
     <div className="flex flex-col gap-6">
@@ -67,8 +68,17 @@ export function ChatPanel({ projection }: { projection: RunProjection }) {
         runId={run.id}
         pending={interactions}
         closed={closedInteractions}
+        enabled={enabled}
       />
-      <Composer runId={run.id} enabled={acceptsInput(run.state)} />
+      <Composer
+        runId={run.id}
+        enabled={enabled}
+        disabledHint={
+          run.state === "paused"
+            ? "Reanuda el orquestador para escribir."
+            : undefined
+        }
+      />
     </div>
   );
 }
@@ -77,10 +87,12 @@ function Interactions({
   runId,
   pending,
   closed,
+  enabled,
 }: {
   runId: string;
   pending: PendingInteraction[];
   closed: RunProjection["closedInteractions"];
+  enabled: boolean;
 }) {
   const [seen, setSeen] = useState<Interaction[]>([]);
   const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set());
@@ -106,6 +118,7 @@ function Interactions({
           key={card.interaction.id}
           runId={runId}
           card={card}
+          enabled={enabled}
           onAnswered={(id) =>
             setAnswered((current) => new Set(current).add(id))
           }

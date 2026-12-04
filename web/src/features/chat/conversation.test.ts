@@ -68,9 +68,10 @@ describe("orchestratorMessages", () => {
 });
 
 describe("acceptsInput", () => {
-  it("accepts input only while the run is live and not stopping", () => {
+  it("blocks input while a live run is paused or stopping", () => {
     expect(acceptsInput("idle")).toBe(true);
     expect(acceptsInput("awaiting_input")).toBe(true);
+    expect(acceptsInput("paused")).toBe(false);
     expect(acceptsInput("stopping")).toBe(false);
     expect(acceptsInput("completed")).toBe(false);
   });

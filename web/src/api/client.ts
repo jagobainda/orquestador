@@ -144,6 +144,13 @@ export const api = {
       `${runPath(runId)}/stop`,
       json("POST", { confirmed: true }),
     ),
+  pauseRun: (runId: string) =>
+    request<{ state: "paused" }>(`${runPath(runId)}/pause`, { method: "POST" }),
+  resumeRun: (runId: string) =>
+    request<{ state: "running" | "awaiting_input" }>(
+      `${runPath(runId)}/resume`,
+      { method: "POST" },
+    ),
   answer: (runId: string, interactionId: string, answer: Answer) =>
     request<void>(
       `${runPath(runId)}/interactions/${encodeURIComponent(interactionId)}/answer`,
