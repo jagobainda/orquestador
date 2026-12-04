@@ -88,6 +88,10 @@ export function consoleNodes(
   return byAgent;
 }
 
+export function isConsoleLive(node: ConsoleNode): boolean {
+  return node.state === "running";
+}
+
 export function consoleLabel(node: ConsoleNode): string {
   return node.description ?? node.command;
 }
@@ -96,5 +100,5 @@ export function consoleDuration(node: ConsoleNode, now: number): number | null {
   if (node.durationMs !== null) {
     return node.durationMs;
   }
-  return node.state === "running" ? Math.max(0, now - node.startedAt) : null;
+  return isConsoleLive(node) ? Math.max(0, now - node.startedAt) : null;
 }

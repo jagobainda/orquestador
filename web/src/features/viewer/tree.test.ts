@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Event, Worker } from "../../api/types";
 import type { RunProjection } from "../../app/runState";
-import { runTree, type RunTreeNode } from "./tree";
+import { finishedConsoles, isShown, runTree, type RunTreeNode } from "./tree";
 
 const worker = (
   id: string,
@@ -44,6 +44,14 @@ const consoleCall = (agentId: string, callId: string): Event => ({
     inputSummary: "",
     console: { command: "ls", description: null, background: false },
   },
+});
+
+const consoleResult = (agentId: string, callId: string): Event => ({
+  ...consoleCall(agentId, callId),
+  id: `result-${agentId}-${callId}`,
+  timestamp: "2026-12-02T18:00:03Z",
+  kind: "tool_result",
+  content: { callId, output: "", isError: false },
 });
 
 const projection = (workers: Worker[], transcript: Event[]): RunProjection => ({
@@ -124,5 +132,34 @@ describe("runTree", () => {
     const tree = runTree(projection([], []));
     expect(tree).toMatchObject({ kind: "root", id: "root", worker: null });
     expect(tree.children).toEqual([]);
+  });
+
+  it("hides finished consoles unless their own card shows completed ones", () => {
+    const tree = runTree(
+      projection(
+        [
+          worker("root", null, "2026-12-02T18:00:00Z"),
+          worker("task:a", "root", "2026-12-02T18:01:00Z"),
+        ],
+        [
+          consoleCall("root", "c1"),
+          consoleCall("root", "c2"),
+          consoleResult("root", "c2"),
+          consoleCall("task:a", "c3"),
+          consoleResult("task:a", "c3"),
+        ],
+      ),
+    );
+    const [running, done, agent] = tree.children;
+    const [finished] = agent.children;
+    expect(finishedConsoles(tree)).toBe(1);
+    expect(finishedConsoles(agent)).toBe(1);
+    expect(isShown(running, new Set())).toBe(true);
+    expect(isShown(agent, new Set())).toBe(true);
+    expect(isShown(done, new Set())).toBe(false);
+    expect(isShown(finished, new Set())).toBe(false);
+    expect(isShown(done, new Set(["root"]))).toBe(true);
+    expect(isShown(finished, new Set(["root"]))).toBe(false);
+    expect(isShown(finished, new Set(["task:a"]))).toBe(true);
   });
 });

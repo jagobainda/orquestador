@@ -40,21 +40,15 @@ function useFollowBottom(content: unknown) {
   return { ref, onScroll };
 }
 
-export function WorkerView({
-  worker,
-  transcript,
-}: {
-  worker: Worker;
-  transcript: Event[];
-}) {
-  const items = agentTranscript(transcript, worker.id);
-  const { ref, onScroll } = useFollowBottom(transcript);
+export function WorkerView({ worker }: { worker: Worker }) {
   const facts = workerFacts(worker);
-
+  if (facts.length === 0 && worker.report === null) {
+    return null;
+  }
   return (
-    <div className="flex min-w-0 flex-col gap-4">
+    <div className="flex min-w-0 flex-col gap-3">
       {facts.length > 0 && (
-        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
           {facts.map(([label, value]) => (
             <Fragment key={label}>
               <dt className="text-muted">{label}</dt>
@@ -71,46 +65,81 @@ export function WorkerView({
           <Markdown text={worker.report} />
         </details>
       )}
-      <div
-        ref={ref}
-        role="log"
-        aria-label={`Transcripción: ${roleLabel(worker.role)}`}
-        tabIndex={0}
-        onScroll={onScroll}
-        className={`max-h-[50vh] ${logClass}`}
-      >
-        {items.length === 0 ? (
-          <p className="text-muted">Aún no hay actividad de este trabajador.</p>
-        ) : (
-          <ol className="flex flex-col gap-5">
-            {items.map((item) => (
-              <li key={item.id}>
-                <TranscriptEntry item={item} />
-              </li>
-            ))}
-          </ol>
-        )}
-      </div>
     </div>
   );
 }
 
+export function WorkerTranscript({
+  worker,
+  transcript,
+}: {
+  worker: Worker;
+  transcript: Event[];
+}) {
+  const items = agentTranscript(transcript, worker.id);
+  const { ref, onScroll } = useFollowBottom(transcript);
+  return (
+    <div
+      ref={ref}
+      role="log"
+      aria-label={`Transcripción: ${roleLabel(worker.role)}`}
+      tabIndex={0}
+      onScroll={onScroll}
+      className={`max-h-96 ${logClass}`}
+    >
+      {items.length === 0 ? (
+        <p className="text-muted">Aún no hay actividad de este trabajador.</p>
+      ) : (
+        <ol className="flex flex-col gap-5">
+          {items.map((item) => (
+            <li key={item.id}>
+              <TranscriptEntry item={item} />
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
+function Truncated({
+  text,
+  title = text,
+  mono = false,
+}: {
+  text: string;
+  title?: string;
+  mono?: boolean;
+}) {
+  return (
+    <span
+      title={title}
+      className={mono ? "block truncate font-mono" : "block truncate"}
+    >
+      {text}
+    </span>
+  );
+}
+
 function workerFacts(worker: Worker): [string, ReactNode][] {
-  const files =
-    worker.assignedFiles.length === 0 ? null : (
-      <ul>
-        {worker.assignedFiles.map((file) => (
-          <li key={file} className="font-mono text-sm break-all">
-            {file}
-          </li>
-        ))}
-      </ul>
-    );
+  const { selectionReason, assignedFiles } = worker;
   const facts: [string, ReactNode][] = [
     ["Fase", worker.phase],
     ["Código de salida", worker.exitCode],
-    ["Motivo de selección", worker.selectionReason],
-    ["Archivos asignados", files],
+    [
+      "Motivo de selección",
+      selectionReason === null ? null : <Truncated text={selectionReason} />,
+    ],
+    [
+      "Archivos asignados",
+      assignedFiles.length === 0 ? null : (
+        <Truncated
+          text={assignedFiles.join(", ")}
+          title={assignedFiles.join("\n")}
+          mono
+        />
+      ),
+    ],
   ];
   return facts.filter(([, value]) => value !== null);
 }

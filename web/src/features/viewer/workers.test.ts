@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Run, Worker } from "../../api/types";
 import {
+  focusTarget,
   formatClock,
   formatDuration,
   modelLine,
@@ -53,6 +54,27 @@ const nodes = [
 
 const ids = (rows: ReturnType<typeof visibleRows>) => rows.map((row) => row.id);
 
+const consoleNode = (id: string): TreeNode => ({
+  id,
+  kind: "console",
+  children: [],
+});
+
+const consoleTree: TreeNode[] = [
+  {
+    ...node(
+      "root",
+      consoleNode("c1"),
+      {
+        ...node("task:a", consoleNode("c2"), node("task:child")),
+        kind: "agent",
+      },
+      node("task:b"),
+    ),
+    kind: "root",
+  },
+];
+
 describe("visibleRows", () => {
   it("flattens depth first in the given order", () => {
     const rows = visibleRows(nodes, new Set());
@@ -71,25 +93,47 @@ describe("visibleRows", () => {
       [2, 3],
       [3, 3],
     ]);
-    expect(rows.map((row) => row.expanded)).toEqual([
-      true,
-      true,
-      null,
-      null,
-      null,
+    expect(rows.map((row) => row.folded)).toEqual([
+      false,
+      false,
+      false,
+      false,
+      false,
     ]);
     expect(rows[2].parentId).toBe("task:early");
   });
 
-  it("hides the descendants of collapsed workers", () => {
-    const rows = visibleRows(nodes, new Set(["task:early"]));
+  it("folds only the own consoles of a node and keeps its subagents", () => {
+    const rows = visibleRows(consoleTree, new Set(["root", "task:a"]));
+    expect(ids(rows)).toEqual(["root", "task:a", "task:child", "task:b"]);
+    expect(rows.map((row) => row.folded)).toEqual([true, true, false, false]);
+    expect(rows.find((row) => row.id === "task:child")).toMatchObject({
+      level: 3,
+      parentId: "task:a",
+    });
+  });
+
+  it("marks consoles as leaves that cannot fold", () => {
+    const rows = visibleRows(consoleTree, new Set(["c1"]));
     expect(ids(rows)).toEqual([
       "root",
-      "task:early",
-      "launch:late",
-      "task:unstarted",
+      "c1",
+      "task:a",
+      "c2",
+      "task:child",
+      "task:b",
     ]);
-    expect(rows[1].expanded).toBe(false);
+    expect(rows[1].folded).toBeNull();
+  });
+
+  it("drops filtered nodes and numbers only the shown siblings", () => {
+    const rows = visibleRows(
+      consoleTree,
+      new Set(),
+      (child) => child.id !== "c1" && child.id !== "task:b",
+    );
+    expect(ids(rows)).toEqual(["root", "task:a", "c2", "task:child"]);
+    expect(rows[1]).toMatchObject({ posInSet: 1, setSize: 1 });
   });
 
   it("numbers each kind of sibling as its own set", () => {
@@ -126,9 +170,26 @@ describe("visibleRows", () => {
   });
 });
 
+describe("focusTarget", () => {
+  const allRows = visibleRows(consoleTree, new Set());
+
+  it("keeps a visible node and falls back to its nearest shown ancestor", () => {
+    const folded = visibleRows(consoleTree, new Set(["task:a"]));
+    expect(focusTarget(folded, allRows, "task:child")).toBe("task:child");
+    expect(focusTarget(folded, allRows, "c2")).toBe("task:a");
+    const filtered = visibleRows(
+      consoleTree,
+      new Set(),
+      (child) => child.kind !== "console",
+    );
+    expect(focusTarget(filtered, allRows, "c1")).toBe("root");
+    expect(focusTarget(filtered, allRows, "missing")).toBe("root");
+  });
+});
+
 describe("treeKeyAction", () => {
   const rows = visibleRows(nodes, new Set());
-  const collapsedRows = visibleRows(nodes, new Set(["task:early"]));
+  const foldedRows = visibleRows(nodes, new Set(["task:early"]));
 
   it("moves through visible rows", () => {
     expect(treeKeyAction(rows, "task:early", "ArrowDown")).toEqual({
@@ -145,8 +206,8 @@ describe("treeKeyAction", () => {
     expect(treeKeyAction(rows, "root", "End")?.id).toBe("task:unstarted");
   });
 
-  it("expands, enters, collapses and climbs the tree", () => {
-    expect(treeKeyAction(collapsedRows, "task:early", "ArrowRight")).toEqual({
+  it("unfolds, enters, folds and climbs the tree", () => {
+    expect(treeKeyAction(foldedRows, "task:early", "ArrowRight")).toEqual({
       type: "toggle",
       id: "task:early",
     });
@@ -155,19 +216,39 @@ describe("treeKeyAction", () => {
       id: "task:grandchild",
     });
     expect(treeKeyAction(rows, "task:grandchild", "ArrowRight")).toBeNull();
+    expect(treeKeyAction(rows, "launch:late", "ArrowRight")).toBeNull();
     expect(treeKeyAction(rows, "task:early", "ArrowLeft")).toEqual({
       type: "toggle",
       id: "task:early",
     });
-    expect(treeKeyAction(rows, "task:grandchild", "ArrowLeft")).toEqual({
+    expect(treeKeyAction(foldedRows, "task:early", "ArrowLeft")).toEqual({
       type: "select",
-      id: "task:early",
+      id: "root",
     });
-    expect(treeKeyAction(collapsedRows, "root", "ArrowLeft")).toEqual({
+    expect(treeKeyAction(rows, "root", "ArrowLeft")).toEqual({
       type: "toggle",
       id: "root",
     });
     expect(treeKeyAction(rows, "root", "Enter")).toBeNull();
+  });
+
+  it("enters the subagents of a folded node", () => {
+    const folded = visibleRows(consoleTree, new Set(["task:a"]));
+    expect(treeKeyAction(folded, "task:a", "ArrowDown")).toEqual({
+      type: "select",
+      id: "task:child",
+    });
+    expect(treeKeyAction(folded, "task:child", "ArrowLeft")).toEqual({
+      type: "toggle",
+      id: "task:child",
+    });
+    expect(
+      treeKeyAction(
+        visibleRows(consoleTree, new Set(["task:a", "task:child"])),
+        "task:child",
+        "ArrowLeft",
+      ),
+    ).toEqual({ type: "select", id: "task:a" });
   });
 });
 

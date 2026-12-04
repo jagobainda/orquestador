@@ -49,7 +49,7 @@ export interface TreeRow {
   posInSet: number;
   setSize: number;
   parentId: string | null;
-  expanded: boolean | null;
+  folded: boolean | null;
 }
 
 export interface TreeAction {
@@ -131,31 +131,48 @@ export function compareStart(a: Worker, b: Worker): number {
   return Date.parse(a.startedAt) - Date.parse(b.startedAt);
 }
 
-export function visibleRows(
-  roots: TreeNode[],
-  collapsed: ReadonlySet<string>,
+export function visibleRows<
+  T extends { id: string; kind?: string; children: T[] },
+>(
+  roots: T[],
+  folded: ReadonlySet<string>,
+  isShown: (node: T) => boolean = () => true,
 ): TreeRow[] {
   const rows: TreeRow[] = [];
-  const visit = (nodes: TreeNode[], level: number, parentId: string | null) => {
+  const visit = (nodes: T[], level: number, parentId: string | null) => {
     nodes.forEach((node) => {
       const group = nodes.filter((sibling) => sibling.kind === node.kind);
-      const expanded =
-        node.children.length === 0 ? null : !collapsed.has(node.id);
+      const nodeFolded = node.kind === "console" ? null : folded.has(node.id);
       rows.push({
         id: node.id,
         level,
         posInSet: group.indexOf(node) + 1,
         setSize: group.length,
         parentId,
-        expanded,
+        folded: nodeFolded,
       });
-      if (expanded) {
-        visit(node.children, level + 1, node.id);
-      }
+      const children = node.children.filter(
+        (child) => isShown(child) && !(nodeFolded && child.kind === "console"),
+      );
+      visit(children, level + 1, node.id);
     });
   };
   visit(roots, 1, null);
   return rows;
+}
+
+export function focusTarget(
+  rows: TreeRow[],
+  allRows: TreeRow[],
+  id: string,
+): string {
+  if (rows.some((row) => row.id === id)) {
+    return id;
+  }
+  const parentId = allRows.find((row) => row.id === id)?.parentId ?? null;
+  return parentId === null
+    ? (rows[0]?.id ?? id)
+    : focusTarget(rows, allRows, parentId);
 }
 
 export function treeKeyAction(
@@ -165,12 +182,13 @@ export function treeKeyAction(
 ): TreeAction | null {
   const index = rows.findIndex((row) => row.id === selectedId);
   const row = rows[index];
+  const next = rows[index + 1];
   const select = (target: TreeRow | undefined): TreeAction | null =>
     target === undefined ? null : { type: "select", id: target.id };
   const toggle: TreeAction = { type: "toggle", id: selectedId };
   switch (key) {
     case "ArrowDown":
-      return select(rows[index + 1]);
+      return select(next);
     case "ArrowUp":
       return select(rows[index - 1]);
     case "Home":
@@ -178,12 +196,12 @@ export function treeKeyAction(
     case "End":
       return select(rows[rows.length - 1]);
     case "ArrowRight":
-      if (row?.expanded === false) {
+      if (row?.folded) {
         return toggle;
       }
-      return row?.expanded ? select(rows[index + 1]) : null;
+      return next?.parentId === selectedId ? select(next) : null;
     case "ArrowLeft":
-      if (row?.expanded) {
+      if (row?.folded === false) {
         return toggle;
       }
       return select(rows.find((parent) => parent.id === row?.parentId));

@@ -2,6 +2,7 @@ import {
   useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
   type KeyboardEvent,
   type LiHTMLAttributes,
@@ -11,7 +12,7 @@ import {
 import type { Worker } from "../../api/types";
 import { useApp } from "../../app/AppContext";
 import { isRunLive, type RunProjection } from "../../app/runState";
-import { alertClass, focusRing } from "../chat/ui";
+import { alertClass, choiceClass, focusRing } from "../chat/ui";
 import { RUN_STATE_LABELS } from "../projects/projects";
 import { ProviderMarker } from "../providers/ProviderMarker";
 import {
@@ -20,9 +21,10 @@ import {
   consoleLabel,
   type ConsoleNode,
 } from "./consoles";
-import { runTree, type RunTreeNode } from "./tree";
-import { WorkerView } from "./WorkerView";
+import { finishedConsoles, isShown, runTree, type RunTreeNode } from "./tree";
+import { WorkerTranscript, WorkerView } from "./WorkerView";
 import {
+  focusTarget,
   formatClock,
   isWorkerLive,
   modelLine,
@@ -49,13 +51,19 @@ type ItemAttributes = LiHTMLAttributes<HTMLLIElement> & {
   "data-node-id": string;
 };
 
+type Filter = "completed" | "transcript";
+
+type Filters = Record<Filter, ReadonlySet<string>>;
+
 interface TreeContext {
   rows: ReadonlyMap<string, TreeRow>;
   focusedId: string;
   now: number;
   transcript: RunProjection["transcript"];
+  filters: Filters;
   providerColor(providerId: string): string | undefined;
   onAction(action: TreeAction): void;
+  onFilter(filter: Filter, id: string): void;
 }
 
 function useNow(ticking: boolean): number {
@@ -83,24 +91,52 @@ interface RunTreeProps {
   visible: boolean;
 }
 
+function focusNode(tree: HTMLElement | null, id: string) {
+  tree
+    ?.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(id)}"]`)
+    ?.focus();
+}
+
 export function RunTree({ projection, visible }: RunTreeProps) {
   const { providers } = useApp();
+  const treeRef = useRef<HTMLUListElement>(null);
   const root = useMemo(() => runTree(projection), [projection]);
   const [focusedId, setFocusedId] = useState(root.id);
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
+  const [filters, setFilters] = useState<Filters>({
+    completed: new Set(),
+    transcript: new Set(),
+  });
   const now = useNow(
     visible &&
       (isRunLive(projection.run.state) ||
         projection.workers.some((worker) => isWorkerLive(worker.state))),
   );
-  const rows = useMemo(() => visibleRows([root], collapsed), [root, collapsed]);
-  const current = rows.some((row) => row.id === focusedId)
-    ? focusedId
-    : root.id;
+  const allRows = useMemo(
+    () => visibleRows<RunTreeNode>([root], new Set()),
+    [root],
+  );
+  const rows = useMemo(
+    () =>
+      visibleRows<RunTreeNode>([root], folded, (node) =>
+        isShown(node, filters.completed),
+      ),
+    [root, folded, filters.completed],
+  );
+  const current = focusTarget(rows, allRows, focusedId);
+  useEffect(() => {
+    if (current === focusedId) {
+      return;
+    }
+    setFocusedId(current);
+    if (document.activeElement === document.body) {
+      focusNode(treeRef.current, current);
+    }
+  }, [current, focusedId]);
   const onAction = (action: TreeAction) =>
     action.type === "select"
       ? setFocusedId(action.id)
-      : setCollapsed((ids) => toggled(ids, action.id));
+      : setFolded((ids) => toggled(ids, action.id));
   const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
     if (!(event.target as HTMLElement).matches('[role="treeitem"]')) {
       return;
@@ -112,9 +148,7 @@ export function RunTree({ projection, visible }: RunTreeProps) {
     event.preventDefault();
     onAction(action);
     if (action.type === "select") {
-      event.currentTarget
-        .querySelector<HTMLElement>(`[data-node-id="${CSS.escape(action.id)}"]`)
-        ?.focus();
+      focusNode(event.currentTarget, action.id);
     }
   };
   const tree: TreeContext = {
@@ -122,14 +156,21 @@ export function RunTree({ projection, visible }: RunTreeProps) {
     focusedId: current,
     now,
     transcript: projection.transcript,
+    filters,
     providerColor: (providerId) =>
       providers?.providers.find((provider) => provider.id === providerId)
         ?.color,
     onAction,
+    onFilter: (filter, id) =>
+      setFilters((previous) => ({
+        ...previous,
+        [filter]: toggled(previous[filter], id),
+      })),
   };
 
   return (
     <ul
+      ref={treeRef}
       role="tree"
       aria-label="Árbol de subagentes"
       onKeyDown={onKeyDown}
@@ -187,34 +228,37 @@ interface BranchProps {
   itemProps: ItemAttributes;
 }
 
+const childGrid =
+  "grid grid-cols-[repeat(auto-fill,minmax(min(100%,22rem),1fr))] gap-6";
+
 function BranchItem({ node, row, tree, itemProps }: BranchProps) {
   const headerId = useId();
   const focused = node.id === tree.focusedId;
-  const consoles = node.children.filter((child) => child.kind === "console");
+  const consoles = node.children.filter(
+    (child) => child.kind === "console" && tree.rows.has(child.id),
+  );
   const agents = node.children.filter((child) => child.kind !== "console");
-  const expanded = row.expanded === true;
+  const isFolded = row.folded === true;
 
   return (
     <li
       {...itemProps}
       aria-labelledby={headerId}
-      aria-expanded={row.expanded ?? undefined}
-      className={`flex flex-col gap-6 ${node.kind === "agent" ? "flex-1 basis-0" : ""} ${headerFocusRing}`}
+      className={`flex min-w-0 flex-col gap-6 ${headerFocusRing}`}
     >
-      <div className="flex min-w-96 flex-col gap-4 contain-inline-size">
+      <div
+        className={`flex flex-col gap-3 ${node.kind === "root" ? "max-w-3xl" : ""}`}
+      >
         <header
           id={headerId}
-          className={`flex cursor-pointer gap-2 py-3 pr-4 pl-2 ${nodeRow(focused)}`}
+          className={`flex cursor-pointer gap-2 py-2 pr-4 pl-2 ${nodeRow(focused)}`}
         >
           <span
             aria-hidden="true"
             className="w-4 shrink-0 text-center text-muted"
-            onClick={() =>
-              row.expanded !== null &&
-              tree.onAction({ type: "toggle", id: node.id })
-            }
+            onClick={() => tree.onAction({ type: "toggle", id: node.id })}
           >
-            {row.expanded === null ? "" : expanded ? "▾" : "▸"}
+            {isFolded ? "▸" : "▾"}
           </span>
           {node.kind === "root" ? (
             <NodeSummary
@@ -233,29 +277,100 @@ function BranchItem({ node, row, tree, itemProps }: BranchProps) {
               tree={tree}
             />
           )}
+          {isFolded && <span className="sr-only"> · contenido plegado</span>}
         </header>
-        {node.kind === "agent" && (
-          <WorkerView worker={node.worker} transcript={tree.transcript} />
-        )}
-        {node.kind === "root" && node.children.length === 0 && (
-          <p className="text-muted">Aún no hay subagentes en esta ejecución.</p>
-        )}
-        {expanded && consoles.length > 0 && (
-          <Group className="flex flex-col gap-3">
-            {consoles.map((child) => (
-              <TreeNodeItem key={child.id} node={child} tree={tree} />
-            ))}
-          </Group>
+        {!isFolded && (
+          <>
+            {node.kind === "agent" && <WorkerView worker={node.worker} />}
+            {node.kind === "root" && node.children.length === 0 && (
+              <p className="text-muted">
+                Aún no hay subagentes en esta ejecución.
+              </p>
+            )}
+            <NodeFilters node={node} tree={tree} />
+            {node.kind === "agent" && tree.filters.transcript.has(node.id) && (
+              <WorkerTranscript
+                worker={node.worker}
+                transcript={tree.transcript}
+              />
+            )}
+            {consoles.length > 0 && (
+              <Group className="flex flex-col gap-3">
+                {consoles.map((child) => (
+                  <TreeNodeItem key={child.id} node={child} tree={tree} />
+                ))}
+              </Group>
+            )}
+          </>
         )}
       </div>
-      {expanded && agents.length > 0 && (
-        <Group className="flex items-start gap-6">
+      {agents.length > 0 && (
+        <Group
+          className={`${childGrid} ${node.kind === "agent" ? "pl-6" : ""}`}
+        >
           {agents.map((child) => (
             <TreeNodeItem key={child.id} node={child} tree={tree} />
           ))}
         </Group>
       )}
     </li>
+  );
+}
+
+function NodeFilters({
+  node,
+  tree,
+}: {
+  node: BranchProps["node"];
+  tree: TreeContext;
+}) {
+  const finished = finishedConsoles(node);
+  if (finished === 0 && node.kind === "root") {
+    return null;
+  }
+  return (
+    <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+      {finished > 0 && (
+        <FilterChoice
+          label={`Mostrar completadas (${finished})`}
+          filter="completed"
+          id={node.id}
+          tree={tree}
+        />
+      )}
+      {node.kind === "agent" && (
+        <FilterChoice
+          label="Mostrar conversación"
+          filter="transcript"
+          id={node.id}
+          tree={tree}
+        />
+      )}
+    </div>
+  );
+}
+
+function FilterChoice({
+  label,
+  filter,
+  id,
+  tree,
+}: {
+  label: string;
+  filter: Filter;
+  id: string;
+  tree: TreeContext;
+}) {
+  return (
+    <label className="flex items-center gap-2">
+      <input
+        type="checkbox"
+        className={choiceClass}
+        checked={tree.filters[filter].has(id)}
+        onChange={() => tree.onFilter(filter, id)}
+      />
+      {label}
+    </label>
   );
 }
 

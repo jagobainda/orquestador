@@ -6,7 +6,7 @@ import {
   type WorkerNode,
 } from "../../app/runState";
 import { ORCHESTRATOR_AGENT_ID } from "../chat/conversation";
-import { consoleNodes, type ConsoleNode } from "./consoles";
+import { consoleNodes, isConsoleLive, type ConsoleNode } from "./consoles";
 import { compareStart, isWorkerLive } from "./workers";
 
 export type RunTreeNode =
@@ -68,4 +68,21 @@ export function runTree({ run, workers, transcript }: RunProjection): RootNode {
     worker: orchestrator?.worker ?? null,
     children: branches(ORCHESTRATOR_AGENT_ID, agents),
   };
+}
+
+export function isShown(
+  node: RunTreeNode,
+  showsCompleted: ReadonlySet<string>,
+): boolean {
+  return (
+    node.kind !== "console" ||
+    isConsoleLive(node.console) ||
+    showsCompleted.has(node.console.agentId)
+  );
+}
+
+export function finishedConsoles(node: RunTreeNode): number {
+  return node.children.filter(
+    (child) => child.kind === "console" && !isConsoleLive(child.console),
+  ).length;
 }

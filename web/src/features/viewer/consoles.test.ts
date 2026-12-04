@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import type { ConsoleCall, Event, EventBody } from "../../api/types";
-import { consoleDuration, consoleLabel, consoleNodes } from "./consoles";
+import {
+  consoleDuration,
+  consoleLabel,
+  consoleNodes,
+  isConsoleLive,
+} from "./consoles";
 
 const START = "2026-12-02T18:00:00Z";
 
@@ -85,6 +90,7 @@ describe("consoleNodes", () => {
       ["failed", 2000],
     ]);
     expect(nodes?.map(consoleLabel)).toEqual(["Pruebas", "npm run lint"]);
+    expect(nodes?.map(isConsoleLive)).toEqual([false, false]);
   });
 
   it("keeps background commands open until console_ended", () => {
@@ -127,6 +133,7 @@ describe("consoleNodes", () => {
     const [node] = nodes.get("task:a") ?? [];
     expect(live.state).toBe("running");
     expect(node.state).toBe("unknown");
+    expect([isConsoleLive(live), isConsoleLive(node)]).toEqual([true, false]);
     expect(consoleDuration(node, Date.now())).toBeNull();
   });
 

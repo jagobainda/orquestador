@@ -6,11 +6,14 @@ import { AppContext } from "../../app/AppContext";
 import { appContextStub } from "../../app/appContextStub";
 import type { RunProjection } from "../../app/runState";
 import { RunTree } from "./RunTree";
-import { WorkerView } from "./WorkerView";
+import { WorkerTranscript, WorkerView } from "./WorkerView";
 
 const RUN_ID = "11111111-1111-4111-8111-111111111111";
 
-const INPUT_CONTROLS = /<(textarea|input|button|select|form)\b|contenteditable/;
+const INPUT_CONTROLS = /<(textarea|button|select|form)\b|contenteditable/;
+
+const inputTypes = (html: string) =>
+  [...html.matchAll(/<input\b[^>]*type="(\w+)"/g)].map(([, type]) => type);
 
 const worker = (
   id: string,
@@ -112,15 +115,16 @@ const transcript = [
   }),
 ];
 
-const consoleCall = event("c1", "task:a", {
-  kind: "tool_use",
-  content: {
-    callId: "call_2",
-    name: "Bash",
-    inputSummary: "npm test",
-    console: { command: "npm test", description: "Pruebas", background: false },
-  },
-});
+const consoleCall = (agentId: string, callId: string, description: string) =>
+  event(`c-${callId}`, agentId, {
+    kind: "tool_use",
+    content: {
+      callId,
+      name: "Bash",
+      inputSummary: "npm test",
+      console: { command: "npm test", description, background: false },
+    },
+  });
 
 const renderTree = (
   projectionWorkers: Worker[],
@@ -162,30 +166,65 @@ describe("RunTree", () => {
       /data-node-id="root" aria-level="1"[^>]*aria-selected="true"/,
     );
     expect(html).toMatch(/aria-level="3"/);
-    expect(html.match(/aria-expanded="true"/g)).toHaveLength(2);
+    expect(html).not.toContain("aria-expanded");
+    expect(html.match(/▾/g)).toHaveLength(3);
+    expect(html).not.toContain("contenido plegado");
     expect(html).toContain("Orquestador");
     expect(html).toContain("En curso");
     expect(html).toContain("Exploración");
     expect(html).toContain("example · model-1 · high");
     expect(html).toContain("Fallido");
     expect(html).toContain("03:05");
-    expect(html).toContain("Transcripción: Exploración");
-    expect(html).toContain("Transcripción: Implementación");
-    expect(html).toContain("Reviso <em>datos</em>");
     expect(html).not.toContain("raíz");
+  });
+
+  it("lays subagents out in a wrapping grid indented under their parent", () => {
+    const html = renderTree(workers);
+    const grids = [...html.matchAll(/<ul role="group" class="([^"]*)"/g)].map(
+      ([, className]) => className,
+    );
+    expect(grids).toHaveLength(2);
+    grids.forEach((className) =>
+      expect(className).toContain(
+        "grid-cols-[repeat(auto-fill,minmax(min(100%,22rem),1fr))]",
+      ),
+    );
+    expect(grids[0]).not.toContain("pl-6");
+    expect(grids[1]).toContain("pl-6");
+  });
+
+  it("hides transcripts behind an unchecked filter on every subagent", () => {
+    const html = renderTree(workers);
+    expect(html.match(/Mostrar conversación/g)).toHaveLength(2);
+    expect(html).not.toContain('role="log"');
+    expect(html).not.toContain("Reviso <em>datos</em>");
+    expect(html).not.toContain("checked");
+    expect(inputTypes(html)).toEqual(["checkbox", "checkbox"]);
     expect(html).not.toMatch(INPUT_CONTROLS);
   });
 
-  it("shows console actions as branches of their agent, unknown once it ended", () => {
-    const html = renderTree(workers, [], [consoleCall]);
+  it("shows only running consoles and counts the finished ones per card", () => {
+    const html = renderTree(
+      workers,
+      [],
+      [
+        consoleCall("root", "call_2", "Pruebas"),
+        consoleCall("task:a", "call_3", "Compilación"),
+      ],
+    );
     expect(html.match(/role="treeitem"/g)).toHaveLength(4);
     expect(html).toMatch(
-      /data-node-id="task:a call_2" aria-level="3" aria-posinset="1" aria-setsize="1"[^>]*>.*Consola.*Pruebas.*Desconocido/,
+      /data-node-id="root call_2" aria-level="2" aria-posinset="1" aria-setsize="1"[^>]*>.*Consola.*Pruebas.*En curso/,
+    );
+    expect(html).toContain('title="npm test"');
+    expect(html).not.toContain("Compilación");
+    expect(html.match(/Mostrar completadas \(1\)/g)).toHaveLength(1);
+    expect(html).toMatch(
+      /data-node-id="task:a"[^>]*>.*Mostrar completadas \(1\).*data-node-id="launch:b"/,
     );
     expect(html).toMatch(
       /data-node-id="launch:b" aria-level="3" aria-posinset="1" aria-setsize="1"/,
     );
-    expect(html).toContain('title="npm test"');
   });
 
   it("marks each worker with the color of its known provider", () => {
@@ -215,16 +254,55 @@ describe("RunTree", () => {
 });
 
 describe("WorkerView", () => {
+  const html = renderToStaticMarkup(<WorkerView worker={explorer} />);
+
+  it("renders compact worker facts with the full text kept accessible", () => {
+    expect(html).toContain("exploración");
+    expect(html).toContain(
+      '<span title="Calidad demostrada" class="block truncate">Calidad demostrada</span>',
+    );
+    expect(html).toContain(
+      '<span title="src/example.rs" class="block truncate font-mono">src/example.rs</span>',
+    );
+    expect(html).toMatch(/<details[^>]*><summary[^>]*>Informe<\/summary>/);
+    expect(html).not.toContain("<details open");
+    expect(html).toContain("Informe <strong>final</strong>");
+    expect(html).not.toContain('role="log"');
+  });
+
+  it("joins several assigned files on one truncated line", () => {
+    expect(
+      renderToStaticMarkup(
+        <WorkerView
+          worker={{ ...explorer, assignedFiles: ["a.rs", "b.rs"] }}
+        />,
+      ),
+    ).toContain(
+      'title="a.rs\nb.rs" class="block truncate font-mono">a.rs, b.rs</span>',
+    );
+  });
+
+  it("renders nothing for a worker without facts or report", () => {
+    expect(
+      renderToStaticMarkup(<WorkerView worker={worker("task:x", "root")} />),
+    ).toBe("");
+  });
+
+  it("offers no input controls for the worker", () => {
+    expect(html).not.toMatch(INPUT_CONTROLS);
+    expect(html).not.toContain("<input");
+  });
+});
+
+describe("WorkerTranscript", () => {
   const html = renderToStaticMarkup(
-    <WorkerView worker={explorer} transcript={transcript} />,
+    <WorkerTranscript worker={explorer} transcript={transcript} />,
   );
 
-  it("renders the worker facts and its read-only transcript", () => {
+  it("renders the read-only transcript of the worker", () => {
     expect(html).toContain('role="log"');
     expect(html).toContain("Transcripción: Exploración");
-    expect(html).toContain("Calidad demostrada");
-    expect(html).toContain("src/example.rs");
-    expect(html).toContain("Informe <strong>final</strong>");
+    expect(html).toContain("max-h-96");
     expect(html).toContain("Reviso <em>datos</em>");
     expect(html).toContain('aria-busy="true"');
     expect(html).toContain("escribiendo…");
@@ -244,5 +322,6 @@ describe("WorkerView", () => {
 
   it("offers no input controls for the worker", () => {
     expect(html).not.toMatch(INPUT_CONTROLS);
+    expect(html).not.toContain("<input");
   });
 });
