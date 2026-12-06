@@ -2725,7 +2725,7 @@ dependencies = [
 
 [[package]]
 name = "orq-cli"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "clap",
  "orq-core",
@@ -2738,7 +2738,7 @@ dependencies = [
 
 [[package]]
 name = "orq-core"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "chrono",
  "glob",
@@ -2751,7 +2751,7 @@ dependencies = [
 
 [[package]]
 name = "orq-engine"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "chrono",
  "dirs 7.0.0",
@@ -2776,7 +2776,7 @@ dependencies = [
 
 [[package]]
 name = "orq-server"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "axum",
  "chrono",
@@ -2798,7 +2798,7 @@ dependencies = [
 
 [[package]]
 name = "orquestador-desktop"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "orq-server",
  "tauri",
