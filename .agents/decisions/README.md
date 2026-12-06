@@ -40,3 +40,4 @@ Each ADR records one non-obvious decision. Add the next number and a row here wh
 | [0034](0034-selectable-orchestrator-model.md) | Selectable orchestrator model |
 | [0035](0035-hosted-run-pause.md) | Hosted run pause |
 | [0036](0036-native-subagent-task-id.md) | Native subagent task ID |
+| [0037](0037-medium-criticality-exploration.md) | Medium criticality exploration |

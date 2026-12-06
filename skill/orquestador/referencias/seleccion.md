@@ -75,7 +75,7 @@ Sin muestras, todos son clase 1: se elige la gama más alta disponible y se dese
 
 ## Exploración controlada
 
-Solo si está habilitada, la tarea es de una criticidad listada en `exploracion.criticidades` (por defecto solo baja), es verificable y reversible, no viene de un fallo y la fracción de exploraciones de la ejecución no supera `fraccion_max` contando esta. Se elige el candidato de clase 1 con menos evidencia, cuota normal y fuera del conjunto equivalente. `--sin-exploracion` la desactiva; nunca es obligatoria.
+Solo si está habilitada, la tarea es de una criticidad listada en `exploracion.criticidades` (por defecto baja y media), es verificable y reversible, no viene de un fallo y la fracción de exploraciones de la ejecución no supera `fraccion_max` contando esta. Se elige el candidato de clase 1 con menos evidencia, cuota normal y fuera del conjunto equivalente. `--sin-exploracion` la desactiva; nunca es obligatoria.
 
 Comparar dos agentes sobre la misma tarea es una decisión explícita del orquestador, no automática: solo con cuota holgada, en worktrees o copias aisladas, sin que ambos escriban los mismos archivos, y registrando cada ejecución como asignación propia. Lo integrado es la versión elegida tras revisarlas.
 

@@ -40,7 +40,7 @@
   },
   "exploracion": {
     "habilitada": true,
-    "criticidades": ["baja"],
+    "criticidades": ["baja", "media"],
     "fraccion_max": 0.2,
     "requiere_verificable": true,
     "requiere_reversible": true
