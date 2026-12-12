@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 use uuid::Uuid;
 
-use super::{HISTORY, NAMES, PortableError, Sha, database, invalid, paths, sha256, targets};
+use super::{HISTORY, NAMES, PortableError, database, invalid, paths, sha256, targets};
 use crate::store::config::write_atomic;
 use crate::store::paths::{DataFiles, DataRoot, ExclusiveLock, SharedLock};
 
@@ -32,7 +32,30 @@ pub fn replace(
     sources: &DataFiles,
 ) -> Result<PathBuf, PortableError> {
     recover(lock, root)?;
-    replace_files(root, sources, None)
+    fs::create_dir_all(root.path())?;
+    let staged = paths(sources)
+        .into_iter()
+        .map(|source| copy_beside(source, root.path()))
+        .collect::<io::Result<Vec<_>>>()?;
+    let name = format!(
+        "{}-{}",
+        Utc::now().format("%Y%m%dT%H%M%SZ"),
+        Uuid::new_v4().simple()
+    );
+    let generation = root.backups().join(&name);
+    backup(root, &generation)?;
+    let intent_path = root.backups().join(INTENT);
+    write_atomic(
+        &intent_path,
+        &serde_json::to_vec(&Intent { generation: name }).expect("intent serializes"),
+    )?;
+    if let Err(error) = swap(staged, &targets(root)) {
+        restore(root, &generation)?;
+        fs::remove_file(&intent_path)?;
+        return Err(error.into());
+    }
+    fs::remove_file(&intent_path)?;
+    Ok(generation)
 }
 
 pub fn lock_shared(root: &DataRoot) -> io::Result<SharedLock> {
@@ -60,43 +83,6 @@ pub fn recover(_lock: &ExclusiveLock, root: &DataRoot) -> Result<bool, PortableE
     restore(root, &root.backups().join(&intent.generation))?;
     fs::remove_file(intent_path)?;
     Ok(true)
-}
-
-pub(super) fn replace_files(
-    root: &DataRoot,
-    sources: &DataFiles,
-    expected: Option<&[Sha; 3]>,
-) -> Result<PathBuf, PortableError> {
-    fs::create_dir_all(root.path())?;
-    let mut staged = Vec::with_capacity(NAMES.len());
-    for (index, source) in paths(sources).into_iter().enumerate() {
-        let copy = copy_beside(source, root.path())?;
-        if let Some(digests) = expected
-            && sha256(copy.path())? != digests[index]
-        {
-            return Err(PortableError::Stale);
-        }
-        staged.push(copy);
-    }
-    let name = format!(
-        "{}-{}",
-        Utc::now().format("%Y%m%dT%H%M%SZ"),
-        Uuid::new_v4().simple()
-    );
-    let generation = root.backups().join(&name);
-    backup(root, &generation)?;
-    let intent_path = root.backups().join(INTENT);
-    write_atomic(
-        &intent_path,
-        &serde_json::to_vec(&Intent { generation: name }).expect("intent serializes"),
-    )?;
-    if let Err(error) = swap(staged, &targets(root)) {
-        restore(root, &generation)?;
-        fs::remove_file(&intent_path)?;
-        return Err(error.into());
-    }
-    fs::remove_file(&intent_path)?;
-    Ok(generation)
 }
 
 fn backup(root: &DataRoot, dir: &Path) -> Result<(), PortableError> {

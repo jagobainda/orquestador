@@ -1,24 +1,15 @@
-mod malicious;
 mod recovery;
-mod roundtrip;
 
 use std::fs;
-use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 
-use orq_engine::providers::REGISTRY;
 use orq_engine::store::config::{DEFAULT_POLICY, DEFAULT_PROVIDERS};
 use orq_engine::store::legacy::History;
-use orq_engine::store::paths::{DataRoot, PathEnv};
-use orq_engine::store::portable::{
-    PortableError, StagedImport, commit_import, export, stage_import,
-};
+use orq_engine::store::paths::{DataFiles, DataRoot, PathEnv};
+use orq_engine::store::portable::{PortableError, replace};
 use rusqlite::types::Value;
 use rusqlite::{Connection, OpenFlags};
-use serde_json::Value as Json;
 use tempfile::TempDir;
-use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 const TABLES: [&str; 6] = [
     "ejecuciones",
@@ -31,26 +22,21 @@ const TABLES: [&str; 6] = [
 const PROVIDERS: &str = "proveedores.json";
 const POLICY: &str = "politica.json";
 const HISTORY: &str = "historico.sqlite3";
-const MANIFEST: &str = "manifest.json";
 
 struct Fixture {
-    dir: TempDir,
+    _dir: TempDir,
     root: DataRoot,
 }
 
 impl Fixture {
-    fn empty() -> Self {
+    fn seeded(label: &str, runs: usize) -> Self {
         let dir = TempDir::new().unwrap();
         let root = DataRoot::resolve(&PathEnv {
             data_dir: Some(dir.path().join("datos").into()),
             ..PathEnv::default()
         })
         .unwrap();
-        Self { dir, root }
-    }
-
-    fn seeded(label: &str, runs: usize) -> Self {
-        let fixture = Self::empty();
+        let fixture = Self { _dir: dir, root };
         fixture.write_config(DEFAULT_PROVIDERS, DEFAULT_POLICY);
         seed(&fixture.root.history(), label, runs);
         fixture
@@ -62,28 +48,17 @@ impl Fixture {
         fs::write(self.root.policy(), policy).unwrap();
     }
 
-    fn scratch(&self) -> PathBuf {
-        self.dir.path().join("trabajo")
+    fn files(&self) -> DataFiles {
+        DataFiles {
+            providers: self.root.providers(),
+            policy: self.root.policy(),
+            history: self.root.history(),
+        }
     }
 
-    fn export(&self) -> Result<Vec<u8>, PortableError> {
+    fn replace_with(&self, source: &Fixture) -> Result<PathBuf, PortableError> {
         let lock = self.root.lock_exclusive().unwrap();
-        export(&lock, &self.root, &REGISTRY.validation())
-    }
-
-    fn stage(&self, archive: &[u8]) -> Result<StagedImport, PortableError> {
-        let lock = self.root.lock_shared().unwrap();
-        stage_import(&lock, &self.root, archive, &REGISTRY.validation())
-    }
-
-    fn commit(&self, staged: StagedImport) -> Result<PathBuf, PortableError> {
-        let lock = self.root.lock_exclusive().unwrap();
-        commit_import(&lock, &self.root, staged)
-    }
-
-    fn import(&self, archive: &[u8]) -> Result<PathBuf, PortableError> {
-        let staged = self.stage(archive)?;
-        self.commit(staged)
+        replace(&lock, &self.root, &source.files())
     }
 
     fn content(&self) -> Content {
@@ -161,73 +136,6 @@ fn dump(path: &Path) -> Vec<Vec<Vec<Value>>> {
                 .unwrap()
         })
         .collect()
-}
-
-fn user_version(path: &Path) -> i64 {
-    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .unwrap()
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .unwrap()
-}
-
-fn entries(archive: &[u8]) -> Vec<(String, Vec<u8>)> {
-    let mut zip = ZipArchive::new(Cursor::new(archive)).unwrap();
-    (0..zip.len())
-        .map(|index| {
-            let mut entry = zip.by_index(index).unwrap();
-            let mut bytes = Vec::new();
-            entry.read_to_end(&mut bytes).unwrap();
-            (entry.name().unwrap().into_owned(), bytes)
-        })
-        .collect()
-}
-
-fn entry(archive: &[u8], name: &str) -> Vec<u8> {
-    entries(archive)
-        .into_iter()
-        .find(|(entry, _)| entry == name)
-        .unwrap()
-        .1
-}
-
-fn build(entries: &[(&str, &[u8])], method: CompressionMethod) -> Vec<u8> {
-    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-    let options = SimpleFileOptions::default().compression_method(method);
-    for (name, bytes) in entries {
-        zip.start_file(*name, options).unwrap();
-        zip.write_all(bytes).unwrap();
-    }
-    zip.finish().unwrap().into_inner()
-}
-
-fn rebuild(archive: &[u8], change: impl FnOnce(&mut Vec<(String, Vec<u8>)>)) -> Vec<u8> {
-    let mut list = entries(archive);
-    change(&mut list);
-    let borrowed: Vec<(&str, &[u8])> = list
-        .iter()
-        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
-        .collect();
-    build(&borrowed, CompressionMethod::Deflated)
-}
-
-fn replace_entry(archive: &[u8], name: &str, bytes: Vec<u8>) -> Vec<u8> {
-    rebuild(archive, |list| {
-        list.iter_mut().find(|(entry, _)| entry == name).unwrap().1 = bytes;
-    })
-}
-
-fn manifest(archive: &[u8]) -> Json {
-    serde_json::from_slice(&entry(archive, MANIFEST)).unwrap()
-}
-
-fn database_bytes(dir: &Path, version: i64, setup: &str) -> Vec<u8> {
-    fs::create_dir_all(dir).unwrap();
-    let path = dir.join(format!("v{version}-{}.sqlite3", setup.len()));
-    let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(setup).unwrap();
-    conn.pragma_update(None, "user_version", version).unwrap();
-    drop(conn);
-    fs::read(path).unwrap()
 }
 
 fn invalid(result: Result<impl std::fmt::Debug, PortableError>) -> String {

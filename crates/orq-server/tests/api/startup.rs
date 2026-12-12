@@ -19,7 +19,8 @@ use crate::{App, WAIT, data_dir, options};
 const BINARY: &str = env!("CARGO_BIN_EXE_orq-server");
 const PORT_ENV: &str = "ORQ_PORT";
 const DEFAULT_PORT: u16 = 4317;
-const LOCKED: &str = "Ya hay un servidor de Orquestador Desktop usando esta carpeta de datos. Para trabajar en varios proyectos a la vez, usa la instancia abierta.";
+const LOCKED: &str =
+    "Otra instancia de Orquestador Desktop ya usa esta carpeta de datos. Usa la instancia abierta.";
 
 struct Launched {
     child: Child,
@@ -204,10 +205,7 @@ async fn default_configuration_is_installed_without_overwriting() {
     assert_ne!(edited, DEFAULT_PROVIDERS);
     let dir = app.close();
     fs::write(data.join("proveedores.json"), &edited).unwrap();
-    let reopened = App::open(dir, None)
-        .await
-        .map_err(|(_, error)| error)
-        .unwrap();
+    let reopened = App::open(dir).await.map_err(|(_, error)| error).unwrap();
     assert_eq!(
         fs::read_to_string(data.join("proveedores.json")).unwrap(),
         edited
@@ -221,7 +219,7 @@ async fn default_configuration_is_installed_without_overwriting() {
     let partial_data = data_dir(partial.path());
     fs::create_dir_all(&partial_data).unwrap();
     fs::write(partial_data.join("politica.json"), "{\"propia\": true}").unwrap();
-    let _partial = App::open(partial, None)
+    let _partial = App::open(partial)
         .await
         .map_err(|(_, error)| error)
         .unwrap();
@@ -235,7 +233,7 @@ async fn default_configuration_is_installed_without_overwriting() {
 #[tokio::test(flavor = "multi_thread")]
 async fn one_server_owns_a_data_root_at_a_time() {
     let app = App::new().await;
-    let second = bind(options(app.dir.path(), None)).await;
+    let second = bind(options(app.dir.path())).await;
     assert!(matches!(second, Err(StartError::Locked)));
 
     let occupied = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -243,14 +241,14 @@ async fn one_server_owns_a_data_root_at_a_time() {
     let other = tempfile::tempdir().unwrap();
     let busy = bind(ServerOptions {
         port,
-        ..options(other.path(), None)
+        ..options(other.path())
     })
     .await;
     assert!(matches!(busy, Err(StartError::Port(refused)) if refused == port));
     let fallback = bind(ServerOptions {
         port,
         fall_back_to_free_port: true,
-        ..options(other.path(), None)
+        ..options(other.path())
     })
     .await
     .unwrap();
@@ -267,7 +265,7 @@ async fn one_server_owns_a_data_root_at_a_time() {
         (&bound, Some(&original), StatusCode::FORBIDDEN),
         (&bound, Some(&bound), StatusCode::UNAUTHORIZED),
     ] {
-        let mut request = Request::get("/api/v1/active-runs").header(HOST, host);
+        let mut request = Request::get("/api/v1/providers").header(HOST, host);
         if let Some(origin) = origin {
             request = request.header(ORIGIN, format!("http://{origin}"));
         }
@@ -279,9 +277,9 @@ async fn one_server_owns_a_data_root_at_a_time() {
         assert_eq!(response.status(), status, "{host} {origin:?}");
     }
     drop(fallback);
-    let freed = App::open(other, None).await;
+    let freed = App::open(other).await;
     assert!(freed.is_ok());
 
     let dir = app.close();
-    assert!(App::open(dir, None).await.is_ok());
+    assert!(App::open(dir).await.is_ok());
 }

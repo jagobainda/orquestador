@@ -6,8 +6,7 @@ use std::time::{Duration, Instant};
 use orq_engine::providers::{
     AdapterError, CommandRequest, CommandRunner, ProcessSession, SessionRequest,
 };
-use orq_engine::supervisor::process::{CAPTURE_LIMIT, SystemCommands, pid_is_alive, spawn_piped};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use orq_engine::supervisor::process::{CAPTURE_LIMIT, SystemCommands, pid_is_alive};
 
 use super::{STARTUP_TIMEOUT, assert_gone, fixture, wait_pid};
 
@@ -54,43 +53,6 @@ fn lines_before(session: &mut dyn ProcessSession, expected: &str) -> Vec<String>
 
 fn tree_pids(root: &Path) -> [u32; 3] {
     ["tree.pid", "branch.pid", "leaf.pid"].map(|name| wait_pid(&root.join(name)))
-}
-
-#[tokio::test]
-async fn spawn_piped_keeps_separate_pipes_and_exit_status() {
-    let data = tempfile::tempdir().unwrap();
-    let mut spec = fixture::spec(data.path(), "echo");
-    spec.env_remove.push("PATH".into());
-    spec.env_set.extend([
-        ("ORQ_A6_REMOVE".into(), "temporary value".into()),
-        ("ORQ_A6_EXIT".into(), "7".into()),
-    ]);
-    let mut child = spawn_piped(&spec).unwrap();
-    let pid = child.id().unwrap();
-    let mut stdin = child.stdin().take().unwrap();
-    let mut stdout = child.stdout().take().unwrap();
-    let mut stderr = child.stderr().take().unwrap();
-    let mut output = Vec::new();
-    let mut diagnostics = String::new();
-    let input = "ñandú — 漢字".as_bytes();
-    let (status, _, _, ()) = tokio::time::timeout(STARTUP_TIMEOUT, async {
-        tokio::try_join!(
-            child.wait(),
-            stdout.read_to_end(&mut output),
-            stderr.read_to_string(&mut diagnostics),
-            async move {
-                stdin.write_all(input).await?;
-                stdin.flush().await
-            },
-        )
-    })
-    .await
-    .unwrap()
-    .unwrap();
-    assert_eq!(status.code(), Some(7));
-    assert!(output.ends_with(input));
-    assert!(diagnostics.contains("diagnóstico"));
-    assert_gone(&[pid]);
 }
 
 #[test]

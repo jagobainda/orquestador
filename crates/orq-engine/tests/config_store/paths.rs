@@ -29,14 +29,11 @@ fn data_root_defaults_to_local_app_folder_and_names_contract_paths() {
     assert_eq!(root.providers(), base.join("proveedores.json"));
     assert_eq!(root.policy(), base.join("politica.json"));
     assert_eq!(root.history(), base.join("historico.sqlite3"));
-    assert_eq!(root.app_db(), base.join("app.sqlite3"));
     assert_eq!(root.capacity(), base.join("capacity.json"));
     assert_eq!(root.resources(), base.join("resources"));
     assert_eq!(root.backups(), base.join("backups"));
     assert_eq!(root.data_lock(), base.join("data.lock"));
     assert_eq!(root.server_lock(), base.join("server.lock"));
-    let run = uuid::Uuid::nil();
-    assert_eq!(root.run_dir(run), base.join("runs").join(run.to_string()));
     assert!(!base.exists());
 }
 

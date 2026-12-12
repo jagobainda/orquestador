@@ -1,6 +1,5 @@
 pub mod config;
 pub mod event;
-pub mod interaction;
 pub mod plan;
 pub mod projection;
 pub mod provider;

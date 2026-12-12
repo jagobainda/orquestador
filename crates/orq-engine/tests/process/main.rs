@@ -8,8 +8,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use orq_engine::supervisor::process::{
-    CommandSpec, FileProcess, StopReason, pid_is_alive, resolve_claude_executable,
-    resolve_executable, spawn_files, validate_argv,
+    CommandSpec, FileProcess, StopReason, pid_is_alive, resolve_executable, spawn_files,
+    validate_argv,
 };
 
 mod fixture;
@@ -106,7 +106,6 @@ fn resolves_real_claude_and_preserves_utf8_arguments_through_known_shims() {
     fs::copy(env::current_exe().unwrap(), &real_claude).unwrap();
     fs::copy(env::current_exe().unwrap(), root.join("node.exe")).unwrap();
     assert_eq!(resolve_executable(&claude).unwrap(), claude);
-    assert_eq!(resolve_claude_executable(&claude).unwrap(), real_claude);
 
     for (shim, first_arg) in [
         (claude, "--exact".to_owned()),

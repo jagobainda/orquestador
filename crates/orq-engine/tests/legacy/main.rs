@@ -980,9 +980,6 @@ fn queries_keep_python_row_shapes() {
         ]
     );
 
-    let task = fixture.history.assignment_task(open).unwrap().unwrap();
-    assert_eq!(task.task_id, "S");
-    assert_eq!(task.selection_reason.as_deref(), Some("Calidad demostrada"));
     assert!(
         fixture
             .history

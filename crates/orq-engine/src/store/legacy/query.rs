@@ -40,12 +40,6 @@ pub struct RegisteredModel {
     pub origin: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AssignmentTask {
-    pub task_id: String,
-    pub selection_reason: Option<String>,
-}
-
 impl History {
     pub fn assignment_identity(
         &self,
@@ -57,26 +51,6 @@ impl History {
                 "SELECT ejecucion_id, tarea_id, intento, inicio FROM asignaciones WHERE id=?",
                 [assignment_id],
                 |row| (0..4).map(|index| row.get(index)).collect(),
-            )
-            .optional()?)
-    }
-
-    pub fn assignment_task(
-        &self,
-        assignment_id: i64,
-    ) -> Result<Option<AssignmentTask>, HistoryError> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT a.tarea_id, s.motivo FROM asignaciones a LEFT JOIN selecciones s ON s.id=a.seleccion_id \
-                 WHERE a.id=?",
-                [assignment_id],
-                |row| {
-                    Ok(AssignmentTask {
-                        task_id: row.get(0)?,
-                        selection_reason: row.get(1)?,
-                    })
-                },
             )
             .optional()?)
     }

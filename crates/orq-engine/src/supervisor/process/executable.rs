@@ -3,9 +3,6 @@ use std::path::{Path, PathBuf};
 
 use super::CommandSpec;
 
-#[cfg(windows)]
-const CLAUDE_ENTRY: &str = r"@anthropic-ai\claude-code\bin\claude.exe";
-
 pub fn resolve_executable(name: impl AsRef<Path>) -> io::Result<PathBuf> {
     find_executable(name.as_ref(), is_supported)
 }
@@ -20,18 +17,6 @@ fn find_executable(name: &Path, supported: impl Fn(&Path) -> bool) -> io::Result
                 format!("no se encuentra '{}' en PATH", name.display()),
             )
         })
-}
-
-pub fn resolve_claude_executable(name: impl AsRef<Path>) -> io::Result<PathBuf> {
-    let candidate = resolve_executable(name)?;
-    #[cfg(windows)]
-    if is_batch(&candidate) {
-        if !has_stem(&candidate, "claude") {
-            return Err(unrecognized_shim(&candidate));
-        }
-        return npm_entry(&candidate, CLAUDE_ENTRY);
-    }
-    Ok(candidate)
 }
 
 pub fn validate_argv(executable: &Path, args: &[String]) -> io::Result<()> {
@@ -101,7 +86,8 @@ fn is_batch(path: &Path) -> bool {
 #[cfg(windows)]
 fn npm_target(shim: PathBuf) -> io::Result<(PathBuf, Option<PathBuf>)> {
     if has_stem(&shim, "claude") {
-        return npm_entry(&shim, CLAUDE_ENTRY).map(|program| (program, None));
+        return npm_entry(&shim, r"@anthropic-ai\claude-code\bin\claude.exe")
+            .map(|program| (program, None));
     }
     let entry = if has_stem(&shim, "codex") {
         r"@openai\codex\bin\codex.js"

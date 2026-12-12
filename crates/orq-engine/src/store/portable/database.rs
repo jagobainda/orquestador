@@ -5,9 +5,8 @@ use orq_core::secrets::contains_secret;
 use rusqlite::config::DbConfig;
 use rusqlite::types::{Value, ValueRef};
 use rusqlite::{Connection, OpenFlags};
-use sha2::{Digest, Sha256};
 
-use super::{HISTORY, PortableError, Sha, invalid};
+use super::{HISTORY, PortableError, invalid};
 use crate::store::legacy::{
     BUSY_TIMEOUT, SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_VERSION, user_version,
 };
@@ -88,10 +87,6 @@ pub(crate) fn content(path: &Path) -> rusqlite::Result<Content> {
         })
         .collect::<rusqlite::Result<_>>()?;
     Ok((version, rows))
-}
-
-pub(super) fn digest(path: &Path) -> rusqlite::Result<Sha> {
-    Ok(Sha256::digest(format!("{:?}", content(path)?)).into())
 }
 
 fn table_rows(conn: &Connection, table: &str) -> rusqlite::Result<Vec<Vec<Value>>> {

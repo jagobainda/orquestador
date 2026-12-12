@@ -1,7 +1,0 @@
-{"type":"thread.started","thread_id":"33333333-3333-4333-8333-333333333333"}
-{"type":"turn.started"}
-{"type":"item.started","item":{"id":"item_2","type":"agent_message","text":""}}
-{"type":"item.updated","item":{"id":"item_2","type":"agent_message","text":"Lectura"}}
-{"type":"item.updated","item":{"id":"item_2","type":"agent_message","text":"Lectura termi"}}
-{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"Lectura terminada."}}
-{"type":"turn.completed","usage":{"input_tokens":1200,"cached_input_tokens":0,"output_tokens":40}}

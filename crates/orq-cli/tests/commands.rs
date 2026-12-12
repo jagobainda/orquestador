@@ -12,7 +12,6 @@ use tempfile::TempDir;
 
 const FAKE_NAMES: [&str; 3] = ["codex", "claude", "kimi"];
 const RESPONSES_ENV: &str = "ORQ_A13_RESPUESTAS";
-const RUN_ID: &str = "6f1d3c1e-5b7a-4c2d-9e8f-0a1b2c3d4e5f";
 
 #[derive(Deserialize)]
 struct Case {
@@ -739,39 +738,6 @@ fn proveedor_sin_verificar_no_se_activa() {
     assert!(stderr.starts_with("error: "));
     let stored: Value = serde_json::from_str(&fs::read_to_string(&orq.config).unwrap()).unwrap();
     assert_eq!(stored, config);
-}
-
-#[test]
-fn validar_plan_guarda_la_instantanea_de_la_ejecucion_alojada() {
-    let orq = Orq::installed();
-    let run_dir = orq.root().join("runs").join(RUN_ID);
-    fs::create_dir_all(&run_dir).unwrap();
-    let plan = json!({"tareas": [
-        {"id": "P1", "fase": "pistas", "estado": "en_curso", "archivos": ["src/a.ts"]},
-        {"id": "I1", "fase": "integracion", "estado": "pendiente", "archivos": ["src/a.ts"]}]});
-    let hosted = |plan: &Value| {
-        let mut command = orq.command(&["validar-plan", &plan.to_string()]);
-        command
-            .env("ORQ_APP_RUN_ID", RUN_ID)
-            .env("ORQ_APP_RUN_DIR", &run_dir);
-        output(command, None)
-    };
-    let result = hosted(&plan);
-    assert!(result.status.success(), "{}", text(&result.stderr));
-    let snapshot: Value =
-        serde_json::from_str(&fs::read_to_string(run_dir.join("plan.json")).unwrap()).unwrap();
-    assert!(snapshot["validatedAt"].as_str().unwrap().ends_with('Z'));
-    assert_eq!(
-        snapshot["tasks"],
-        json!([{"id": "P1", "phase": "pistas", "files": ["src/a.ts"]},
-               {"id": "I1", "phase": "integracion", "files": ["src/a.ts"]}])
-    );
-    fs::remove_file(run_dir.join("plan.json")).unwrap();
-    let wildcard = json!({"tareas": [{"id": "P1", "fase": "pistas", "estado": "en_curso", "archivos": ["src/**"]}]});
-    assert_eq!(hosted(&wildcard).status.code(), Some(1));
-    assert!(!run_dir.join("plan.json").exists());
-    orq.json(&["validar-plan", &plan.to_string()]);
-    assert!(!run_dir.join("plan.json").exists());
 }
 
 #[test]

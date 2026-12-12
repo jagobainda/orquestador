@@ -10,7 +10,7 @@ mod executable;
 mod files;
 mod system;
 
-pub use executable::{resolve_claude_executable, resolve_executable, validate_argv};
+pub use executable::{resolve_executable, validate_argv};
 pub use files::{FileExit, FileProcess, StopReason, spawn_files};
 pub use system::{CAPTURE_LIMIT, SystemCommands};
 
@@ -49,31 +49,23 @@ impl CommandSpec {
     }
 }
 
-pub struct OwnedChild(Box<dyn ChildWrapper>);
+struct OwnedChild(Box<dyn ChildWrapper>);
 
 impl OwnedChild {
-    pub fn id(&self) -> Option<u32> {
-        self.0.id()
-    }
-
-    pub fn stdin(&mut self) -> &mut Option<ChildStdin> {
+    fn stdin(&mut self) -> &mut Option<ChildStdin> {
         self.0.stdin()
     }
 
-    pub fn stdout(&mut self) -> &mut Option<ChildStdout> {
+    fn stdout(&mut self) -> &mut Option<ChildStdout> {
         self.0.stdout()
     }
 
-    pub fn stderr(&mut self) -> &mut Option<ChildStderr> {
+    fn stderr(&mut self) -> &mut Option<ChildStderr> {
         self.0.stderr()
     }
 
-    pub async fn wait(&mut self) -> io::Result<ExitStatus> {
+    async fn wait(&mut self) -> io::Result<ExitStatus> {
         self.0.inner_mut().wait().await
-    }
-
-    pub fn start_kill(&mut self) -> io::Result<()> {
-        self.0.start_kill()
     }
 }
 
@@ -81,10 +73,6 @@ impl Drop for OwnedChild {
     fn drop(&mut self) {
         let _ = self.0.start_kill();
     }
-}
-
-pub fn spawn_piped(spec: &CommandSpec) -> io::Result<OwnedChild> {
-    spawn_with_stdio(spec, Stdio::piped(), Stdio::piped(), Stdio::piped())
 }
 
 fn spawn_with_stdio(

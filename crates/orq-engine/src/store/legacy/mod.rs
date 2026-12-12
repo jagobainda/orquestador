@@ -14,7 +14,7 @@ use rusqlite::{Connection, ErrorCode, OpenFlags, Params, TransactionBehavior};
 use rusqlite_migration::{M, Migrations};
 use serde_json::{Map, Value};
 
-pub use query::{AssignmentTask, ModelKey, ModelStates, RegisteredModel};
+pub use query::{ModelKey, ModelStates, RegisteredModel};
 pub use record::ModelDecision;
 
 pub type Row = Map<String, Value>;

@@ -6,7 +6,6 @@ use axum::http::header::{ETAG, HOST, IF_MATCH, ORIGIN};
 use axum::http::{Method, Request, StatusCode};
 use orq_engine::commands::context::CommandContext;
 use orq_engine::commands::provider::set_enabled;
-use orq_engine::commands::record::record;
 use orq_engine::providers::REGISTRY;
 use orq_engine::store::config::{DEFAULT_POLICY, DEFAULT_PROVIDERS};
 use orq_engine::store::paths::Overrides;
@@ -16,7 +15,6 @@ use tempfile::TempDir;
 use crate::{App, Reply, data_dir, data_root};
 
 const PROVIDERS: &str = "/api/v1/providers";
-const ORCHESTRATOR_MODELS: &str = "/api/v1/orchestrator-models";
 
 fn configured() -> TempDir {
     let dir = tempfile::tempdir().unwrap();
@@ -41,10 +39,7 @@ fn configured() -> TempDir {
 }
 
 async fn open(dir: TempDir) -> App {
-    App::open(dir, None)
-        .await
-        .map_err(|(_, error)| error)
-        .unwrap()
+    App::open(dir).await.map_err(|(_, error)| error).unwrap()
 }
 
 fn context(base: &Path) -> CommandContext {
@@ -235,149 +230,35 @@ async fn provider_toggle_requires_the_current_revision() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn stats_map_history_rows_to_the_wire_names() {
-    let app = open(configured()).await;
-    let empty = app.get("/api/v1/stats").await;
-    assert_eq!(empty.status, StatusCode::OK);
-    assert_eq!(empty.json(), json!({"rows": []}));
-
-    let context = context(app.dir.path());
-    let row = |value: Value| value.as_object().unwrap().clone();
-    record(&context, "ejecucion", row(json!({"id": "E1", "orquestador_proveedor": "claude", "orquestador_modelo": "claude-opus-5-5"}))).unwrap();
-    record(&context, "tarea", row(json!({"ejecucion_id": "E1", "id": "T1", "rol": "implementacion", "categorias": ["implementacion"], "complejidad": 3, "criticidad": "media"}))).unwrap();
-    let assignment = record(&context, "asignacion", row(json!({"ejecucion_id": "E1", "tarea_id": "T1", "proveedor": "codex", "modelo": "gpt-6.2-sol", "adaptador": "codex-cli"}))).unwrap()["asignacion_id"].clone();
-    record(
-        &context,
-        "cierre",
-        row(json!({"asignacion_id": assignment, "estado": "terminado", "duracion_s": 12.5})),
-    )
-    .unwrap();
-    record(&context, "evaluacion", row(json!({"asignacion_id": assignment, "fuente": "objetiva", "confianza": 0.9, "resultado": "exito"}))).unwrap();
-    drop(context);
-
-    let stats = app.get("/api/v1/stats").await.json();
-    let rows = stats["rows"].as_array().unwrap();
-    assert_eq!(rows.len(), 1);
-    let stat = rows[0].as_object().unwrap();
-    let keys: Vec<&str> = stat.keys().map(String::as_str).collect();
-    assert_eq!(
-        keys,
-        [
-            "provider",
-            "model",
-            "version",
-            "category",
-            "tasks",
-            "nEff",
-            "mean",
-            "lcb",
-            "reliability",
-            "medianDurationS",
-            "medianQuota",
-            "averageComplexity",
-            "contradictions",
-            "sources",
-            "operationalFailures"
-        ]
-    );
-    assert_eq!(stat["provider"], "codex");
-    assert_eq!(stat["model"], "gpt-6.2-sol");
-    assert_eq!(stat["category"], "implementacion");
-    assert_eq!(stat["tasks"], 1);
-    assert_eq!(stat["medianDurationS"], 12.5);
-    assert_eq!(stat["averageComplexity"], 3.0);
-    assert_eq!(stat["sources"], json!(["objetiva"]));
-    assert_eq!(stat["operationalFailures"], 0);
-    assert!(stat["mean"].is_number() && stat["lcb"].is_number() && stat["nEff"].is_number());
-    assert!(stat["medianQuota"].is_object());
-
-    for (query, expected) in [
-        (
-            "provider=codex&model=gpt-6.2-sol&category=implementacion",
-            1,
-        ),
-        ("provider=claude", 0),
-        ("model=otro", 0),
-        ("category=revision", 0),
+async fn providers_require_the_session_and_nothing_else_is_served() {
+    let app = App::new().await;
+    let anonymous = Request::builder()
+        .method(Method::GET)
+        .uri(PROVIDERS)
+        .header(HOST, format!("127.0.0.1:{}", app.port))
+        .header(ORIGIN, app.origin());
+    app.send(anonymous, Body::empty())
+        .await
+        .assert_error(StatusCode::UNAUTHORIZED, "authentication_required");
+    assert_eq!(app.get(PROVIDERS).await.status, StatusCode::OK);
+    for uri in [
+        "/api/v1/capabilities",
+        "/api/v1/active-runs",
+        "/api/v1/orchestrator-models",
+        "/api/v1/stats",
+        "/api/v1/projects",
+        "/api/v1/runs",
+        "/api/v1/data/export",
     ] {
-        let filtered = app.get(&format!("/api/v1/stats?{query}")).await.json();
-        assert_eq!(
-            filtered["rows"].as_array().unwrap().len(),
-            expected,
-            "{query}"
-        );
+        app.get(uri)
+            .await
+            .assert_error(StatusCode::NOT_FOUND, "not_found");
     }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn orchestrator_models_follow_the_enabled_claude_configuration() {
-    let app = App::new().await;
-    let models = app.get(ORCHESTRATOR_MODELS).await;
-    assert_eq!(models.status, StatusCode::OK);
-    assert_eq!(
-        models.json(),
-        json!({
-            "models": [
-                {"id": "claude-opus-5-5", "name": "claude-opus-5-5"},
-                {"id": "claude-sonnet-5-5", "name": "claude-sonnet-5-5"},
-                {"id": "claude-haiku-5-5", "name": "claude-haiku-5-5"},
-                {"id": "claude-fable-5-2", "name": "claude-fable-5-2"},
-            ],
-            "defaultModel": "claude-opus-5-5",
-        })
-    );
-
-    let path = app.data().join("proveedores.json");
-    let mut providers: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    let claude = providers["proveedores"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|provider| provider["id"] == "claude")
-        .unwrap();
-    let models = claude["modelos"].as_array_mut().unwrap();
-    models.swap(0, 1);
-    models[3]["habilitado"] = false.into();
-    fs::write(&path, serde_json::to_string_pretty(&providers).unwrap()).unwrap();
-    let listed = app.get(ORCHESTRATOR_MODELS).await;
-    assert_eq!(listed.status, StatusCode::OK, "{}", listed.json());
-    assert_eq!(
-        listed.json(),
-        json!({
-            "models": [
-                {"id": "claude-sonnet-5-5", "name": "claude-sonnet-5-5"},
-                {"id": "claude-opus-5-5", "name": "claude-opus-5-5"},
-                {"id": "claude-haiku-5-5", "name": "claude-haiku-5-5"},
-            ],
-            "defaultModel": "claude-sonnet-5-5",
-        })
-    );
-
-    let claude = context(app.dir.path());
-    set_enabled(&claude, "claude", false).unwrap();
-    assert_eq!(
-        app.get(ORCHESTRATOR_MODELS).await.json(),
-        json!({"models": [], "defaultModel": null})
-    );
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn orchestrator_models_and_active_runs_require_the_session() {
-    let app = App::new().await;
-    for uri in [ORCHESTRATOR_MODELS, "/api/v1/active-runs"] {
-        let builder = Request::builder()
-            .method(Method::GET)
-            .uri(uri)
-            .header(HOST, format!("127.0.0.1:{}", app.port))
-            .header(ORIGIN, app.origin());
-        assert_eq!(
-            app.send(builder, Body::empty()).await.status,
-            StatusCode::UNAUTHORIZED
-        );
-        assert_eq!(app.get(uri).await.status, StatusCode::OK);
+    for method in [Method::POST, Method::PUT, Method::DELETE] {
+        let status = app
+            .send(app.request(method.clone(), PROVIDERS), Body::empty())
+            .await
+            .status;
+        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{method}");
     }
-    assert_eq!(
-        app.get("/api/v1/active-run").await.status,
-        StatusCode::NOT_FOUND
-    );
 }

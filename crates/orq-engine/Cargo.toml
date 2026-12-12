@@ -24,7 +24,6 @@ tokio.workspace = true
 ureq.workspace = true
 uuid.workspace = true
 which.workspace = true
-zip.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true

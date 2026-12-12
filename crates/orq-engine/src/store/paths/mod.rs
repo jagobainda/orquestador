@@ -3,8 +3,6 @@ use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use uuid::Uuid;
-
 pub const DATA_DIR_ENV: &str = "ORQ_DATA_DIR";
 pub const LEGACY_HISTORY_ENV: &str = "ORQUESTADOR_HISTORICO";
 const LOCAL_DATA_ENV: &str = "LOCALAPPDATA";
@@ -143,20 +141,8 @@ impl DataRoot {
         self.0.join(HISTORY)
     }
 
-    pub fn app_db(&self) -> PathBuf {
-        self.0.join("app.sqlite3")
-    }
-
     pub fn capacity(&self) -> PathBuf {
         self.0.join("capacity.json")
-    }
-
-    pub fn runs(&self) -> PathBuf {
-        self.0.join("runs")
-    }
-
-    pub fn run_dir(&self, run_id: Uuid) -> PathBuf {
-        self.runs().join(run_id.to_string())
     }
 
     pub fn resources(&self) -> PathBuf {

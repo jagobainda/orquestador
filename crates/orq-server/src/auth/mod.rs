@@ -1,18 +1,15 @@
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex};
 
+use axum::Router;
 use axum::extract::{Query, Request, State};
 use axum::http::header::{
     CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HOST, LOCATION, ORIGIN, REFERRER_POLICY,
-    UPGRADE, X_CONTENT_TYPE_OPTIONS,
+    X_CONTENT_TYPE_OPTIONS,
 };
-use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
-use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{Value, json};
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
@@ -20,16 +17,14 @@ use crate::assets;
 use crate::error::ApiError;
 
 const SESSION_HEADER: HeaderName = HeaderName::from_static("x-orq-session");
-const TICKET_LIFETIME: Duration = Duration::from_secs(30);
+const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 const UNAUTHENTICATED_PAGE: &str = "<!doctype html><html lang=\"es\"><head><meta charset=\"utf-8\"><title>Orquestador Desktop</title></head><body><p>Abre de nuevo el enlace de arranque.</p></body></html>";
 
 pub struct Auth {
     host: String,
     origin: String,
     session: String,
-    csp: HeaderValue,
     launch_token: Mutex<Option<String>>,
-    tickets: Mutex<Vec<(String, Instant)>>,
 }
 
 #[derive(Deserialize)]
@@ -37,24 +32,14 @@ struct LaunchQuery {
     token: String,
 }
 
-#[derive(Deserialize)]
-struct TicketQuery {
-    ticket: String,
-}
-
 impl Auth {
     pub fn new(port: u16) -> (Arc<Self>, String) {
         let launch_token = random_secret();
-        let csp = format!(
-            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' ws://127.0.0.1:{port}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
-        );
         let auth = Self {
             host: format!("127.0.0.1:{port}"),
             origin: format!("http://127.0.0.1:{port}"),
             session: random_secret(),
-            csp: HeaderValue::from_str(&csp).expect("valid CSP header"),
             launch_token: Mutex::new(Some(launch_token.clone())),
-            tickets: Mutex::new(Vec::new()),
         };
         (Arc::new(auth), launch_token)
     }
@@ -114,44 +99,15 @@ impl Auth {
     }
 
     fn is_authorized(&self, request: &Request) -> bool {
-        if request.headers().contains_key(UPGRADE) {
-            return self.redeem_ticket(request.uri());
-        }
         matches!(
             single_header(request.headers(), &SESSION_HEADER),
             Ok(Some(session)) if secrets_equal(&self.session, session)
         )
     }
-
-    fn issue_ticket(&self) -> String {
-        let ticket = random_secret();
-        self.live_tickets().push((ticket.clone(), Instant::now()));
-        ticket
-    }
-
-    fn redeem_ticket(&self, uri: &Uri) -> bool {
-        let Ok(Query(query)) = Query::<TicketQuery>::try_from_uri(uri) else {
-            return false;
-        };
-        let mut tickets = self.live_tickets();
-        tickets
-            .iter()
-            .position(|(ticket, _)| secrets_equal(ticket, &query.ticket))
-            .map(|index| tickets.swap_remove(index))
-            .is_some()
-    }
-
-    fn live_tickets(&self) -> MutexGuard<'_, Vec<(String, Instant)>> {
-        let mut tickets = self.tickets.lock().expect("ticket lock");
-        tickets.retain(|(_, issued)| issued.elapsed() < TICKET_LIFETIME);
-        tickets
-    }
 }
 
 pub fn router(api: Router, auth: Arc<Auth>) -> Router {
     Router::new()
-        .route("/api/v1/ws-tickets", post(issue_ticket))
-        .with_state(Arc::clone(&auth))
         .nest("/api/v1", api)
         .fallback(assets::serve)
         .layer(middleware::from_fn_with_state(auth, guard))
@@ -160,14 +116,10 @@ pub fn router(api: Router, auth: Arc<Auth>) -> Router {
 pub async fn guard(State(auth): State<Arc<Auth>>, request: Request, next: Next) -> Response {
     let mut response = authorize(&auth, request, next).await;
     let headers = response.headers_mut();
-    headers.insert(CONTENT_SECURITY_POLICY, auth.csp.clone());
+    headers.insert(CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
     headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     headers.insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
     response
-}
-
-async fn issue_ticket(State(auth): State<Arc<Auth>>) -> Json<Value> {
-    Json(json!({"ticket": auth.issue_ticket()}))
 }
 
 async fn authorize(auth: &Auth, request: Request, next: Next) -> Response {
@@ -220,8 +172,7 @@ fn is_api(request: &Request) -> bool {
 }
 
 fn requires_origin(request: &Request) -> bool {
-    let safe = matches!(*request.method(), Method::GET | Method::HEAD);
-    !safe || request.headers().contains_key(UPGRADE)
+    !matches!(*request.method(), Method::GET | Method::HEAD)
 }
 
 fn single_header<'a>(headers: &'a HeaderMap, name: &HeaderName) -> Result<Option<&'a str>, ()> {
