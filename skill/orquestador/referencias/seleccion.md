@@ -18,7 +18,7 @@ Implementación: `orq seleccionar`. Umbrales: `politica.json` de la carpeta de d
   - `requiere_build` (`bool`): exige `escritura_comandos` en el adaptador (igual que `rol: integracion`).
   - `requiere_escritura_comandos` (`bool`): exige `escritura_comandos` en el adaptador (p. ej. scripts que escriben evidencias).
   - `requiere_red` (`bool`): exige `red: true` en el adaptador (excluye sandboxes sin red como Codex `workspace-write` o Antigravity).
-  - La opción `sin_sandbox_autorizado` (`bool`, o `orq seleccionar --sin-sandbox-autorizado`) evita exclusiones por las restricciones del sandbox predeterminado. Cuando ese modo resuelve una restricción de la tarea, el candidato sale con `sin_sandbox: true`. La skill pasa siempre la bandera al preparar el comando y al lanzar, pero al seleccionar solo para `implementacion` e `integracion`: los roles de revisión y exploración se lanzan en solo lectura y deben elegirse con las restricciones del sandbox.
+  - La opción `sin_sandbox_autorizado` (`bool`, o `orq seleccionar --sin-sandbox-autorizado`) evita exclusiones por las restricciones del sandbox predeterminado. Cuando ese modo resuelve una restricción de la tarea, el candidato sale con `sin_sandbox: true`. Cuándo pasa la skill la bandera: [cli.md](cli.md#adaptadores-y-supervisor).
   - `duracion` (`corta` | `media` | `larga`): interactúa con presupuestos `perfil: "breve"` (`corta` permite incluso tareas complejas/difíciles en presupuesto breve; `larga` las excluye).
 
 ## Puntuación de una muestra

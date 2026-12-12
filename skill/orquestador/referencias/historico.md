@@ -1,6 +1,6 @@
 # Histórico de rendimiento
 
-Implementación: comandos `orq registrar`, `seleccionar`, `stats`, `historial` y `modelo`.
+Implementación: comandos `orq registrar`, `seleccionar`, `stats`, `historial`, `metricas` y `modelo`.
 
 ## Almacenamiento
 
@@ -52,8 +52,11 @@ Tras una interrupción, `estado.md` y `capacidad.json` del scratchpad indican qu
 ```
 orq stats [--proveedor codex] [--modelo gpt-6.2-sol] [--categoria refactorizacion] [--json]
 orq historial --ultimos 30 [--json]
+orq metricas [--desde FECHA] [--hasta FECHA] [--ejecucion ID] [--json]
 orq modelo listar|pendientes [--capacidad <capacidad.json>] [--json]
 orq modelo autorizar|banear|desbanear --proveedor <p> --modelo <m> [--motivo "..."]
 ```
+
+La consulta de `orq metricas` no crea, migra ni escribe el histórico: lee una copia temporal. Antes, como cualquier comando que usa la carpeta de datos por defecto, solo puede completar una sustitución pendiente de `orq migrar`. Cruza tareas y asignaciones por `(ejecucion_id, id)` y normaliza los roles antiguos (`implementador`, `integrador`, `revisor`). Las fechas son días UTC inclusivos (`AAAA-MM-DD`).
 
 Para consultas ad hoc, el archivo se abre con cualquier cliente SQLite en solo lectura.

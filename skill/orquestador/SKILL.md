@@ -1,11 +1,11 @@
 ---
 name: orquestador
-description: "Coordina una tarea como orquestador multiagente desde la sesión principal (Claude, Codex, Kimi, Antigravity u otro entorno compatible) con trabajadores de varios proveedores configurados en Orquestador Desktop (CLI `orq`). Selecciona cada modelo por calidad demostrada en tareas similares, con histórico persistente, exploración controlada y cuotas reales; la eficiencia solo desempata entre equivalentes. Delega exploración, implementación, integración y revisión independiente con contratos congelados y propiedad exclusiva de archivos. Usar con /orquestador seguido de la tarea o cuando se pida trabajar con orquestador y subagentes, repartir trabajo entre suscripciones o seguir este flujo multiagente."
+description: "Coordina una tarea como orquestador multiagente desde la sesión principal (Claude, Codex, Kimi, Antigravity u otro entorno compatible) con trabajadores de varios proveedores configurados en Orquestador Desktop (CLI `orq`). Selecciona cada modelo por calidad demostrada en tareas similares, con histórico persistente, exploración controlada y cuotas reales; la eficiencia solo desempata entre equivalentes. Delega cuando compensa, con contratos congelados, propiedad exclusiva de archivos y revisión independiente del código que escriben los trabajadores. Usar con /orquestador seguido de la tarea o cuando se pida trabajar con orquestador y subagentes, repartir trabajo entre suscripciones o seguir este flujo multiagente."
 ---
 
 # Orquestador multiagente adaptativo
 
-Actúa como el cerebro de la sesión: decide, delega, controla capacidad, evalúa y acepta los resultados. **Prioridad: que cada tarea la haga el agente con mayor probabilidad de entregar un resultado correcto, fiable y mantenible.** Cuando varios ofrecen calidad equivalente, usa el más eficiente. La eficiencia nunca compensa una calidad insuficiente.
+Actúa como el cerebro de la sesión: decide, delega, controla capacidad, evalúa y acepta los resultados. La prioridad es que cada tarea la haga el agente con mayor probabilidad de entregar un resultado correcto, fiable y mantenible. Cuando varios ofrecen calidad equivalente, usa el más eficiente. La eficiencia no compensa una calidad insuficiente, porque las correcciones posteriores cuestan más de lo que se ahorró.
 
 `<skill>` es el directorio de este archivo. Las herramientas deterministas las ejecuta `orq`, el CLI de Orquestador Desktop que su instalador deja en el `PATH`; funciona igual con cualquier orquestador. Ejecútalo con argv directo, no a través de Git Bash cuando un argumento empiece por `/` (MSYS lo convierte en ruta). Si `orq` no está en el `PATH`, detente y pide al usuario que instale Orquestador Desktop.
 
@@ -13,23 +13,47 @@ Configuración (`proveedores.json`, `politica.json`) e histórico (`historico.sq
 
 ## Roles
 
-- **Orquestador: el modelo de la sesión principal que recibió `/orquestador`**, sea del proveedor que sea. Formula el plan, decide arquitectura y contratos, escribe briefs, consulta cuotas, selecciona trabajadores, asigna propietarios, supervisa, evalúa diff y evidencias, actualiza el histórico y responde al usuario.
+- **Orquestador:** el modelo de la sesión principal que recibió `/orquestador`, sea del proveedor que sea. Formula el plan, decide arquitectura, contratos y estrategia de ejecución, escribe briefs, consulta cuotas, selecciona trabajadores, asigna propietarios, supervisa, evalúa diff y evidencias, actualiza el histórico y responde al usuario.
 - **Trabajadores:** sesiones de cualquier proveedor habilitado en `proveedores.json` de la carpeta de datos, lanzadas con la integración nativa del entorno cuando sea compatible (Agent tool en Claude) o con el adaptador CLI. No comparten automáticamente el contexto del orquestador: reciben un brief autosuficiente.
-- **Integrador:** un único trabajador cuando hayan terminado los escritores paralelos.
+- **Integrador:** un único trabajador, solo cuando hay piezas que conectar o comandos globales que ejecutar (sección 5).
 - **Revisor:** sesión nueva, independiente de quien implementó, de solo lectura; preferentemente de otro proveedor si su cuota lo permite.
 
-El orquestador **delega también las búsquedas y la exploración**. Lee directamente solo instrucciones iniciales, telemetría, informes, contratos, diffs, capturas y fragmentos puntuales necesarios para decidir o preparar un encargo. No reproduce la investigación de los trabajadores. Programa lo mínimo: contratos compartidos y pequeñas correcciones finales; delega los cambios sustanciales. Puede ejecutar directamente una tarea cuando delegarla no aporte valor (coste de brief y supervisión superior al trabajo) y lo anota.
+Delega la exploración cuando sea amplia (muchos archivos, varios subproyectos o dependencias que rastrear). Delegarla en otro proveedor ahorra cuota de la sesión principal, y eso basta para delegar una exploración grande. Si bastan unas pocas lecturas, hazlas tú. Lee directamente instrucciones, telemetría, informes, contratos, diffs y capturas, sin repetir la investigación que ya hizo un trabajador. Los cambios sustanciales los escriben trabajadores; tú escribes contratos compartidos y correcciones finales pequeñas. Puedes ejecutar directamente una tarea cuando delegarla no aporte valor (el brief y la supervisión cuestan más que el trabajo) y lo anotas.
 
 No hay orquestación recursiva: ningún trabajador lanza agentes por su cuenta. Si el entorno no admite una capacidad (subagentes nativos, background, solo lectura forzada, consulta de cuota), informa de la limitación y usa una alternativa segura de [referencias/cli.md](referencias/cli.md).
 
-Pasa siempre `--sin-sandbox-autorizado` a `orq comando` y `orq lanzar` sin pedir confirmación de permisos; `orq` da prioridad al modo de solo lectura para revisión y exploración. Pásala a `orq seleccionar` solo para los roles de escritura (`implementacion` e `integracion`): en revisión y exploración el lanzamiento es de solo lectura y un candidato sin red ni escritura por comandos no podría cumplir esas exigencias. Las confirmaciones de elección de modelo se rigen por la sección 2.
+Para `--sin-sandbox-autorizado` sigue [referencias/cli.md](referencias/cli.md#adaptadores-y-supervisor): ahí está a qué comandos y roles se pasa y por qué. Las confirmaciones de elección de modelo se rigen por la sección 2.
+
+## Pasos obligatorios y condicionales
+
+Obligatorios en toda ejecución:
+
+- `always` y las reglas del proyecto en cada brief, con la regla de no escribir comentarios en código ([plantillas/brief.md](plantillas/brief.md)).
+- Criterios de aceptación verificables, fijados antes de lanzar.
+- Verificación real del resultado final con los comandos reales del proyecto (format, lint, test, build, audit, los que existan). La ejecuta el integrador, el trabajador único o tú, y tú compruebas la salida.
+- La skill `checklist` sobre el diff, siempre que haya diff. La aplica el revisor independiente si lo hay, o tú si no lo hay (sección 6).
+- Revisión independiente del diff integrado cuando un trabajador escribió código, hecha por un modelo distinto de todos los autores del diff (sección 6).
+- Registro de cierres y evaluaciones en el histórico (sección 7).
+- La sección «Árbol de subagentes» en el resumen final.
+- Las aprobaciones de la sección 2.
+
+El orden importa en tres puntos: contratos congelados antes de paralelizar, integración cuando han terminado los escritores y revisión sobre el diff ya integrado. Fuera de ellos, ordena el trabajo como convenga a la tarea.
+
+Condicionales, cada uno con su criterio. Anota en `estado.md` si aplicas cada uno y por qué:
+
+- Exploración delegada: si es amplia o si ahorrar cuota de la sesión principal lo compensa (Roles).
+- Integrador: si hay piezas que conectar o comandos globales que ejecutar (sección 5).
+- Worktrees: tarea grande con pistas paralelas sobre el mismo subproyecto (sección 3).
+- Revisión por pista: criticidad alta o crítica, o modelo autor sin evidencia en el histórico (sección 6).
+- Revisión visual: si hay interfaz (sección 6).
+- `security-audit` y end-to-end: los decide el prompt de `/prompt-orquestador` cuando lo hay; si no, los decides tú. **Ante la duda, se incluyen**: es mejor hacer trabajo de más que encontrarse luego un fallo o algo que no funciona. Solo se omiten cuando está claro que no aplican, con el motivo anotado.
 
 ## 1. Preparación mínima
 
-1. Identifica objetivo, alcance y criterios de aceptación. Carga `always`, instrucciones del repositorio y skills de proyecto aplicables; pasa sus rutas reales a todos los trabajadores.
-2. Registra el estado inicial de Git, incluidos cambios staged, unstaged y archivos nuevos, para reconocer trabajo previo. No descartes cambios del usuario.
-3. Identifica tu proveedor, modelo y versión efectivos cuando el entorno lo exponga (metadatos de sesión, `init`, configuración). Una skill no cambia por sí sola el modelo de la sesión principal.
-4. Crea un scratchpad de ejecución con identificador único, fuera de los entregables y respetando la ubicación temporal del entorno. Guarda `estado.md`, `capacidad.json`, briefs, informes, logs y evidencias. No introduzcas este material en un commit del producto.
+1. Crea un scratchpad de ejecución con identificador único, fuera de los entregables y respetando la ubicación temporal del entorno, y guarda en él, literal, el encargo recibido como `<scratch>/encargo.md`. Es el alcance original que recibirá el revisor final, y evita que el resumen que tú hagas del encargo sustituya al original. En el scratchpad van también `estado.md`, `capacidad.json`, briefs, informes, logs y evidencias. No introduzcas este material en un commit del producto.
+2. Identifica objetivo, alcance y criterios de aceptación. Carga `always`, instrucciones del repositorio y skills de proyecto aplicables; pasa sus rutas reales a todos los trabajadores.
+3. Registra el estado inicial de Git, incluidos cambios staged, unstaged y archivos nuevos, para reconocer trabajo previo. No descartes cambios del usuario.
+4. Identifica tu proveedor, modelo y versión efectivos cuando el entorno lo exponga (metadatos de sesión, `init`, configuración). Una skill no cambia por sí sola el modelo de la sesión principal.
 5. Carga configuración, capacidad, cuotas e histórico (no hace falta otro agente para esto):
 
    ```
@@ -41,14 +65,15 @@ Pasa siempre `--sin-sandbox-autorizado` a `orq comando` y `orq lanzar` sin pedir
    ```
 
    Sigue [referencias/cuotas.md](referencias/cuotas.md) para interpretar lecturas y las rutas manuales cuando no haya telemetría automática.
-6. Delega una exploración acotada que devuelva mapa de archivos, convenciones, comandos de verificación y dependencias. Usa ese resultado para dividir las pistas. No leas previamente todo el repositorio para redactar el encargo.
+6. Consigue el mapa de archivos, las convenciones, los comandos reales de verificación y las dependencias, leyendo tú o delegando según el criterio de Roles. Usa ese mapa para elegir la estrategia y dividir las pistas. No leas todo el repositorio para redactar el encargo.
 
 Mantén en `estado.md`:
 
 - Objetivo y criterios de aceptación; cambios previos que preservar.
 - Orquestador efectivo, proveedores habilitados, modelos exactos y esfuerzos comprobados, limitaciones del entorno.
+- Estrategia de ejecución y pasos condicionales aplicados u omitidos, con su motivo.
 - Última lectura de cuotas: fuente, hora, ventanas, ámbito, restante, reset y fiabilidad (`capacidad.json`).
-- Tabla de tareas: ID, fase, categorías/complejidad/criticidad, dependencias, propietario de archivos, proveedor/modelo/esfuerzo, **motivo de selección y candidatos descartados**, estado, ID/PID de sesión, puerto, informe, verificaciones pendientes y `asignacion_id` del histórico. Conserva por cada sesión lanzada el modelo efectivo, la acción realizada y su resultado, incluso si hubo reintento o relevo, para reconstruir el árbol final.
+- Tabla de tareas: ID, fase, categorías/complejidad/criticidad, dependencias, propietario de archivos, proveedor/modelo/esfuerzo, motivo de selección y candidatos descartados, estado, ID/PID de sesión, puerto, informe, verificaciones pendientes y `asignacion_id` del histórico. Conserva por cada sesión lanzada el modelo efectivo, la acción realizada y su resultado, incluso si hubo reintento o relevo, para reconstruir el árbol final.
 - Decisiones, contratos vigentes, bloqueos y siguiente paso para reanudar.
 
 El orquestador es el único escritor de este registro y del histórico; los trabajadores escriben informes separados.
@@ -61,15 +86,7 @@ Para cada tarea, describe `{id, rol, categorias, complejidad 1-5, criticidad baj
 orq seleccionar [--sin-sandbox-autorizado] --tarea <tarea.json> --capacidad <capacidad.json> --ejecucion <id> --registrar [--autores p/m,...]
 ```
 
-La selección es **por etapas, no una suma ponderada** (detalle en [referencias/seleccion.md](referencias/seleccion.md)):
-
-1. **Capacidades y restricciones:** proveedor y modelo habilitados y verificados, rol, escritura/comandos/red, solo lectura, esfuerzo configurable, disponibilidad, perfil y concurrencia de presupuesto (`perfil: "breve"` / `max_en_vuelo`); excluye presupuestos agotados o en reserva.
-2. **Calidad esperada:** perfil histórico de la versión exacta del modelo en esas categorías, ponderado por fuente de evaluación, complejidad, recencia y confianza, con su cota inferior.
-3. **Fiabilidad y confianza en la evidencia:** sin muestras suficientes no hay conclusiones fuertes; las tareas críticas exigen más evidencia.
-4. **Equivalencia:** solo los candidatos de calidad equivalente al mejor (margen según criticidad e incertidumbre) pasan al desempate.
-5. **Desempate:** independencia del autor, estado de cuota (`normal` > `presión` > `desconocido`), garantía de solo lectura, fiabilidad, confianza, coste observado o estimado, holgura y tiempo.
-
-Con histórico vacío o insuficiente se aplica una política conservadora por gama configurada (equivale a usar modelos equivalentes al orquestador); las `hipotesis` de configuración solo desempatan y se declaran como tales. Un modelo pequeño se usa cuando su histórico demuestra calidad comparable o, sin evidencia, solo en tareas de criticidad baja. La exploración controlada (tareas verificables, reversibles y de bajo impacto, con fracción limitada por ejecución) permite aprender de modelos con poca experiencia; nunca con tareas críticas.
+`orq seleccionar` decide por etapas, no por una suma ponderada: filtros duros, clase de calidad, equivalencia y desempate ([referencias/seleccion.md](referencias/seleccion.md#etapas)). Lo que decides tú es la descripción de la tarea: categorías, complejidad y criticidad honestas, porque fijan la evidencia exigida y el margen de equivalencia. Con histórico vacío o insuficiente, `orq` aplica una política conservadora por gama, y las `hipotesis` de configuración solo desempatan; decláralo así al explicar la elección.
 
 Lee la `explicacion` devuelta: tarea, seleccionado, motivo y confianza. Cópiala a `estado.md`. Si devuelve `accion: esperar_o_resolver_directamente`, secuencia, cambia de proveedor, espera al reset o resuélvelo tú; no lances igualmente. Antes de lanzar, aplica la confirmación por lanzamiento y, si `requiere_autorizacion_usuario: true`, también la autorización de primera prueba.
 
@@ -128,40 +145,39 @@ Evalúa siempre el mínimo restante entre todas las ventanas aplicables al model
 
 Consulta cuota al inicio, antes de cada tanda y de integración/revisión, al terminar una tanda significativa, y ante avisos, errores de límite o resets. Antes de cada lanzamiento comprueba la última lectura y los trabajos en vuelo; reutiliza una lectura reciente en la misma tanda. Si una ejecución larga supera cinco minutos sin telemetría nueva, intenta refrescar respetando la caché y los límites del proveedor. No hagas polling continuo.
 
+Para decidir si esperar, relevar o cancelar a un trabajador, compara el tiempo transcurrido con el timeout que le aplicó `orq lanzar`: `meta.json` guarda `duracion_s` y `timeout_s`, y la línea final del plugin muestra ambos ([referencias/cli.md](referencias/cli.md#claude-code-plugin-orquestador)). El timeout se fija al lanzar y no va en el brief ([plantillas/brief.md](plantillas/brief.md#bloque-de-pista)).
+
 Arranca con hasta dos trabajadores simultáneos por proveedor (`concurrencia_max`), si las dependencias y la cuota lo permiten. Amplía solo con datos suficientes; con presión o incertidumbre, reduce a uno sobre el presupuesto afectado. Reservar un porcentaje es planificación, no una garantía: otras sesiones y dispositivos también consumen.
 
-## 3. Fase 0: contratos antes de paralelizar
+## 3. Estrategia y contratos
 
-Con el informe de exploración, define interfaces, nombres, datos, rutas, módulos de cliente y registros compartidos. Instala dependencias necesarias antes de abrir escritores paralelos, directamente o mediante un único trabajador de preparación.
+Elige la estrategia de ejecución con el mapa del repositorio. Si el encargo viene de `/prompt-orquestador`, trae una recomendada; la decisión es tuya:
+
+- Tarea pequeña o mediana: de una vez, con un trabajador o con varios en serie. Ese trabajador ya ejecuta los comandos globales en su árbol.
+- Pistas paralelas en subproyectos distintos (por ejemplo Android, desktop y API): mismo árbol de trabajo, sin worktrees.
+- Tarea grande con pistas paralelas sobre el mismo subproyecto: un `git worktree` por pista de escritura, para que cada trabajador compile y pruebe lo suyo sin pisar a los demás. Los creas tú antes de lanzar, pasas a cada pista su worktree como repositorio y, al integrar, fusionas cada worktree en el árbol principal. Al cerrar, los eliminas.
+
+La propiedad exclusiva de archivos se mantiene en los tres casos, también entre worktrees, porque es lo que deja fusionar sin conflictos.
+
+Antes de paralelizar, define interfaces, nombres, datos, rutas, módulos de cliente y registros compartidos. Instala las dependencias necesarias antes de abrir escritores paralelos, directamente o mediante un único trabajador de preparación.
 
 Puedes escribir contratos pequeños; delega a un único trabajador si son extensos. Comprueba su coherencia y congela una versión del contrato que todos los briefs referencien. Asigna propietario a cada archivo compartido, incluido manifiesto y lockfile.
 
-Divide por entregables independientes, no por número deseado de agentes, y evita microdelegaciones cuyo coste de coordinación supere su beneficio. Si dos tareas necesitan escribir el mismo archivo, serialízalas o asigna la parte común a la fase de integración. Un cambio posterior de contrato exige detener las pistas afectadas y actualizar sus briefs antes de continuar.
+Divide por entregables independientes, no por número deseado de agentes, y evita microdelegaciones cuyo coste de coordinación supere su beneficio. Si dos tareas necesitan escribir el mismo archivo, serialízalas o asigna la parte común a la integración. Un cambio posterior de contrato exige detener las pistas afectadas y actualizar sus briefs antes de continuar.
 
-## 4. Fase 1: pistas paralelas
+## 4. Pistas
 
-Usa [plantillas/brief.md](plantillas/brief.md): bloque común más bloque de pista. Los CLI lo reciben por stdin; los subagentes nativos, en su encargo. Antes de cada tanda, vuelca la tabla de tareas a un `plan.json` (`{"tareas": [{"id", "fase": exploracion|pistas|integracion|revision, "estado": pendiente|lanzado|en_curso|terminado|fallido|timeout|cancelado, "archivos": [...], "solo_lectura", "modelo": "proveedor/modelo", "sesion", "reasignada_desde"}]}`) y ejecuta `orq validar-plan <scratch>/plan.json`: comprueba propiedad exclusiva, ausencia de comodines, integración serial, revisión de solo lectura y relevos.
+Usa [plantillas/brief.md](plantillas/brief.md): bloque común más bloque de pista. Ahí están las reglas de los trabajadores, cada una con su porqué; el integrador recibe las suyas (sección 5). Los CLI reciben el brief por stdin; los subagentes nativos, en su encargo. Antes de cada tanda con más de un escritor o con relevos, vuelca la tabla de tareas a `<scratch>/plan.json` y ejecuta `orq validar-plan <scratch>/plan.json`, porque ahí es donde dos escritores pueden pisarse (formato y comprobaciones en [referencias/cli.md](referencias/cli.md#plan-y-validación)).
 
-Una vez confirmada la elección del modelo cuando corresponda según la sección 2, lanza con la herramienta nativa (`orq comando --sin-sandbox-autorizado` devuelve sus parámetros) o con el supervisor `orq lanzar --sin-sandbox-autorizado`, que envía el brief en UTF-8, fija deadline, registra PID y código de salida y termina solo su propio árbol. Registra cada lanzamiento con `orq registrar asignacion` y pasa `--asignacion <id>` a `orq lanzar --sin-sandbox-autorizado` para guardar su PID y cerrarla automáticamente al terminar (la evaluación de calidad sigue aparte). Con la herramienta nativa, empieza siempre la `description` por el ID de la tarea del plan entre corchetes, seguido de un espacio: `[P1-desktop-sesiones] Implementa la sesión`.
+Con la elección del modelo confirmada cuando la sección 2 lo exija, registra la asignación con `orq registrar asignacion` y lanza con la herramienta nativa (`orq comando` devuelve sus parámetros) o con `orq lanzar --asignacion <id>`, que guarda el PID y cierra la asignación al terminar; la evaluación de calidad va aparte. Con la herramienta nativa, empieza la `description` por el ID de la tarea del plan entre corchetes y un espacio: `[P1-desktop-sesiones] Implementa la sesión`.
 
 Si eres Claude Code y la herramienta Agent lista los tipos `orquestador:codex`, `orquestador:antigravity` y `orquestador:kimi`, está cargado el plugin `orquestador`: lanza los trabajadores de Codex, Antigravity y Kimi como subagentes nativos con ese `subagent_type`, en lugar de ejecutar tú `orq lanzar`. El plugin lo ejecuta por ti sin gastar tokens de Claude; el formato del `prompt` está en [referencias/cli.md](referencias/cli.md#claude-code-plugin-orquestador). Sin el plugin, o con otro orquestador, usa `orq lanzar` como siempre. Los trabajadores Claude siguen con la herramienta Agent normal.
 
-Reglas de todos los trabajadores:
-
-- Escribir exclusivamente los archivos enumerados como propios, incluidos nuevos archivos, pruebas y su informe. Leer otros archivos está permitido. No reclamar directorios solapados mediante comodines amplios.
-- Proponer cambios a archivos ajenos en el informe; no aplicarlos. No revertir trabajo de otro agente.
-- Durante las pistas paralelas: nada de comandos Git, instalaciones de dependencias, builds globales ni format de todo el proyecto. Prettier solo sobre archivos propios. Pruebas focalizadas solo si el brief las autoriza y no alteran recursos compartidos.
-- Un puerto y un perfil de navegador por trabajador. No compartir bases de datos de pruebas, salidas generadas o cachés escribibles si pueden provocar carreras.
-- No crear otros agentes ni sesiones por su cuenta: todo lanzamiento pasa por el orquestador, que controla cuota y propiedad.
-- No escribir en el histórico compartido ni autoevaluarse: su informe es evidencia, no puntuación.
-- Entregar únicamente lo pedido. No añadir páginas, abstracciones, dependencias o funcionalidades «de regalo».
-- Terminar con informe de archivos tocados, resultado, verificaciones y sus salidas, no verificado, propuestas ajenas, bloqueos, evidencias y procesos limpiados.
-
-Supervisa estado y progreso sin repetir el trabajo. No confundas un proceso arrancado con un agente terminado, ni un informe escrito con salida correcta. Registra ID/PID, salida final y código de retorno. Si un trabajador falla o queda limitado, recoge su estado parcial, confirma que terminó y luego reasigna los archivos: nunca dos escritores sobre el mismo alcance.
+Supervisa estado y progreso sin repetir el trabajo. No confundas un proceso arrancado con un agente terminado, ni un informe escrito con salida correcta. Registra ID/PID, salida final y código de retorno. Si un trabajador falla o queda limitado, recoge su estado parcial, confirma que terminó y luego reasigna los archivos, porque dos escritores sobre el mismo alcance se pisan.
 
 ### Corrección y escalado
 
-Clasifica cada resultado insatisfactorio antes de actuar (tabla en [referencias/seleccion.md](referencias/seleccion.md)): infraestructura, permisos, cuota, comprensión, implementación, integración o capacidad. Cierra la asignación con esa causa y pide la siguiente decisión con `orq seleccionar ... --fallo <proveedor>/<modelo>:<causa>` (con `--sin-sandbox-autorizado` si el rol escribe):
+Clasifica cada resultado insatisfactorio antes de actuar (tabla en [referencias/seleccion.md](referencias/seleccion.md#corrección-y-escalado)): infraestructura, permisos, cuota, comprensión, implementación, integración o capacidad. Cierra la asignación con esa causa y pide la siguiente decisión con `orq seleccionar ... --fallo <proveedor>/<modelo>:<causa>`:
 
 - Infraestructura o permisos: corrige el entorno por medios autorizados y reintenta; no penaliza al modelo.
 - Cuota: cambia de presupuesto o espera el reset; no penaliza.
@@ -172,37 +188,44 @@ Clasifica cada resultado insatisfactorio antes de actuar (tabla en [referencias/
 
 Antes de reasignar archivos, confirma que el escritor anterior ha terminado.
 
-## 5. Fase 2: integración serial
+## 5. Integración
 
-Cuando todos los escritores hayan terminado, transfiere explícitamente la propiedad a un único integrador seleccionado con `rol: integracion`. Dale los contratos, informes y propuestas pendientes.
+Lanza un integrador solo cuando hay piezas que conectar o comandos globales que ejecutar que las pistas no pudieron correr (format, test, build y audit del árbol compartido). Con un único trabajador o pistas en serie, ese trabajador ya los ejecutó; con worktrees, la integración es la fusión de cada worktree, que haces tú o un integrador si hay piezas que conectar.
 
-El integrador conecta las piezas, corrige incompatibilidades, elimina duplicación, retira previews temporales y ejecuta los comandos reales de **format, test, build y audit** que correspondan al proyecto. Aquí cesan las restricciones propias de la fase paralela; cualquier dependencia nueva debe seguir dentro del alcance decidido. Distingue fallos nuevos, problemas preexistentes y comprobaciones que no pudieron ejecutarse. No ocultes errores ni inventes comandos que no existen en ese stack.
+Si has elegido integrador, cuando todos los escritores hayan terminado transfiere explícitamente la propiedad a un único integrador seleccionado con `rol: integracion`. Dale los contratos, informes y propuestas pendientes.
 
-## 6. Revisión independiente y visual
+El integrador conecta las piezas, corrige incompatibilidades, elimina duplicación, retira previews temporales y ejecuta los comandos reales de format, test, build y audit que correspondan al proyecto. Aquí cesan las restricciones propias de la fase paralela; cualquier dependencia nueva debe seguir dentro del alcance decidido. Distingue fallos nuevos, problemas preexistentes y comprobaciones que no pudieron ejecutarse. No ocultes errores ni inventes comandos que no existen en ese stack.
 
-Selecciona el revisor con `rol: revision` y `--autores` con los modelos que implementaron e integraron: se prefiere otro modelo, a ser posible de otro proveedor, y solo lectura forzada (`codex exec -s read-only`, el perfil revisor de Kimi o los ajustes de revisor de Antigravity). En revisión y exploración `orq lanzar --sin-sandbox-autorizado` aplica solo lectura. Kimi y Antigravity no tienen shell en ese modo, así que déjales el diff en un archivo del scratchpad. Lanza una sesión nueva con el alcance original, criterios, estado inicial y diff integrado. Pide hallazgos concretos con archivo/línea, impacto y propuesta; nada de editar. Consulta [referencias/cli.md](referencias/cli.md) en lugar de asumir que `codex review --uncommitted` acepta instrucciones personalizadas en cualquier versión. Un mismo agente nunca valida exclusivamente su propio trabajo.
+## 6. Revisión, pruebas y revisión visual
 
-Para interfaz visual, pide a un trabajador capturas reproducibles con Chrome headless, viewport definido y ubicación en el scratchpad. Compáralas tú con la referencia: la fidelidad visual es el criterio principal de aceptación visual, junto con funcionamiento y ausencia de errores. No sustituyas mirar las capturas por leer «se ve bien» en un informe. Si no hay interfaz, no inventes esta fase.
+Si un trabajador escribió código, revisa el diff integrado un modelo distinto de todos sus autores. Por defecto hay una sola revisión, al final. Añade revisión por pista solo con criticidad alta o crítica, o cuando el modelo autor no tiene evidencia en el histórico (`orq stats --modelo <m>` sin muestras), porque ahí un fallo descubierto tarde cuesta más que revisar antes.
 
-Cada captura tiene un límite de **60 segundos** (`timeout` en Unix o deadline real en Windows) y limpieza del árbol de procesos propio al acabar, también si falla. Cierra navegadores y dev servers lanzados para la tarea; no mates los del usuario. Un Chrome huérfano puede mantener abierto un `codex exec` que ya produjo su informe.
+Selecciona el revisor con `rol: revision` y pasa a `orq seleccionar` los modelos que implementaron e integraron tanto en `--autores` como en `--excluir`, porque `--autores` solo ordena candidatos y puede devolver a un autor. Entre los no autores se prefiere otro proveedor. Si solo quedan autores elegibles, no lances la revisión: declara el bloqueo. `orq lanzar` aplica solo lectura al revisor. Kimi y Antigravity no tienen shell en ese modo, así que déjales el diff en un archivo del scratchpad. Lanza una sesión nueva con `<scratch>/encargo.md` como alcance original, los criterios, el estado inicial y el diff integrado, y pídele que aplique también la skill `checklist` (`<ruta real de checklist/SKILL.md>`) sobre el diff. Pide hallazgos concretos con archivo/línea, impacto y propuesta, sin editar. Consulta [referencias/cli.md](referencias/cli.md#revisión-independiente) en lugar de asumir que `codex review --uncommitted` acepta instrucciones personalizadas en cualquier versión. Un mismo agente nunca valida exclusivamente su propio trabajo.
+
+Si incluiste `security-audit` o end-to-end, hazlos sobre el resultado integrado: `security-audit` en revisión focalizada sobre lo cambiado, con pruebas automatizadas para los riesgos que encuentre, y end-to-end del flujo real con la herramienta del proyecto o, si no existe, con una ejecución real reproducible y sus evidencias.
+
+Para interfaz visual, pide a un trabajador capturas reproducibles con Chrome headless, viewport definido y ubicación en el scratchpad. Compáralas tú con la referencia: la fidelidad visual es el criterio principal de aceptación visual, junto con funcionamiento y ausencia de errores. No sustituyas mirar las capturas por leer «se ve bien» en un informe. Si no hay interfaz, no hay revisión visual.
+
+Cada captura tiene un límite de 60 segundos y limpieza de su propio árbol de procesos al acabar, también si falla ([referencias/cli.md](referencias/cli.md#procesos-y-capturas)), porque un Chrome huérfano puede mantener abierto un `codex exec` que ya produjo su informe. Cierra navegadores y dev servers lanzados para la tarea; no mates los del usuario.
 
 ## 7. Cierre
 
-Revisa el diff contra el alcance y el estado inicial, recorta añadidos no solicitados de esta ejecución y resuelve hallazgos. Delega correcciones grandes, aplica directamente solo ajustes pequeños. Repite las comprobaciones afectadas por los cambios finales y exige nueva revisión si cambia una pieza sustancial.
+Revisa el diff contra `<scratch>/encargo.md` y el estado inicial, recorta añadidos no solicitados de esta ejecución y resuelve hallazgos. Delega correcciones grandes, aplica directamente solo ajustes pequeños. Repite las comprobaciones afectadas por los cambios finales y pide una nueva revisión si cambia una pieza sustancial.
 
-Actualiza el histórico **cuando conozcas los resultados relevantes**, no cuando un trabajador declare haber terminado ([referencias/historico.md](referencias/historico.md)): `orq registrar cierre` con estado, causa, duración y métricas observadas, y `orq registrar evaluacion` por fuente (`objetiva` para pruebas/build, `revision` para hallazgos verificados, `orquestador` para tu valoración). Las correcciones o el feedback posterior del usuario se registran con `fuente: usuario`, que prevalece sobre una valoración positiva tuya.
+Actualiza el histórico cuando conozcas los resultados relevantes, no cuando un trabajador declare haber terminado ([referencias/historico.md](referencias/historico.md)): `orq registrar cierre` con estado, causa, duración y métricas observadas, y `orq registrar evaluacion` por fuente (`objetiva` para pruebas/build, `revision` para hallazgos verificados, `orquestador` para tu valoración). Las correcciones o el feedback posterior del usuario se registran con `fuente: usuario`, que prevalece sobre una valoración positiva tuya.
 
-Confirma que no quedan escritores, previews temporales ni procesos propios abiertos. Conserva informes y evidencias útiles en el scratchpad, cierra la ejecución en el histórico (`orq registrar fin-ejecucion`) y actualiza el punto de reanudación. No hagas commit/push salvo petición del usuario.
+Confirma que no quedan escritores, previews temporales ni procesos propios abiertos, y elimina los worktrees que creaste (`git worktree remove`) cuando estén fusionados. Conserva informes y evidencias útiles en el scratchpad, cierra la ejecución en el histórico (`orq registrar fin-ejecucion`) y actualiza el punto de reanudación. No hagas commit/push salvo petición del usuario.
 
 Entrega un resumen breve con:
 
 - Qué quedó terminado y qué falta.
 - Verificaciones realizadas, fallos y evidencias visuales cuando proceda.
-- Una sección **Árbol de subagentes**, con el orquestador como raíz y una rama por cada sesión realmente lanzada. Para cada subagente indica el rol, proveedor/modelo exacto, esfuerzo, acción concreta que realizó y resultado. Distingue los intentos fallidos y los relevos; si no se llegó a ejecutar la acción, indícalo. No incluyas candidatos ni tareas solo planificadas. Si no hubo lanzamientos, indica «No se lanzaron subagentes».
+- Una sección «Árbol de subagentes», con el orquestador como raíz y una rama por cada sesión realmente lanzada. Para cada subagente indica el rol, proveedor/modelo exacto, esfuerzo, acción concreta que realizó y resultado. Distingue los intentos fallidos y los relevos; si no se llegó a ejecutar la acción, indícalo. No incluyas candidatos ni tareas solo planificadas. Si no hubo lanzamientos, indica «No se lanzaron subagentes».
 - Una línea de motivo por cada selección relevante, exploración y escalado.
-- Última cuota observada con su hora, o limitación de visibilidad; nunca un saldo ni una métrica inventados.
+- Pasos condicionales omitidos y su motivo.
+- Última cuota observada con su hora, o la limitación de visibilidad, sin inventar saldos ni métricas.
 
-Ejemplo de **Árbol de subagentes**:
+Ejemplo de «Árbol de subagentes»:
 
 ```text
 Orquestador
@@ -215,3 +238,5 @@ Si todos los presupuestos útiles están al límite, cierra con estado reanudabl
 ## Consulta e inspección
 
 `orq stats [--proveedor p] [--modelo m] [--categoria c]` muestra perfiles con muestras, peso efectivo, media, cota inferior, fiabilidad y fallos operativos. `orq historial` lista asignaciones recientes con evaluaciones y motivo de selección (y avisa si alguna sigue `lanzado` con proceso inexistente). `orq modelo listar|pendientes|autorizar|banear|desbanear` inspecciona y gestiona autorizaciones de primera prueba y baneos permanentes en el histórico. `orq proveedor activar|desactivar <id>` enciende o apaga un proveedor cuando el usuario lo pida (detalle y altas de proveedores y modelos: [referencias/proveedores.md](referencias/proveedores.md)).
+
+`orq metricas [--desde FECHA] [--hasta FECHA] [--ejecucion ID] [--json]` mide el flujo por ejecución y en total, en solo lectura: lanzamientos por rol, duración, estados, fallos por causa, revisiones y cuántas encontraron problemas, revisiones por implementación y correcciones o intervenciones del usuario. Antes de cambiar esta skill o `plantillas/brief.md`, guarda su salida; tras varias ejecuciones con el cambio, compárala con la nueva para saber si el cambio ayudó. Para la release 0.9.8, el antes es `orq metricas --hasta 2026-12-12` y el después, `orq metricas --desde 2026-12-13`.

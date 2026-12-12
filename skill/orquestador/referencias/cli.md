@@ -13,19 +13,35 @@ Los adaptadores del motor `orq` aíslan las diferencias por proveedor: disponibi
 - argv fijo sin shell; modelo y esfuerzo validados contra la configuración; ejecutables limitados a los registrados por adaptador.
 - En Windows los CLI de npm son shims `.CMD` que pasan por `cmd.exe`: se rechazan argumentos con `& | < > ^ % ! "`. Por eso Codex recibe `-c model_reasoning_effort=high` sin comillas: un valor que no es TOML se toma literal, y `config/read` del app-server confirma que resulta igual que la forma entrecomillada.
 - El brief se envía por stdin como bytes UTF-8 desde `orq`, sin depender de la codificación de PowerShell 5.1.
-- stdout/stderr van a archivos, no a pipes: un hijo huérfano no bloquea al supervisor. `meta.json` guarda PID, argv, inicio, fin, duración, código de salida, estado (`terminado`, `fallido`, `timeout`, `cancelado`) y si existe el informe esperado. Si recibe `--asignacion <id>`, registra el PID en el histórico al arrancar y actualiza el cierre al terminar (estado, `codigo_salida`, `duracion_s` y `causa_fallo` cuando es inequívoca: `cuota`, `permisos` o `infraestructura` por timeout); la evaluación de calidad se registra aparte.
+- stdout/stderr van a archivos, no a pipes: un hijo huérfano no bloquea al supervisor. `meta.json` guarda PID, argv, inicio, fin, duración (`duracion_s`), timeout aplicado (`timeout_s`), código de salida, estado (`terminado`, `fallido`, `timeout`, `cancelado`) y si existe el informe esperado. Si recibe `--asignacion <id>`, registra el PID en el histórico al arrancar y actualiza el cierre al terminar (estado, `codigo_salida`, `duracion_s` y `causa_fallo` cuando es inequívoca: `cuota`, `permisos` o `infraestructura` por timeout); la evaluación de calidad se registra aparte.
 - Los trabajadores Claude por CLI emiten `stream-json` y los de Codex, eventos `--json`; `orq lanzar` guarda en `meta.json` el ID de sesión o de hilo.
 - `--add-dir` (repetible en `orq comando`/`lanzar`) añade directorios adicionales legibles por el trabajador, por ejemplo registros de dependencias locales (`~/.cargo/registry/src`, cachés de paquetes o especificaciones externas). Úsalo solo con directorios necesarios.
 - Deadline por rol (`timeouts_s`) o `--timeout`; al vencer o al pedir `orq cancelar --meta <meta.json>`, el supervisor termina solo su propio árbol (un Job de Windows propio, grupo de procesos en POSIX).
 - Desde Git Bash, MSYS convierte argumentos que empiezan por `/` en rutas de Windows (`/usage` llegó como `C:/Program Files/Git/usage`). Esto también afecta a `orq.exe`: lanza `orq` y los CLI desde PowerShell, con argv directo o con `MSYS_NO_PATHCONV=1`.
 
-Pasa siempre `--sin-sandbox-autorizado` a `orq comando` y `orq lanzar`, y a `orq seleccionar` solo para los roles `implementacion` e `integracion`. El lanzador da prioridad a solo lectura para los roles `revision` y `exploracion` y con `--solo-lectura`, así que seleccionar esos roles con la bandera admitiría candidatos sin la red o la escritura por comandos que la tarea exige. Lanza `orq lanzar --sin-sandbox-autorizado` con la capacidad background del harness cuando quieras seguir trabajando; el supervisor bloquea hasta terminar.
+Pasa siempre `--sin-sandbox-autorizado` a `orq comando` y `orq lanzar`, sin pedir confirmación de permisos, y a `orq seleccionar` solo para los roles `implementacion` e `integracion`. El lanzador da prioridad a solo lectura para los roles `revision` y `exploracion` y con `--solo-lectura`, así que seleccionar esos roles con la bandera admitiría candidatos sin la red o la escritura por comandos que la tarea exige. Lanza `orq lanzar --sin-sandbox-autorizado` con la capacidad background del harness cuando quieras seguir trabajando; el supervisor bloquea hasta terminar.
+
+## Plan y validación
+
+Antes de cada tanda con más de un escritor o con relevos, la tabla de tareas se vuelca a `<scratch>/plan.json`:
+
+```json
+{"tareas": [{"id": "P1", "fase": "pistas", "estado": "en_curso", "archivos": ["src/app.ts"], "solo_lectura": false, "modelo": "codex/gpt-6.1-sol", "sesion": "P1", "reasignada_desde": null}]}
+```
+
+`fase` es `exploracion`, `pistas`, `integracion` o `revision`, y `estado`, `pendiente`, `lanzado`, `en_curso`, `terminado`, `fallido`, `timeout` o `cancelado`. Con worktrees, `archivos` sigue siendo relativo al repositorio, para que el solape se compare entre pistas.
+
+`orq validar-plan <scratch>/plan.json` devuelve `errores` y `avisos`:
+
+- Errores: archivos con comodines; exploración o revisión que no es de solo lectura o que posee archivos; dos escritores en vuelo sobre la misma ruta o una ruta que contiene a otra; relevo (`reasignada_desde`) antes de que termine el escritor anterior; más de un integrador en vuelo, o un integrador con pistas sin terminar; un revisor que reutiliza la sesión de un autor.
+- Aviso: un revisor con el mismo modelo que un autor.
+- No exige integrador ni revisor: decidir si hacen falta es del orquestador.
 
 ## Orquestador distinto de Claude
 
 Si la sesión principal es Codex, Kimi, Antigravity u otro agente, la integración nativa `claude-agent` no está disponible (`solo_desde: claude`) y los trabajadores Claude se lanzan con `claude -p`. Los trabajadores Codex usan `codex exec` en cualquier caso. No supongas que el orquestador tiene herramientas de subagentes, background o Skill: comprueba cuáles expone y, si falta alguna, usa el supervisor, lee las skills como archivos o informa de la limitación.
 
-Cuando el orquestador es **Antigravity**:
+Cuando el orquestador es Antigravity:
 
 - Identifica tu modelo efectivo con `agy -p "/model" --output-format json` (o los metadatos de sesión) y pasa su ID base a `orq capacidad --orquestador antigravity/<modelo>` (por ejemplo `antigravity/gemini-4-neon` en lugar de `gemini-4-neon-high`), para que aplique `reserva_orquestador_pct` al presupuesto que realmente consumes (`antigravity-gemini`, `antigravity-argon` o `antigravity-3p`).
 - Los subagentes nativos de Antigravity (`invoke_subagent`: `self`, `research`, `define_subagent`) solo admiten gamas gruesas (`inherit`, `flash_lite`, `flash`, `pro`) y no permiten fijar un slug exacto ni `--effort`. Para delegación controlada con modelo y esfuerzo verificados, usa `antigravity-cli` mediante `orq lanzar`.
@@ -55,7 +71,7 @@ Solo desde un orquestador Claude Code con el plugin `orquestador` cargado, que s
   - Opcionales: `esfuerzo` (solo se muestra en la fila; el efectivo lo resuelve `orq` desde la configuración), `briefs` (rutas absolutas en orden; normalmente el bloque común guardado en el scratchpad), `scratch`, `add_dir` (lista de rutas), `asignacion` (entero), `timeout` (segundos) y `solo_lectura` (booleano).
   - Una clave desconocida, un tipo incorrecto, una primera línea que no es JSON o la falta de brief (ni `briefs` ni bloque de pista) devuelven un error que empieza por `orquestador: ` sin lanzar nada.
 - Registra antes la asignación con `orq registrar asignacion` y pasa su id en `asignacion`, igual que `--asignacion`.
-- El resultado del Agent es el informe de `salida` más una línea final de `orq lanzar` con el estado, el código de salida, la duración y la ruta de `meta.json`; si `orq` no arranca o sale con código 2, incluye su stderr.
+- El resultado del Agent es el informe de `salida` más una línea final que empieza por «orq lanzar:» y sigue con `<estado> (código <n>, <d> s de <t> s, meta <ruta>)`, donde `<d>` es la duración y `<t>` el `timeout_s` aplicado según `meta.json`. Si `meta.json` no trae un `timeout_s` numérico, termina en `<estado> (código <n>, <d> s, meta <ruta>)`. Compara `<d>` con `<t>` para saber si el trabajador terminó holgado o al límite antes de ajustar el timeout de la siguiente tarea; al trabajador no se le muestra. Si `orq` no arranca o sale con código 2, el resultado incluye su stderr.
 - Cancelar el subagente cancela `orq lanzar`: el plugin ejecuta `orq cancelar --meta <meta>` y el supervisor termina el árbol del trabajador. La asignación puede quedar en `lanzado` (`orq historial` lo avisa): ciérrala con `orq registrar cierre` y `estado: cancelado`.
 
 Ejemplo de `prompt`:
@@ -131,7 +147,7 @@ En la sesión original, `codex review --uncommitted` no se podía combinar con i
 
 - Toda tarea tiene ID, propietario de archivos y límites de tiempo acordes al encargo. No fijes 60 segundos para un agente de implementación: ese límite es para cada captura.
 - POSIX: rodea cada ejecución de captura con `timeout 60s` (GNU, o equivalente disponible) y limpia en `finally`/`trap` el grupo de procesos creado para ella.
-- Windows: `timeout.exe` solo espera; **no limita la duración de otro proceso**. Usa espera con deadline de 60 segundos en el supervisor y termina el árbol del PID propio, por ejemplo con `taskkill /PID <pid> /T /F` después de comprobar su pertenencia.
+- Windows: `timeout.exe` solo espera y no limita la duración de otro proceso. Usa espera con deadline de 60 segundos en el supervisor y termina el árbol del PID propio, por ejemplo con `taskkill /PID <pid> /T /F` después de comprobar su pertenencia.
 - `Stop-Process` sobre el padre o matar `chrome` por nombre no garantiza la limpieza correcta: puede dejar hijos o cerrar navegadores ajenos.
 - Usa un perfil temporal de navegador por captura/pista. Cierra browser/context, dev server y streams, incluso al fallar. Conserva capturas y logs; borra solo previews y recursos temporales creados por la ejecución.
 - Para reintentar o cambiar de proveedor, confirma primero que el escritor anterior y sus procesos han terminado y entrega al nuevo su informe parcial. No dupliques una tarea en varios CLI «por si acaso»; una comparación deliberada exige copias aisladas ([seleccion.md](seleccion.md)).
@@ -174,8 +190,8 @@ agy --input-format stream-json --output-format stream-json \
 `orq lanzar` lo gestiona automáticamente:
 
 - Envía el brief combinado por stdin en UTF-8 como una línea NDJSON `{"event":"user","message":{"content":"..."}}` y cierra stdin al terminar de escribirlo. Sin límite práctico de longitud ni escapes de shell.
-- Usa el slug **base** (`gemini-4-neon`, `gemini-4-argon`, `gemini-4-hydrogen`, `gemini-3.8-flash`, `claude-opus-5-5`, `claude-sonnet-5-5`) junto a `--effort <nivel>`: pasar un slug con sufijo de esfuerzo (`gemini-4-neon-high`) junto a un `--effort` distinto da error de conflicto, y pedir un esfuerzo no admitido por el modelo falla con código 1 sin rebaja silenciosa.
-- `--settings` aplica ajustes **solo para esa sesión sin guardarlos** en `settings.json`:
+- Usa el slug base (`gemini-4-neon`, `gemini-4-argon`, `gemini-4-hydrogen`, `gemini-3.8-flash`, `claude-opus-5-5`, `claude-sonnet-5-5`) junto a `--effort <nivel>`: pasar un slug con sufijo de esfuerzo (`gemini-4-neon-high`) junto a un `--effort` distinto da error de conflicto, y pedir un esfuerzo no admitido por el modelo falla con código 1 sin rebaja silenciosa.
+- `--settings` aplica ajustes solo para esa sesión, sin guardarlos en `settings.json`:
   - `agy-sin-sandbox.json` acompaña a `--dangerously-skip-permissions` y aplica `artifactReviewPolicy: "always-proceed"`, `disableSlashCommands: true` y `useG1Credits: false` (impide gastar créditos extra de pago al agotarse la cuota).
   - `agy-trabajador.json` es el perfil predeterminado del CLI para escritura si se omite `--sin-sandbox-autorizado`. Usa `--mode accept-edits --sandbox`, `proceed-in-sandbox` y `enableTerminalSandbox: true`, y también fija los tres ajustes anteriores.
   - `agy-revisor.json`: `permissions.deny` sobre `write_file(*)`, `command(*)`, `read_url(*)`, `execute_url(*)` y `mcp(*)`. En Antigravity `Deny > Ask > Allow`, de modo que bloquea escritura y shell incluso frente a reglas globales del usuario. Como no tiene shell, deja el diff en un archivo del scratchpad (incluido con `--add-dir`). No se combina con `--mode plan` porque `--disable-slash-commands` anula `--mode plan` con aviso.
