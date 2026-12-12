@@ -1,0 +1,11 @@
+{
+  "name": "orquestador-desktop",
+  "owner": { "name": "Orquestador Desktop" },
+  "plugins": [
+    {
+      "name": "orquestador",
+      "source": "./orquestador",
+      "description": "Codex, Antigravity and Kimi workers launched with orq lanzar as native Claude Code subagents"
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "name": "orquestador",
+  "version": "0.1.0",
+  "description": "Runs Codex, Antigravity and Kimi workers through orq lanzar as native Claude Code subagents",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "orqPath": {
+      "type": "string",
+      "title": "Ruta de orq",
+      "description": "Ejecutable de Orquestador Desktop que lanza a los trabajadores; por defecto, orq del PATH",
+      "default": "orq"
+    }
+  }
+}
