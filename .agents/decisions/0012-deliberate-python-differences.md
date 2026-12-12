@@ -1,5 +1,7 @@
 # Deliberate Python differences
 
+Partly superseded by [ADR 0038](0038-providers-only-interface.md): the hosted run handoff row no longer applies.
+
 ## Context
 
 The P-001–205 matrix is the compatibility baseline. Several observed defects would cause unsafe or misleading behavior in the new engine.
@@ -17,7 +19,7 @@ The P-001–205 matrix is the compatibility baseline. Several observed defects w
 | P-094 and P-117 | Claude CLI emits stream-json and records its session, per [ADR 0008](0008-claude-worker-stream.md). |
 | P-095 and P-117 | Codex emits structured stdout and records its thread, per [ADR 0010](0010-jsonl-tail-and-correlation.md). |
 | P-098 | Test simulation uses a fake executable shipped with the tests and located by `ORQ_SIMULATED_BIN` ([adapter contract](../contracts/provider-adapter.md)). Keep simulation fixture semantics and the explicit test env guard. Production distribution has no Python fixture dependency. A missing, relative or non-file `ORQ_SIMULATED_BIN` makes the probe report `ok: false` and `comando`/`lanzar` exit 2. A request without `--salida` is an invalid request with code 2 instead of a `TypeError`. The fake writes its report with LF. A quota file loses keys outside the snapshot shape. |
-| P-105–128, P-181–183 | Only with a valid [hosted run handoff](../contracts/data.md#hosted-run-handoff) context, `lanzar` also writes its launch record and a `validar-plan` without errors also writes the plan snapshot. Stdout and exit codes are unchanged. A handoff write failure adds one stderr line. Without the context there is no difference. |
+| P-105–128, P-181–183 | Only with a valid hosted run handoff context, `lanzar` also writes its launch record and a `validar-plan` without errors also writes the plan snapshot. Stdout and exit codes are unchanged. A handoff write failure adds one stderr line. Without the context there is no difference. |
 | P-107 | `lanzar` validates absolute `repo`, `scratch`, `salida` and `add_dir` paths before writing the file brief `<meta>.brief.md`. An invalid path leaves no brief file behind. |
 | P-117 | Any adapter error while reading metadata, not only an OS error, becomes `{"error": …}`. The final report is computed once and reused for the classification. The launch opens the history only for the assignment read and the PID and closure writes. It skips the writes and adds one stderr line when the assignment row changed ([ADR 0028](0028-data-integrity-guards.md)). |
 | P-121, P-162, P-197 | Automatic closure updates lifecycle fields; explicit close updates present fields. Omitted values preserve existing metrics, evidence, exit and timings; explicit null clears nullable ones. |

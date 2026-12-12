@@ -1,5 +1,7 @@
 # Crate boundaries
 
+Partly superseded by [ADR 0038](0038-providers-only-interface.md): the host in the server no longer exists.
+
 ## Context
 
 Phase 6 must verify the domain without SQLite, runtimes or adapter implementations. CLI and server share I/O use cases.

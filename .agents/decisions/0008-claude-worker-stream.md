@@ -1,5 +1,7 @@
 # Claude CLI worker stream
 
+Partly superseded by [ADR 0038](0038-providers-only-interface.md): the viewer correlation and live view no longer exist.
+
 ## Context
 
 The legacy worker emits a final JSON object and the viewer needs live messages and a session identifier.

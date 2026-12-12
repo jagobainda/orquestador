@@ -1,5 +1,7 @@
 # Hosted run coordination
 
+Superseded by [ADR 0038](0038-providers-only-interface.md).
+
 ## Context
 
 The F6b and F6c reviews found races and gaps around a hosted run: an import commit could overlap a run start, a canceled start request could leave an unsupervised run, the terminal state could reach the browser before the viewer's last frames, an answer could be consumed and then lost, external workers launched by a subagent always hung from `root`, and a permission card showed only the first 4 KiB of what the user approved.

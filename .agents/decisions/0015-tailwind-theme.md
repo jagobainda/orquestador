@@ -1,5 +1,7 @@
 # Tailwind theme
 
+Partly superseded by [ADR 0038](0038-providers-only-interface.md): the typography plugin and its token bridge no longer exist.
+
 ## Context
 
 The app has a single warm neumorphic visual system in web and desktop. Main transcript text and controls need separate contrast checks.

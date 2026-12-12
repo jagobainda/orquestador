@@ -1,5 +1,7 @@
 # JSONL tail and source correlation
 
+Partly superseded by [ADR 0038](0038-providers-only-interface.md): the viewer's polling, launch joins and live view no longer exist. Adapter parsing and the line limits remain.
+
 ## Context
 
 Windows file watcher notifications can lag live appends. Multiple vendors emit overlapping live and persisted projections.

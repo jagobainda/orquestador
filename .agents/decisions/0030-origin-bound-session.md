@@ -1,5 +1,7 @@
 # Origin-bound session
 
+Partly superseded by [ADR 0038](0038-providers-only-interface.md): WebSocket tickets no longer exist.
+
 ## Context
 
 Cookies are not isolated by port (RFC 6265 §8.5). Any service on another `127.0.0.1` port that the browser visits receives the `orq_<port>` cookie of [ADR 0003](0003-loopback-authentication.md) and can replay it against the whole API from outside the browser.

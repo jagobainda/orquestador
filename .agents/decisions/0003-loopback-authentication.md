@@ -2,6 +2,8 @@
 
 Partly superseded by [ADR 0030](0030-origin-bound-session.md): the session cookie is replaced by an origin-bound session secret and single-use WebSocket tickets. Host, Origin, the launch token and the CSP below still apply.
 
+Partly superseded by [ADR 0038](0038-providers-only-interface.md): WebSocket tickets and the `ws://` CSP source no longer exist.
+
 ## Context
 
 Loopback alone does not distinguish an app client from a rebinding site or cross-site request.

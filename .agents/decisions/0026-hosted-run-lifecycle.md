@@ -1,5 +1,7 @@
 # Hosted run lifecycle
 
+Superseded by [ADR 0038](0038-providers-only-interface.md).
+
 ## Context
 
 The hosted Claude session, the store and the WebSocket timeline must agree on run state across exits, stops and server restarts.

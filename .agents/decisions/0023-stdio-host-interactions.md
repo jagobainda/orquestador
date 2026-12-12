@@ -1,12 +1,14 @@
 # Stdio host interactions
 
+Superseded by [ADR 0038](0038-providers-only-interface.md).
+
 ## Context
 
 The host needs questions and approvals alongside the Claude conversation. E2d examined the Agent SDK control channel and an HTTP MCP fallback. The authorized `informes/H1-humo.md` smoke test passed all nine checks on Claude Code 2.1.334, including native questions, select/deny/allow, interruption, resume and a background child permission.
 
 ## Decision
 
-Use `--permission-prompt-tool stdio` with the SDK-style `initialize` handshake. Native `AskUserQuestion` arrives as `can_use_tool` and ordinary permission requests use the same path. Correlate responses to outgoing requests by host-generated IDs and ignore echoed replies to CLI-originated requests. Accept recurring `system/init` and use session lifecycle signals to distinguish turn completion from idle. Keep a transport-independent UI contract. Remove every inherited `CLAUDE*` variable except `CLAUDE_CONFIG_DIR` and set the intended child flags explicitly, as the [host contract](../contracts/orchestrator-host.md#hosted-claude-in-v1) lists. Remembered permissions use only allow-rule suggestions rewritten to the session destination ([interaction contract](../contracts/questions-permissions.md#claude-stdio-mapping)).
+Use `--permission-prompt-tool stdio` with the SDK-style `initialize` handshake. Native `AskUserQuestion` arrives as `can_use_tool` and ordinary permission requests use the same path. Correlate responses to outgoing requests by host-generated IDs and ignore echoed replies to CLI-originated requests. Accept recurring `system/init` and use session lifecycle signals to distinguish turn completion from idle. Keep a transport-independent UI contract. Remove every inherited `CLAUDE*` variable except `CLAUDE_CONFIG_DIR` and set the intended child flags explicitly, as the host contract lists. Remembered permissions use only allow-rule suggestions rewritten to the session destination (interaction contract).
 
 ## Consequences
 

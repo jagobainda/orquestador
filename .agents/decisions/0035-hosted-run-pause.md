@@ -1,5 +1,7 @@
 # Hosted run pause
 
+Superseded by [ADR 0038](0038-providers-only-interface.md).
+
 ## Context
 
 The user must be able to pause the hosted orchestrator and resume the same conversation without losing subagent work. Tests with Claude Code 2.1.334 in stream-json showed that `interrupt` cancels every running native `Agent` subagent, even after the turn has ended, and those subagents cannot be resumed. Closing stdin does not pause: the CLI keeps starting turns when a background task finishes and exits afterwards. Ending the process closes the owned job, which kills native subagents and every `orq lanzar` child. `--resume` restores the conversation but the unfinished work is lost. A `PreToolUse` hook registered in `initialize` and answered over stdio denies root tool calls even under `bypassPermissions`, while subagent calls carry `agent_id` and can be told apart.

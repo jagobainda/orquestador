@@ -20,13 +20,13 @@ code critically, so bugs that contradict a comment go unnoticed. Details in
 
 ## Architecture
 
-A Rust workspace isolates the pure domain in `orq-core`. The engine shares provider adapters, SQLite storage and process ownership between the `orq` CLI and axum. Axum serves one React + TypeScript + Vite frontend with Tailwind CSS 4 and `@tailwindcss/vite`. Tauri 2 opens that same UI over loopback. Playwright exercises the installed interfaces with synthetic fixtures and fake CLIs. Inno Setup packages the Windows executables.
+A Rust workspace isolates the pure domain in `orq-core`. The engine shares provider adapters, SQLite storage and process ownership between the `orq` CLI and axum. Axum serves one React + TypeScript + Vite Providers page with Tailwind CSS 4 and `@tailwindcss/vite`. Tauri 2 opens that same page over loopback. The Claude Code plugin in `claude-plugin/` runs `orq lanzar` for Codex, Antigravity and Kimi workers as native subagents. Playwright exercises the installed interfaces with synthetic fixtures and fake CLIs. Inno Setup packages the Windows executables.
 
 - [Architecture and allowed dependencies](.agents/architecture.md)
 - [Design: theme, tokens, color, accessibility and UI rules](DESIGN.md)
 - [Provider addition and removal](.agents/adding-a-provider.md)
 - [Architecture decisions](.agents/decisions/README.md)
-- [CLI contract](.agents/contracts/orq-cli.md) and [HTTP/WebSocket contract](.agents/contracts/http-ws-api.md)
+- [CLI contract](.agents/contracts/orq-cli.md), [HTTP contract](.agents/contracts/http-api.md) and [Claude Code plugin contract](.agents/contracts/claude-code-plugin.md)
 
 ## Commands after scaffolding
 
@@ -45,6 +45,9 @@ Run from the repository root in PowerShell. Install and lock dependencies in pha
 | Workspace build | `cargo build --workspace --locked` |
 | Desktop build | `npm --prefix web run tauri:build` |
 | Python differential parity | `cargo test --locked -p orq-cli --test parity -- --include-ignored` |
+| Plugin manifest | `claude plugin validate claude-plugin/orquestador` |
+| Plugin typecheck | `npx --prefix web tsc -p claude-plugin/orquestador` |
+| Plugin tests | `claude plugin test claude-plugin/orquestador` |
 | Web end-to-end | `npm --prefix e2e test` |
 | Tauri smoke | `npm --prefix e2e run test:desktop` |
 | Installer smoke | `npm --prefix e2e run test:installer` |
@@ -56,5 +59,6 @@ The differential suite requires Python and `ORQ_PYTHON_SKILL_DIR` pointing to a 
 - Build `web` before the end-to-end suites, because the server embeds the built assets.
 - The end-to-end, desktop and installer suites honor `CARGO_TARGET_DIR`.
 - `test:desktop` runs `tauri:build` itself and fails while another app instance is open, since the single instance focuses it and the test copy exits.
+- The plugin typecheck needs the declarations that an interactive `claude --plugin-dir claude-plugin/orquestador` session writes to `claude-plugin/orquestador/.claude-plugin/types/`. They are not committed.
 - Vitest fails when the working directory has a lowercase drive letter (`c:\…`, the Bash default). Run web commands from PowerShell or after `cd web`.
 - `test:installer` includes the release build, then installs and uninstalls on this machine. It stops without touching anything if a real installation exists. Run it at most once per change set.

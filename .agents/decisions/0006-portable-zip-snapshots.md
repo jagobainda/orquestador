@@ -1,5 +1,7 @@
 # Portable ZIP snapshots
 
+Partly superseded by [ADR 0038](0038-providers-only-interface.md): the ZIP archive, export and import no longer exist. Replacement, recovery and the schema shape check remain for migration.
+
 ## Context
 
 Export must include committed WAL history and avoid machine-local records or credentials.

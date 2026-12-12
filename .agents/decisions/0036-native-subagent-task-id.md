@@ -1,5 +1,7 @@
 # Native subagent task ID
 
+Superseded by [ADR 0038](0038-providers-only-interface.md).
+
 ## Context
 
 Native Claude subagents launched with `Agent` and `subagent_type: "general-purpose"` showed no role, because the server only maps `Explore` and the legacy Spanish roles. The plan assigns each task a phase, but the `Agent` call carries no task ID. Assuming implementation for every `general-purpose` agent is wrong for reviews, and matching by launch order against history assignments breaks with parallel launches.

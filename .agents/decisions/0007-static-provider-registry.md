@@ -1,5 +1,7 @@
 # Static provider registry
 
+Partly superseded by [ADR 0038](0038-providers-only-interface.md): the viewer no longer exists. The generic adapter remains the fallback for unknown historical integration IDs.
+
 ## Context
 
 Configuration, execution and presentation need to recognize new integrations from one source.

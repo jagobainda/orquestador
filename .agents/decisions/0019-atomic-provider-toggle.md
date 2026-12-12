@@ -1,5 +1,7 @@
 # Atomic provider toggle
 
+Partly superseded by [ADR 0038](0038-providers-only-interface.md): the hosted orchestrator and the toggle scope notice no longer exist.
+
 ## Context
 
 Web and CLI both update configuration and a user may edit the file in another process.

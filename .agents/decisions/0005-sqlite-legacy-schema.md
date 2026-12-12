@@ -1,5 +1,7 @@
 # SQLite legacy schema
 
+Partly superseded by [ADR 0038](0038-providers-only-interface.md): there is no separate app SQLite file.
+
 ## Context
 
 The historical store already has v1, v2 and v3 files. Web and CLI can perform independent reads and short writes.

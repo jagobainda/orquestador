@@ -1,5 +1,7 @@
 # Shared axum UI
 
+Partly superseded by [ADR 0038](0038-providers-only-interface.md): there is no WebSocket client, folder-picker hook or tray.
+
 ## Context
 
 Web and desktop need one frontend and one server. Desktop needs native folder selection and tray behavior.

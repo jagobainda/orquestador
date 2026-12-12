@@ -1,5 +1,7 @@
 # Desktop window lifecycle
 
+Partly superseded by [ADR 0038](0038-providers-only-interface.md): there is no tray and no active run, so closing the window quits.
+
 ## Context
 
 Closing the window must not stop an active run by accident, and isolated tests must not create the real WebView2 profile.

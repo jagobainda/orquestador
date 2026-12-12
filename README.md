@@ -4,12 +4,13 @@
 
 # Orquestador Desktop
 
-A Windows desktop app and local web app that host Claude **orquestador**
-sessions, plus the `orq` CLI that runs their deterministic tools.
+The `orq` CLI behind the Claude **orquestador** skill, a Claude Code plugin
+that runs Codex, Antigravity and Kimi workers as native subagents, and a
+Windows desktop app and local web app to manage providers.
 
-Pick a project, choose an enabled Claude model and write a prompt. Follow
-subagents and console actions in the live tree, and answer questions or
-permission requests in the «Orquestador» dialog.
+Run the skill in Claude Code. Each worker appears in the Agent map with its
+provider and model, shows its progress live and returns its report, without
+spending Claude tokens.
 
 </div>
 
@@ -17,14 +18,15 @@ permission requests in the «Orquestador» dialog.
 
 | Component | Description |
 | --- | --- |
-| **Orquestador Desktop** | Windows app that opens the shared UI in a WebView2 window and stays in the tray while a run is active. |
-| **`orq-server`** | The same UI served in your browser at `http://127.0.0.1`. |
+| **Orquestador Desktop** | Windows app that opens the Providers page in a WebView2 window, to enable providers and check their quotas. |
+| **`orq-server`** | The same page served in your browser at `http://127.0.0.1`. |
 | **`orq`** | Spanish CLI for configuration, quotas, model selection, supervised launches and history, with parity with the former Python `orq.py`. It works without the app or a Python runtime. |
 | **`orquestador` skill** | [skill/orquestador](skill/orquestador/SKILL.md) contains only Markdown and calls `orq` for every deterministic step. |
+| **`orquestador` plugin** | [claude-plugin/orquestador](claude-plugin/orquestador/) adds the agent types `orquestador:codex`, `orquestador:antigravity` and `orquestador:kimi` to Claude Code. Each one runs `orq lanzar`. |
 
 The CLI and both app modes share one data folder, `%LOCALAPPDATA%\OrquestadorDesktop`,
 or the absolute path in `ORQ_DATA_DIR`. It holds `proveedores.json`,
-`politica.json`, the `historico.sqlite3` history and the app's run records.
+`politica.json` and the `historico.sqlite3` history.
 
 ## Requirements
 
@@ -32,9 +34,9 @@ or the absolute path in `ORQ_DATA_DIR`. It holds `proveedores.json`,
 - [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/),
   included in current Windows installations. Setup stops and links to it when
   it is missing.
-- [Claude Code](https://docs.anthropic.com/en/docs/claude-code/overview)
-  2.1.334 or newer, signed in and available in `PATH`, with the `orquestador`
-  skill installed. The app hosts the orchestrator through it.
+- [Claude Code](https://docs.anthropic.com/en/docs/claude-code/overview) in
+  the terminal, VS Code or the desktop app, signed in, with the `orquestador`
+  skill and plugin installed. The plugin was tested with Claude Code 2.1.341.
 - Optional: the CLIs of the worker providers you enable in `proveedores.json`,
   such as Codex CLI, Kimi Code or Google Antigravity CLI, each signed in.
 
@@ -73,6 +75,30 @@ The release script also writes portable executables to `releases\`:
 `OrquestadorDesktop-<version>.exe`, `orq-<version>.exe` and
 `orq-server-<version>.exe`.
 
+### Claude Code plugin
+
+The repository folder `claude-plugin` is a local marketplace. In a terminal,
+add it and install the plugin for your user:
+
+```powershell
+claude plugin marketplace add <repository>\claude-plugin
+claude plugin install orquestador@orquestador-desktop
+```
+
+`claude plugin install orquestador --marketplace <repository>\claude-plugin`
+does both in one step. The installed plugin loads in the terminal, in VS Code
+and in the Code tab of the desktop app. In the desktop app you can also click
+**+** next to the prompt box, then **Plugins → Add marketplace**, enter the
+path of the `claude-plugin` folder and then **Add plugin** for `orquestador`.
+
+To load the folder without installing it, set `CLAUDE_CODE_PLUGIN_DIRS` to the
+absolute path of `claude-plugin\orquestador`, in your environment or in the
+`env` block of `~/.claude/settings.json`.
+
+The plugin runs `orq` from `PATH`. Set its `orqPath` option to an absolute
+path when `orq` is elsewhere, for example with
+`--config orqPath=<path>\orq.exe` on `claude plugin install`.
+
 ## Migrate from the Python skill
 
 `orq` does not create configuration on its own. On an empty data folder, either
@@ -101,9 +127,8 @@ replaces it after saving a backup in `backups\` inside the data folder.
 
 ### Desktop mode
 
-Open **Orquestador Desktop** from the Start menu. Closing the window while any
-project has an active run hides it in the tray. The tray offers only showing
-the window and quitting. Quitting with active runs asks for confirmation.
+Open **Orquestador Desktop** from the Start menu. Closing the window quits the
+app.
 
 ### Web mode
 
@@ -122,11 +147,8 @@ URL: http://127.0.0.1:4317/auth?token=...
 Open the printed URL in your browser. Each launch URL works once. If the page
 asks for it again, restart `orq-server` and open the new URL. An occupied port
 explicitly selected through `--port <port>` or `ORQ_PORT` causes startup to fail.
-Pass `--port 0` to request any free port. Stop the server with `Ctrl+C`. Closing
-a browser tab leaves runs active.
-
-In both modes, one instance can run several projects at once, with one active
-orchestrator per project. Starting a second server on the same data folder fails.
+Pass `--port 0` to request any free port. Stop the server with `Ctrl+C`.
+Starting a second server on the same data folder fails.
 
 ## Use `orq`
 
@@ -156,17 +178,13 @@ flag. JSON arguments accept an inline object, a file path or `-` for stdin.
 Exit code `0` means success, `1` a runtime failure and `2` a usage or validation
 error. The full surface is in the [CLI contract](.agents/contracts/orq-cli.md).
 
-## Export and import
+## Move your data
 
-The **Datos** panel exports a portable ZIP with `proveedores.json`,
-`politica.json`, `historico.sqlite3` and a manifest. Transcripts, credentials,
-logs and app run records stay on the machine.
-
-To import, choose a ZIP exported by the app. The app validates it and shows a
-preview before changing anything. Select **Confirmar importación** to replace
-the current configuration and history; a backup of the current data is saved
-first. The preview expires after 10 minutes. Confirm the import once all
-projects' active runs have ended.
+There is no export or import. To move your setup to another machine, close
+the app and every `orq` process, then copy `proveedores.json`, `politica.json`
+and `historico.sqlite3` from the data folder, plus `historico.sqlite3-wal` if
+it exists. Copy them into the data folder of the other machine while nothing
+there uses it.
 
 ## How it is tested
 
@@ -178,6 +196,7 @@ CLIs. Run these from the repository root:
 | Rust format, lint and tests | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked` |
 | Web format, lint, types and tests | `npm --prefix web run format:check`, `npm --prefix web run lint`, `npm --prefix web run typecheck`, `npm --prefix web test` |
 | Python parity | `cargo test --locked -p orq-cli --test parity -- --include-ignored` |
+| Plugin manifest, types and tests | `claude plugin validate claude-plugin/orquestador`, `npx --prefix web tsc -p claude-plugin/orquestador`, `claude plugin test claude-plugin/orquestador` |
 | Web end-to-end | `npm --prefix e2e test` |
 | Desktop smoke | `npm --prefix e2e run test:desktop` |
 | Installer smoke | `npm --prefix e2e run test:installer` |
@@ -224,5 +243,6 @@ to sign with Certum.
 - [Design](DESIGN.md)
 - [Adding a provider](.agents/adding-a-provider.md)
 - [Architecture decisions](.agents/decisions/README.md)
-- [HTTP/WebSocket contract](.agents/contracts/http-ws-api.md) and
-  [data contract](.agents/contracts/data.md)
+- [HTTP contract](.agents/contracts/http-api.md),
+  [data contract](.agents/contracts/data.md) and
+  [Claude Code plugin contract](.agents/contracts/claude-code-plugin.md)

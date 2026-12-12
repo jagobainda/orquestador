@@ -1,5 +1,7 @@
 # Safe markdown
 
+Partly superseded by [ADR 0038](0038-providers-only-interface.md): Markdown is no longer rendered. The navigation lock, CSP and redaction remain.
+
 ## Context
 
 Orchestrator and worker transcripts contain untrusted authored text and tool output.

@@ -1,5 +1,7 @@
 # Transcript attribution and dedup
 
+Superseded by [ADR 0038](0038-providers-only-interface.md).
+
 ## Context
 
 Adapters emit `ObservedEvent{dedup_key, event}` with worker-local IDs. Dedup keys are not persisted, the UI indexes transcript frames only by `id`, and stable Rust does not expose Windows file IDs. NTFS tunneling keeps the creation time across an atomic replace.

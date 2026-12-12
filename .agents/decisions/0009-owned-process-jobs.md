@@ -1,5 +1,7 @@
 # Owned process Jobs
 
+Partly superseded by [ADR 0038](0038-providers-only-interface.md): the hosted orchestrator spawn and nested hosted jobs no longer exist.
+
 ## Context
 
 PID or image-name termination can affect unrelated processes and can miss descendants. Many CLI installations expose npm shims.

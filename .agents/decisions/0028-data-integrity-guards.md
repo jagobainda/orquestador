@@ -1,5 +1,7 @@
 # Data integrity guards
 
+Partly superseded by [ADR 0038](0038-providers-only-interface.md): the import base revision no longer exists.
+
 ## Context
 
 The portable set can be replaced while other processes read it, `--db` can name the legacy Python history, and the first configuration install publishes two files. Each case can leave mixed, foreign or partial data that the next operation trusts.
