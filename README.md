@@ -1,8 +1,6 @@
 <div align="center">
 
-<img src="src-tauri/icons/icon.png" alt="Orquestador Desktop" width="64" height="64">
-
-# Orquestador Desktop
+# Orquestador
 
 One Claude Code session leading a team of Claude, Codex, Antigravity and Kimi agents.
 
@@ -40,7 +38,7 @@ shows how much quota it has left.
 
 ## Get started
 
-Orquestador Desktop runs on Windows 10 and 11. Download the latest setup from
+Orquestador runs on Windows 10 and 11. Download the latest setup from
 [Releases](https://github.com/jagobainda/orquestador/releases/latest) and follow
 the [installation guide](INSTALL.md).
 
