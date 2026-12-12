@@ -55,7 +55,6 @@ describe("ProvidersPanel", () => {
     );
     expect(html).toContain("Proveedores");
     expect(html).toContain("Cargando proveedores…");
-    expect(html).not.toContain("ejecución activa");
   });
 
   const panel = (providers: Provider[]) =>

@@ -10,22 +10,12 @@ import {
   focusRing,
   rowClass,
   useFailure,
-} from "../chat/ui";
+} from "../../app/ui";
 import { ProviderMarker } from "./ProviderMarker";
-import {
-  observationText,
-  quotaText,
-  TOGGLE_SCOPE,
-  toggleFailure,
-} from "./providers";
+import { observationText, quotaText, toggleFailure } from "./providers";
 
 export function ProvidersPanel() {
-  const {
-    providers: list,
-    activeRuns,
-    reloadProviders,
-    notifyError,
-  } = useApp();
+  const { providers: list, reloadProviders, notifyError } = useApp();
   const [saving, setSaving] = useState(false);
   const { message, setMessage, fail } = useFailure();
 
@@ -65,11 +55,6 @@ export function ProvidersPanel() {
           Actualizar
         </button>
       </div>
-      {activeRuns.length > 0 && (
-        <p role="status" className={`mt-4 ${alertClass}`}>
-          {TOGGLE_SCOPE}
-        </p>
-      )}
       {message !== null && (
         <p role="alert" className={`mt-4 ${alertClass}`}>
           {message}

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 import { chromium, expect, test } from "@playwright/test";
@@ -61,17 +61,11 @@ test("the desktop window serves the app on loopback, keeps navigation inside it 
         await test.step("serves the authenticated shell under the CSP", async () => {
           const response = await page.reload();
           expect(response?.headers()["content-security-policy"]).toBe(
-            expectedCsp(origin),
+            expectedCsp,
           );
           await expectLinkedShell(page);
-          const capabilities = await fetchApi(page, "/capabilities");
-          expect(capabilities).toMatchObject({
-            status: 200,
-            body: { nativeFolderPicker: true },
-          });
-          expect((await fetch(`${origin}/api/v1/capabilities`)).status).toBe(
-            401,
-          );
+          expect((await fetchApi(page, "/providers")).status).toBe(200);
+          expect((await fetch(`${origin}/api/v1/providers`)).status).toBe(401);
         });
 
         await test.step("captures the window at its fixed size", async () => {
@@ -115,34 +109,12 @@ test("the desktop window serves the app on loopback, keeps navigation inside it 
           expect(pages(browser).length).toBe(before);
         });
 
-        await test.step("exports the data as a blob download", async () => {
-          await page.getByRole("link", { name: "Datos" }).click();
-          const download = page.waitForEvent("download");
-          await page
-            .getByRole("region", { name: "Datos" })
-            .getByRole("button", { name: "Exportar datos" })
-            .click();
-          const archive = await download;
-          expect(archive.url()).toMatch(/^blob:/);
-          expect(archive.suggestedFilename()).toMatch(
-            /^orquestador-datos-\d{4}-\d{2}-\d{2}\.zip$/,
-          );
-          const archivePath = test
-            .info()
-            .outputPath(archive.suggestedFilename());
-          await archive.saveAs(archivePath);
-          expect(readFileSync(archivePath).subarray(0, 2).toString()).toBe(
-            "PK",
-          );
-          expect(page.url()).toBe(`${origin}/#datos`);
-        });
-
         expect(violations).toEqual([]);
       } finally {
         await browser.close();
       }
 
-      await test.step("closing the window without an active run ends the app", async () => {
+      await test.step("closing the window ends the app", async () => {
         expect(closeMainWindow(app.pid!)).toBe(true);
         await expect.poll(() => app.exitCode, { timeout: 15_000 }).toBe(0);
         await expect

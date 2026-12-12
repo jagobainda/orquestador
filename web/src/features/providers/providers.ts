@@ -1,10 +1,6 @@
 import { isApiError } from "../../api/client";
 import type { ProviderQuota } from "../../api/types";
-import { errorText } from "../chat/ui";
-import { formatNumber } from "../history/stats";
-
-export const TOGGLE_SCOPE =
-  "Hay ejecuciones activas: el cambio solo afecta a las próximas selecciones. Los orquestadores y los trabajadores en curso siguen igual.";
+import { errorText } from "../../app/ui";
 
 const REVISION_CONFLICT =
   "La configuración ha cambiado en otro lugar. Se ha recargado la lista; revisa el estado y vuelve a intentarlo.";
@@ -13,7 +9,7 @@ export function quotaText(quota: ProviderQuota): string {
   const remaining =
     quota.remainingPct === null
       ? "sin observación"
-      : `${formatNumber(quota.remainingPct, 1)} % restante`;
+      : `${quota.remainingPct.toLocaleString("es-ES", { maximumFractionDigits: 1 })} % restante`;
   return quota.blocked
     ? `${quota.budgetId}: bloqueada, ${remaining}`
     : `${quota.budgetId}: ${remaining}`;

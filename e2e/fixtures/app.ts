@@ -28,7 +28,6 @@ function executable(directory: string, name: string): string {
 export const binaries = {
   server: executable(join(targetDir, "debug"), "orq-server"),
   orq: executable(join(targetDir, "debug"), "orq"),
-  host: executable(join(fakeTargetDir, "debug"), "claude"),
   worker: executable(join(fakeTargetDir, "debug"), "fake-worker"),
 };
 
@@ -115,10 +114,8 @@ export async function startServer(
   return { launchUrl, process: child };
 }
 
-export function expectedCsp(origin: string): string {
-  const port = new URL(origin).port;
-  return `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' ws://127.0.0.1:${port}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`;
-}
+export const expectedCsp =
+  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 
 export function rgbFromHex(hex: string): string {
   const value = Number.parseInt(hex.slice(1), 16);
@@ -138,9 +135,9 @@ export async function fetchApi(
 }
 
 export async function expectLinkedShell(page: Page): Promise<void> {
-  await expect(page.getByTestId("socket-state")).toHaveText(
-    "Sin conexión en vivo",
-  );
+  await expect(
+    page.getByRole("heading", { name: "Orquestador Desktop", level: 1 }),
+  ).toBeVisible();
   const providers = (await fetchApi(page, "/providers")).body as {
     providers: { color: string }[];
   };

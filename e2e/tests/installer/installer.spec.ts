@@ -262,7 +262,7 @@ test("silent per-user setup installs, runs and uninstalls without leaving traces
           await expect.poll(() => Boolean(appPage(browser))).toBe(true);
           const page = appPage(browser)!;
           await expectLinkedShell(page);
-          expect((await fetchApi(page, "/capabilities")).status).toBe(200);
+          expect((await fetchApi(page, "/providers")).status).toBe(200);
         } finally {
           await browser.close();
         }
@@ -281,7 +281,7 @@ test("silent per-user setup installs, runs and uninstalls without leaving traces
       );
       try {
         const origin = new URL(server.launchUrl).origin;
-        expect((await fetch(`${origin}/api/v1/capabilities`)).status).toBe(401);
+        expect((await fetch(`${origin}/api/v1/providers`)).status).toBe(401);
       } finally {
         await stopProcessTree(server.process);
       }

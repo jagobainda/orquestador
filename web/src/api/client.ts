@@ -1,22 +1,6 @@
-import type {
-  ActiveRun,
-  Answer,
-  Capabilities,
-  ErrorBody,
-  ErrorCode,
-  EventPage,
-  ImportPreview,
-  OrchestratorModels,
-  Project,
-  Provider,
-  Run,
-  RunSnapshot,
-  RunStart,
-  Stat,
-  StatsFilter,
-} from "./types";
+import type { ErrorBody, ErrorCode, Provider } from "./types";
 
-export const API_ROOT = "/api/v1";
+const API_ROOT = "/api/v1";
 
 const SESSION_KEY = "orq-session";
 const SESSION_FRAGMENT = "#session=";
@@ -74,14 +58,6 @@ async function send(path: string, init: ApiInit = {}): Promise<Response> {
   return response;
 }
 
-export async function request<T>(path: string, init: ApiInit = {}): Promise<T> {
-  const response = await send(path, init);
-  if (response.status === 204) {
-    return undefined as T;
-  }
-  return (await response.json()) as T;
-}
-
 function json(
   method: string,
   body: unknown,
@@ -102,60 +78,7 @@ async function withEtag<T>(
   return { ...body, etag: resolved.headers.get("ETag") ?? "" };
 }
 
-function statsPath(filter: StatsFilter): string {
-  const query = new URLSearchParams(
-    Object.entries(filter).flatMap(([key, value]) =>
-      value === undefined ? [] : [[key, value]],
-    ),
-  ).toString();
-  return query === "" ? "/stats" : `/stats?${query}`;
-}
-
-const runPath = (runId: string) => `/runs/${encodeURIComponent(runId)}`;
-
 export const api = {
-  capabilities: () => request<Capabilities>("/capabilities"),
-  activeRuns: () => request<{ activeRuns: ActiveRun[] }>("/active-runs"),
-  orchestratorModels: () => request<OrchestratorModels>("/orchestrator-models"),
-  socketTicket: async () =>
-    (await request<{ ticket: string }>("/ws-tickets", { method: "POST" }))
-      .ticket,
-  projects: () => request<{ projects: Project[] }>("/projects"),
-  openProject: (path: string) =>
-    request<{ project: Project }>("/projects", json("POST", { path })),
-  pickProject: () =>
-    request<{ project: Project | null }>("/projects/pick", { method: "POST" }),
-  runs: (projectId: string) =>
-    request<{ runs: Run[] }>(`/projects/${encodeURIComponent(projectId)}/runs`),
-  startRun: (start: RunStart) =>
-    request<{ run: Run }>("/runs", json("POST", start)),
-  run: (runId: string) => request<RunSnapshot>(runPath(runId)),
-  events: (runId: string, after: number, limit: number) =>
-    request<EventPage>(
-      `${runPath(runId)}/events?after=${after}&limit=${limit}`,
-    ),
-  sendMessage: (runId: string, messageId: string, text: string) =>
-    request<{ messageId: string }>(
-      `${runPath(runId)}/messages`,
-      json("POST", { messageId, text }),
-    ),
-  stopRun: (runId: string) =>
-    request<{ state: "stopping" }>(
-      `${runPath(runId)}/stop`,
-      json("POST", { confirmed: true }),
-    ),
-  pauseRun: (runId: string) =>
-    request<{ state: "paused" }>(`${runPath(runId)}/pause`, { method: "POST" }),
-  resumeRun: (runId: string) =>
-    request<{ state: "running" | "awaiting_input" }>(
-      `${runPath(runId)}/resume`,
-      { method: "POST" },
-    ),
-  answer: (runId: string, interactionId: string, answer: Answer) =>
-    request<void>(
-      `${runPath(runId)}/interactions/${encodeURIComponent(interactionId)}/answer`,
-      json("POST", answer),
-    ),
   providers: () => withEtag<{ providers: Provider[] }>(send("/providers")),
   setProviderEnabled: (providerId: string, etag: string, enabled: boolean) =>
     withEtag<{ provider: Provider }>(
@@ -163,19 +86,5 @@ export const api = {
         `/providers/${encodeURIComponent(providerId)}`,
         json("PATCH", { enabled }, { "If-Match": etag }),
       ),
-    ),
-  stats: (filter: StatsFilter = {}) =>
-    request<{ rows: Stat[] }>(statsPath(filter)),
-  exportData: async () => (await send("/data/export")).blob(),
-  previewImport: (archive: Blob) =>
-    request<ImportPreview>("/data/import/preview", {
-      method: "POST",
-      headers: { "Content-Type": "application/zip" },
-      body: archive,
-    }),
-  commitImport: (importId: string) =>
-    request<void>(
-      `/data/import/${encodeURIComponent(importId)}/commit`,
-      json("POST", { confirmed: true }),
     ),
 };

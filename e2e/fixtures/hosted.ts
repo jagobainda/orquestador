@@ -6,7 +6,7 @@ import {
   realpathSync,
   writeFileSync,
 } from "node:fs";
-import { delimiter, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { test as base, expect, type Page } from "@playwright/test";
 
@@ -17,7 +17,6 @@ import {
   stopProcessTree,
   temporaryDirectory,
 } from "./app";
-import { host, readHostLaunches, writeScript, type Step } from "./fakeHost";
 
 export { expect };
 
@@ -72,17 +71,8 @@ const SIMULATED_PROVIDER = {
 export interface Sandbox {
   dataDir: string;
   projectDir: string;
-  scriptPath: string;
-  logPath: string;
-  argvPath: string;
   environment: NodeJS.ProcessEnv;
-  gate(name: string): Gate;
   remove(): void;
-}
-
-export interface Gate {
-  step: Step;
-  open(): void;
 }
 
 export function createSandbox(): Sandbox {
@@ -101,32 +91,18 @@ export function createSandbox(): Sandbox {
   return {
     dataDir,
     projectDir,
-    scriptPath: path("guion.txt"),
-    logPath: path("stdin.jsonl"),
-    argvPath: path("argv.txt"),
     environment: {
       ...inherited,
-      PATH: [dirname(binaries.host), dirname(binaries.orq)].join(delimiter),
+      PATH: dirname(binaries.orq),
       ORQ_DATA_DIR: dataDir,
       ORQUESTADOR_SIMULADO: "1",
       ORQ_SIMULATED_BIN: binaries.worker,
-      ORQ_FAKE_HOST_SCRIPT: path("guion.txt"),
-      ORQ_FAKE_HOST_LOG: path("stdin.jsonl"),
-      ORQ_FAKE_HOST_ARGV: path("argv.txt"),
       CLAUDE_CONFIG_DIR: path("vendor", "claude"),
       CODEX_HOME: path("vendor", "codex"),
       KIMI_CODE_HOME: path("vendor", "kimi"),
     },
-    gate: (name) => ({
-      step: host.gate(path(name)),
-      open: () => writeFileSync(path(name), ""),
-    }),
     remove: root.remove,
   };
-}
-
-export function hostLaunches(sandbox: Sandbox): string[][] {
-  return readHostLaunches(sandbox.argvPath);
 }
 
 export function seedConfiguration(dataDir: string): void {
@@ -151,12 +127,7 @@ export function runOrq(sandbox: Sandbox, args: string[]): unknown {
   return JSON.parse(result.stdout);
 }
 
-export interface App extends Sandbox {
-  origin: string;
-  script(steps: Step[]): void;
-}
-
-export const test = base.extend<{ app: App }>({
+export const test = base.extend<{ app: Sandbox }>({
   app: async ({ page }, use) => {
     const sandbox = createSandbox();
     try {
@@ -164,11 +135,7 @@ export const test = base.extend<{ app: App }>({
       const server = await startServer(sandbox.environment);
       try {
         await page.goto(server.launchUrl);
-        await use({
-          ...sandbox,
-          origin: new URL(server.launchUrl).origin,
-          script: (steps) => writeScript(sandbox.scriptPath, steps),
-        });
+        await use(sandbox);
       } finally {
         await stopProcessTree(server.process);
       }
@@ -177,70 +144,6 @@ export const test = base.extend<{ app: App }>({
     }
   },
 });
-
-export async function openProject(page: Page, path: string): Promise<void> {
-  await page.getByLabel("Carpeta del proyecto").fill(path);
-  await page.getByRole("button", { name: "Abrir", exact: true }).click();
-  await expect(page.getByRole("button", { name: path })).toHaveAttribute(
-    "aria-current",
-    "true",
-  );
-}
-
-export function promptField(page: Page) {
-  return page.getByRole("textbox", { name: "Prompt del orquestador" });
-}
-
-export function modelField(page: Page) {
-  return page.getByRole("combobox", { name: "Modelo del orquestador" });
-}
-
-export function runTree(page: Page) {
-  return page.getByRole("tree", { name: "Árbol de subagentes" });
-}
-
-export function orchestratorButton(page: Page) {
-  return page.getByRole("button", {
-    name: /^Orquestador( \d+ pendientes?)?$/,
-  });
-}
-
-export function chatDialog(page: Page) {
-  return page.getByRole("dialog", { name: "Conversación del orquestador" });
-}
-
-export async function launchFromStart(
-  page: Page,
-  prompt: string,
-  model?: string,
-): Promise<void> {
-  await promptField(page).fill(prompt);
-  if (model !== undefined) {
-    await modelField(page).selectOption(model);
-  }
-  await page.getByRole("button", { name: "Iniciar orquestador" }).click();
-  await expect(runTree(page)).toBeVisible();
-}
-
-export async function startRun(
-  page: Page,
-  app: App,
-  prompt: string,
-  model?: string,
-): Promise<void> {
-  await openProject(page, app.projectDir);
-  await launchFromStart(page, prompt, model);
-}
-
-export async function openConversation(page: Page) {
-  await orchestratorButton(page).click();
-  await expect(chatDialog(page)).toBeVisible();
-  return chatDialog(page);
-}
-
-export function conversation(page: Page) {
-  return page.getByRole("log", { name: "Mensajes de la conversación" });
-}
 
 export async function capture(page: Page, name: string): Promise<void> {
   const folder = process.env.ORQ_E2E_CAPTURES;

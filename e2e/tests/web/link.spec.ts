@@ -11,7 +11,7 @@ import {
 } from "../../fixtures/app";
 import { createSandbox } from "../../fixtures/hosted";
 
-test("the web UI authenticates, connects its socket and renders provider markers under the CSP", async ({
+test("the web UI authenticates and renders provider markers under the CSP", async ({
   page,
 }) => {
   const sandbox = createSandbox();
@@ -26,9 +26,7 @@ test("the web UI authenticates, connects its socket and renders provider markers
     const response = await page.goto(server.launchUrl);
     const origin = new URL(server.launchUrl).origin;
     expect(page.url()).toBe(`${origin}/`);
-    expect(response?.headers()["content-security-policy"]).toBe(
-      expectedCsp(origin),
-    );
+    expect(response?.headers()["content-security-policy"]).toBe(expectedCsp);
     expect(response?.headers()["x-content-type-options"]).toBe("nosniff");
     expect(response?.headers()["referrer-policy"]).toBe("no-referrer");
     await expectLinkedShell(page);
@@ -69,7 +67,7 @@ test("another loopback port the browser visits gets no credential and a new tab 
       .poll(() => received.some(({ url }) => url === "/steal"))
       .toBe(true);
     expect(received.filter(({ cookie }) => cookie !== undefined)).toEqual([]);
-    expect((await fetch(`${origin}/api/v1/projects`)).status).toBe(401);
+    expect((await fetch(`${origin}/api/v1/providers`)).status).toBe(401);
 
     const tab = await page.context().newPage();
     await tab.goto(`${origin}/`);
