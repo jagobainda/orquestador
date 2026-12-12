@@ -76,13 +76,23 @@ impl From<ConfigStoreError> for CliError {
     }
 }
 
+fn is_rejection(error: &HistoryError) -> bool {
+    match error {
+        HistoryError::Rejected(_) | HistoryError::MissingKey(_) => true,
+        HistoryError::Cleanup {
+            primary: Some(primary),
+            ..
+        } => is_rejection(primary),
+        _ => false,
+    }
+}
+
 impl From<HistoryError> for CliError {
     fn from(error: HistoryError) -> Self {
-        match error {
-            HistoryError::Rejected(_) | HistoryError::MissingKey(_) => {
-                Self::prefixed_rejected(error)
-            }
-            error => Self::prefixed_runtime(error),
+        if is_rejection(&error) {
+            Self::prefixed_rejected(error)
+        } else {
+            Self::prefixed_runtime(error)
         }
     }
 }
@@ -208,4 +218,34 @@ pub fn usage_message(error: &clap::Error) -> String {
         message.push_str(&format!("\n\n{usage}"));
     }
     format!("error: {message}\n\nPara más información, prueba '--help'.\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::path::PathBuf;
+
+    use super::*;
+
+    fn cleanup(primary: Option<HistoryError>) -> CliError {
+        HistoryError::Cleanup {
+            dir: PathBuf::from("copia"),
+            source: io::Error::other("en uso"),
+            primary: primary.map(Box::new),
+        }
+        .into()
+    }
+
+    #[test]
+    fn cleanup_failure_keeps_the_main_error_code() {
+        assert_eq!(
+            cleanup(Some(HistoryError::Rejected("esquema".into()))).code,
+            2
+        );
+        assert_eq!(
+            cleanup(Some(HistoryError::Io(io::Error::other("e")))).code,
+            1
+        );
+        assert_eq!(cleanup(None).code, 1);
+    }
 }

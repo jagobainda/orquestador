@@ -1,0 +1,11 @@
+ejecucion  fecha       asign  expl  impl  integ  rev  rev/impl  dur_s  fallos  rev_eval  rev_probl  correc  interv
+E1         2026-12-01  6      1     3     1      1    0.33      72.8   1       2         1          3       1     
+E2         2026-12-12  3      0     1     0      1    1.0       100.0  2       1         1          0       0     
+E3         2026-12-13  0      0     0     0      0              0.0    0       0         0          0       0     
+TOTAL                  9      1     4     1      2    0.5       172.8  3       3         2          3       1     
+
+ejecuciones: 3 (con asignaciones 2, con integrador 1)
+estados: terminado 5, fallido 1, timeout 1, cancelado 1, lanzado 1
+fallos por causa: cuota 1, infraestructura 1, permisos 1
+revisiones con problemas: 2 de 3
+evaluaciones del usuario: 1

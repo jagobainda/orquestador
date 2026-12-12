@@ -4,15 +4,17 @@ mod record;
 
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use chrono::{SecondsFormat, Utc};
 use rusqlite::types::{Value as SqlValue, ValueRef};
-use rusqlite::{Connection, ErrorCode, OpenFlags, Params, TransactionBehavior};
+use rusqlite::{Connection, ErrorCode, OpenFlags, Params, TransactionBehavior, params};
 use rusqlite_migration::{M, Migrations};
 use serde_json::{Map, Value};
+
+use super::quiescent::{copy_quiescent, is_sharing_conflict, with_suffix};
 
 pub use query::{ModelKey, ModelStates, RegisteredModel};
 pub use record::ModelDecision;
@@ -142,10 +144,48 @@ pub enum HistoryError {
     Json(#[from] serde_json::Error),
     #[error("no se pudo preparar el histórico: {0}")]
     Io(#[from] io::Error),
+    #[error(
+        "{} tiene el esquema {version}; mígralo con 'orq historial', o con 'orq migrar' si es el histórico de la skill anterior, y repite",
+        path.display()
+    )]
+    Outdated { path: PathBuf, version: i64 },
+    #[error(
+        "{} se está escribiendo y no se pudo copiar de forma coherente ({source}); repite cuando termine",
+        path.display()
+    )]
+    Busy { path: PathBuf, source: io::Error },
+    #[error(
+        "{} tiene una transacción sin terminar en {}; repite cuando termine",
+        path.display(),
+        journal.display()
+    )]
+    PendingJournal { path: PathBuf, journal: PathBuf },
+    #[error(
+        "{}no se pudo borrar la copia temporal {}: {source}",
+        primary.as_ref().map(|primary| format!("{primary}; además, ")).unwrap_or_default(),
+        dir.display()
+    )]
+    Cleanup {
+        dir: PathBuf,
+        source: io::Error,
+        primary: Option<Box<HistoryError>>,
+    },
 }
+
+const EXECUTION_FILTER: &str = "(?1 IS NULL OR substr(fecha, 1, 10) >= ?1) \
+     AND (?2 IS NULL OR substr(fecha, 1, 10) <= ?2) AND (?3 IS NULL OR id = ?3)";
+const SNAPSHOT_NAME: &str = "historico.sqlite3";
+const TASK_JOIN: &str = "JOIN tareas t ON t.ejecucion_id = a.ejecucion_id AND t.id = a.tarea_id";
 
 pub struct History {
     conn: Connection,
+}
+
+#[derive(Default)]
+pub struct FlowRows {
+    pub executions: Vec<Row>,
+    pub assignments: Vec<Row>,
+    pub evaluations: Vec<Row>,
 }
 
 impl History {
@@ -207,6 +247,95 @@ impl History {
         }
     }
 
+    pub fn read_snapshot<T>(
+        path: &Path,
+        read: impl FnOnce(&Self) -> Result<T, HistoryError>,
+    ) -> Result<Option<T>, HistoryError> {
+        let path = std::path::absolute(path)?;
+        if !path.try_exists()? {
+            return Ok(None);
+        }
+        reject_pending_journal(&path, &path)?;
+        let staging = tempfile::tempdir()?;
+        let dir = staging.path().to_path_buf();
+        let result = Self::read_copy(&path, &dir.join(SNAPSHOT_NAME), read);
+        match (result, staging.close()) {
+            (result, Ok(())) => result,
+            (result, Err(source)) => Err(HistoryError::Cleanup {
+                dir,
+                source,
+                primary: result.err().map(Box::new),
+            }),
+        }
+    }
+
+    fn read_copy<T>(
+        path: &Path,
+        copy: &Path,
+        read: impl FnOnce(&Self) -> Result<T, HistoryError>,
+    ) -> Result<Option<T>, HistoryError> {
+        copy_quiescent(path, copy).map_err(|source| {
+            if is_sharing_conflict(&source) {
+                HistoryError::Busy {
+                    path: path.to_path_buf(),
+                    source,
+                }
+            } else {
+                HistoryError::Io(source)
+            }
+        })?;
+        reject_pending_journal(path, copy)?;
+        let conn = Connection::open_with_flags(
+            copy,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        match readable(conn)? {
+            (0, _) => Ok(None),
+            (SCHEMA_VERSION, conn) => read(&Self { conn }).map(Some),
+            (version, _) => Err(HistoryError::Outdated {
+                path: path.to_path_buf(),
+                version,
+            }),
+        }
+    }
+
+    pub fn flow(
+        &self,
+        since: Option<&str>,
+        until: Option<&str>,
+        execution: Option<&str>,
+    ) -> Result<FlowRows, HistoryError> {
+        let filter = params![since, until, execution];
+        Ok(FlowRows {
+            executions: self.rows(
+                &format!(
+                    "SELECT id, fecha, estado FROM ejecuciones WHERE {EXECUTION_FILTER} ORDER BY fecha, id"
+                ),
+                filter,
+            )?,
+            assignments: self.rows(
+                &format!(
+                    "SELECT a.ejecucion_id, t.rol, a.estado, a.causa_fallo, COUNT(*) AS asignaciones, \
+                     TOTAL(a.duracion_s) AS duracion_s FROM asignaciones a {TASK_JOIN} \
+                     WHERE a.ejecucion_id IN (SELECT id FROM ejecuciones WHERE {EXECUTION_FILTER}) \
+                     GROUP BY a.ejecucion_id, t.rol, a.estado, a.causa_fallo"
+                ),
+                filter,
+            )?,
+            evaluations: self.rows(
+                &format!(
+                    "SELECT a.ejecucion_id, e.fuente, e.resultado, COUNT(*) AS evaluaciones, \
+                     SUM(e.correcciones) AS correcciones, \
+                     SUM(e.intervenciones_humanas) AS intervenciones_humanas \
+                     FROM evaluaciones e JOIN asignaciones a ON a.id = e.asignacion_id {TASK_JOIN} \
+                     WHERE a.ejecucion_id IN (SELECT id FROM ejecuciones WHERE {EXECUTION_FILTER}) \
+                     GROUP BY a.ejecucion_id, e.fuente, e.resultado"
+                ),
+                filter,
+            )?,
+        })
+    }
+
     fn rows(&self, sql: &str, params: impl Params) -> Result<Vec<Row>, HistoryError> {
         let mut statement = self.conn.prepare(sql)?;
         let names: Vec<String> = statement.column_names().map(String::from).collect();
@@ -219,6 +348,16 @@ impl History {
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
+}
+
+fn reject_pending_journal(path: &Path, database: &Path) -> Result<(), HistoryError> {
+    if with_suffix(database, "-journal").try_exists()? {
+        return Err(HistoryError::PendingJournal {
+            path: path.to_path_buf(),
+            journal: with_suffix(path, "-journal"),
+        });
+    }
+    Ok(())
 }
 
 fn readable(conn: Connection) -> Result<(i64, Connection), HistoryError> {

@@ -1,0 +1,148 @@
+{
+  "filtro": {
+    "desde": null,
+    "hasta": null,
+    "ejecucion": null
+  },
+  "total": {
+    "ejecuciones": 3,
+    "ejecuciones_con_asignaciones": 2,
+    "ejecuciones_con_integrador": 1,
+    "asignaciones": 9,
+    "por_rol": {
+      "exploracion": 1,
+      "implementacion": 4,
+      "integracion": 1,
+      "revision": 2,
+      "auditoria": 1
+    },
+    "revisiones_por_implementacion": 0.5,
+    "duracion_s": 172.8,
+    "estados": {
+      "lanzado": 1,
+      "terminado": 5,
+      "fallido": 1,
+      "timeout": 1,
+      "cancelado": 1
+    },
+    "fallos": 3,
+    "fallos_por_causa": {
+      "cuota": 1,
+      "infraestructura": 1,
+      "permisos": 1
+    },
+    "revisiones": {
+      "evaluadas": 3,
+      "con_problemas": 2
+    },
+    "usuario": {
+      "evaluaciones": 1,
+      "correcciones": 3,
+      "intervenciones_humanas": 1
+    }
+  },
+  "ejecuciones": [
+    {
+      "id": "E1",
+      "fecha": "2026-12-01T10:00:00+00:00",
+      "estado": "terminada",
+      "asignaciones": 6,
+      "por_rol": {
+        "exploracion": 1,
+        "implementacion": 3,
+        "integracion": 1,
+        "revision": 1
+      },
+      "revisiones_por_implementacion": 0.33,
+      "duracion_s": 72.8,
+      "estados": {
+        "lanzado": 0,
+        "terminado": 5,
+        "fallido": 1,
+        "timeout": 0,
+        "cancelado": 0
+      },
+      "fallos": 1,
+      "fallos_por_causa": {
+        "cuota": 1
+      },
+      "revisiones": {
+        "evaluadas": 2,
+        "con_problemas": 1
+      },
+      "usuario": {
+        "evaluaciones": 1,
+        "correcciones": 3,
+        "intervenciones_humanas": 1
+      }
+    },
+    {
+      "id": "E2",
+      "fecha": "2026-12-12T23:59:59+00:00",
+      "estado": "cancelada",
+      "asignaciones": 3,
+      "por_rol": {
+        "exploracion": 0,
+        "implementacion": 1,
+        "integracion": 0,
+        "revision": 1,
+        "auditoria": 1
+      },
+      "revisiones_por_implementacion": 1.0,
+      "duracion_s": 100.0,
+      "estados": {
+        "lanzado": 1,
+        "terminado": 0,
+        "fallido": 0,
+        "timeout": 1,
+        "cancelado": 1
+      },
+      "fallos": 2,
+      "fallos_por_causa": {
+        "infraestructura": 1,
+        "permisos": 1
+      },
+      "revisiones": {
+        "evaluadas": 1,
+        "con_problemas": 1
+      },
+      "usuario": {
+        "evaluaciones": 0,
+        "correcciones": 0,
+        "intervenciones_humanas": 0
+      }
+    },
+    {
+      "id": "E3",
+      "fecha": "2026-12-13T00:00:00+00:00",
+      "estado": "en_curso",
+      "asignaciones": 0,
+      "por_rol": {
+        "exploracion": 0,
+        "implementacion": 0,
+        "integracion": 0,
+        "revision": 0
+      },
+      "revisiones_por_implementacion": null,
+      "duracion_s": 0.0,
+      "estados": {
+        "lanzado": 0,
+        "terminado": 0,
+        "fallido": 0,
+        "timeout": 0,
+        "cancelado": 0
+      },
+      "fallos": 0,
+      "fallos_por_causa": {},
+      "revisiones": {
+        "evaluadas": 0,
+        "con_problemas": 0
+      },
+      "usuario": {
+        "evaluaciones": 0,
+        "correcciones": 0,
+        "intervenciones_humanas": 0
+      }
+    }
+  ]
+}

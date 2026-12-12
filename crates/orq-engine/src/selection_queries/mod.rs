@@ -1,3 +1,5 @@
+mod metrics;
+
 use std::fs;
 use std::path::Path;
 
@@ -15,6 +17,11 @@ use serde_json::Value;
 use crate::commands::context::CommandContext;
 use crate::store::legacy::{History, HistoryError, ModelDecision, ModelKey, RegisteredModel, Row};
 use crate::supervisor::process::pid_is_alive;
+
+pub use metrics::{
+    ExecutionMetrics, FlowFilter, FlowMetrics, FlowReport, FlowTotal, ReviewMetrics, UserMetrics,
+    flow_metrics,
+};
 
 const TASK_KEYS: [&str; 4] = ["criticidad", "categorias", "complejidad", "rol"];
 

@@ -74,6 +74,11 @@ pub enum CliCommand {
     )]
     History(HistoryArgs),
     #[command(
+        name = "metricas",
+        about = "métricas del flujo por ejecución: roles, revisiones, fallos y evaluaciones"
+    )]
+    Metrics(MetricsArgs),
+    #[command(
         name = "validar-plan",
         about = "propiedad de archivos, integración serial y revisión independiente"
     )]
@@ -262,6 +267,18 @@ pub struct StatsArgs {
 pub struct HistoryArgs {
     #[arg(long = "ultimos", default_value_t = 20)]
     pub last: i64,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct MetricsArgs {
+    #[arg(long = "desde", help = "primer día UTC incluido, AAAA-MM-DD")]
+    pub since: Option<String>,
+    #[arg(long = "hasta", help = "último día UTC incluido, AAAA-MM-DD")]
+    pub until: Option<String>,
+    #[arg(long = "ejecucion")]
+    pub execution: Option<String>,
     #[arg(long)]
     pub json: bool,
 }
@@ -580,6 +597,24 @@ mod tests {
         ));
         let cli = parse_from(["orq", "historial"]).unwrap();
         assert!(matches!(cli.command, CliCommand::History(ref args) if args.last == 20));
+        let cli = parse_from([
+            "orq",
+            "metricas",
+            "--desde",
+            "2026-12-01",
+            "--ejecucion",
+            "E1",
+            "--json",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            CliCommand::Metrics(ref args)
+                if args.since.as_deref() == Some("2026-12-01")
+                    && args.until.is_none()
+                    && args.execution.as_deref() == Some("E1")
+                    && args.json
+        ));
         let cli = parse_from(["orq", "validar-plan", "{\"tareas\":[]}"]).unwrap();
         assert!(matches!(cli.command, CliCommand::ValidatePlan(_)));
         let cli = parse_from(["orq", "migrar", "--desde", "C:\\skill", "--sobrescribir"]).unwrap();

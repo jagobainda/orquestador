@@ -21,6 +21,7 @@ fn main() -> ExitCode {
         CliCommand::Select(_)
         | CliCommand::Stats(_)
         | CliCommand::History(_)
+        | CliCommand::Metrics(_)
         | CliCommand::Model(_) => selection::run(&cli),
         CliCommand::Migrate(migrate_args) => migrate::run(&cli, migrate_args),
         _ => commands::run(&cli),

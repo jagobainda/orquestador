@@ -1,11 +1,13 @@
 use clap::ValueEnum;
 use orq_core::selection::FailedModel;
 use orq_engine::commands::context::CommandContext;
-use orq_engine::selection_queries::{self as queries, SelectionRequest};
+use orq_engine::selection_queries::{self as queries, FlowFilter, FlowMetrics, SelectionRequest};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use crate::args::{Cli, CliCommand, HistoryArgs, ModelAction, ModelArgs, SelectArgs, StatsArgs};
+use crate::args::{
+    Cli, CliCommand, HistoryArgs, MetricsArgs, ModelAction, ModelArgs, SelectArgs, StatsArgs,
+};
 use crate::context::{load_context, read_json_argument};
 use crate::error::CliError;
 use crate::output::{print_json, print_text, table};
@@ -41,6 +43,23 @@ const HISTORY_COLUMNS: [&str; 13] = [
     "evaluaciones",
     "motivo",
 ];
+const METRICS_COLUMNS: [&str; 14] = [
+    "ejecucion",
+    "fecha",
+    "asign",
+    "expl",
+    "impl",
+    "integ",
+    "rev",
+    "rev/impl",
+    "dur_s",
+    "fallos",
+    "rev_eval",
+    "rev_probl",
+    "correc",
+    "interv",
+];
+const SUMMARY_STATES: [&str; 5] = ["terminado", "fallido", "timeout", "cancelado", "lanzado"];
 const REGISTERED_COLUMNS: [&str; 7] = [
     "proveedor",
     "modelo",
@@ -58,6 +77,7 @@ pub fn run(cli: &Cli) -> Result<(), CliError> {
         CliCommand::Select(args) => select(&context, args),
         CliCommand::Stats(args) => stats(&context, args),
         CliCommand::History(args) => history(&context, args),
+        CliCommand::Metrics(args) => metrics(&context, args),
         CliCommand::Model(args) => model(&context, args),
         _ => Err(CliError::not_implemented()),
     }
@@ -150,6 +170,78 @@ fn history(context: &CommandContext, args: &HistoryArgs) -> Result<(), CliError>
         text.push_str(&format!("\n\nAVISO: {warning}"));
     }
     print_text(&text)
+}
+
+fn metrics(context: &CommandContext, args: &MetricsArgs) -> Result<(), CliError> {
+    let filter = FlowFilter::parse(
+        args.since.as_deref(),
+        args.until.as_deref(),
+        args.execution.as_deref(),
+    )?;
+    let report = queries::flow_metrics(context, filter)?;
+    if args.json {
+        return print_json(&report);
+    }
+    if report.executions.is_empty() {
+        return print_text(&table(&report.executions, &METRICS_COLUMNS)?);
+    }
+    let mut rows: Vec<Value> = report
+        .executions
+        .iter()
+        .map(|execution| {
+            let day = execution.date.get(..10).unwrap_or(&execution.date);
+            metrics_row(&execution.id, day, &execution.metrics)
+        })
+        .collect();
+    rows.push(metrics_row("TOTAL", "", &report.total.metrics));
+    let total = &report.total;
+    let states = SUMMARY_STATES
+        .iter()
+        .map(|state| format!("{state} {}", total.metrics.states[*state]))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let causes = total
+        .metrics
+        .failures_by_cause
+        .iter()
+        .map(|(cause, count)| format!("{cause} {count}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    print_text(&format!(
+        "{}\n\nejecuciones: {} (con asignaciones {}, con integrador {})\nestados: {states}\nfallos por causa: {}\nrevisiones con problemas: {} de {}\nevaluaciones del usuario: {}",
+        table(&rows, &METRICS_COLUMNS)?,
+        total.executions,
+        total.with_assignments,
+        total.with_integrator,
+        if causes.is_empty() {
+            "ninguno"
+        } else {
+            &causes
+        },
+        total.metrics.reviews.with_problems,
+        total.metrics.reviews.evaluated,
+        total.metrics.user.evaluations,
+    ))
+}
+
+fn metrics_row(execution: &str, day: &str, metrics: &FlowMetrics) -> Value {
+    let role = |role: &str| &metrics.by_role[role];
+    json!({
+        "ejecucion": execution,
+        "fecha": day,
+        "asign": metrics.assignments,
+        "expl": role("exploracion"),
+        "impl": role("implementacion"),
+        "integ": role("integracion"),
+        "rev": role("revision"),
+        "rev/impl": metrics.reviews_per_implementation,
+        "dur_s": metrics.duration_s,
+        "fallos": metrics.failures,
+        "rev_eval": metrics.reviews.evaluated,
+        "rev_probl": metrics.reviews.with_problems,
+        "correc": metrics.user.corrections,
+        "interv": metrics.user.interventions,
+    })
 }
 
 fn model(context: &CommandContext, args: &ModelArgs) -> Result<(), CliError> {
