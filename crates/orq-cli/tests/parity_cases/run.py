@@ -10,7 +10,7 @@ from harness import HERE, TESTS, Pair, Suite, read_json
 from differences import global_cases, record_cases
 from deadlines import deadline
 from edge_cases import config_edges, default_routes, existing_database, lifecycle, selection_edges, windows_shim
-from providers import hosted_plan, launch, probes, simulated
+from providers import launch, probes, simulated
 
 
 def copied_oracle(value):
@@ -65,8 +65,7 @@ def standard_cases(suite):
     windows_shim(suite)
     probes(suite)
     simulated(suite)
-    hosted_plan(suite)
-    for provider, variant in (("codex", "hosted"), ("codex", "failure"), ("codex", "timeout"),
+    for provider, variant in (("codex", "assignment"), ("codex", "failure"), ("codex", "timeout"),
                               ("codex", "cancel"), ("kimi", "success"), ("claude", "success"),
                               ("antigravity", "failure"), ("sim", "success")):
         launch(suite, provider, variant)

@@ -102,8 +102,6 @@ pub fn io(vars: &[(&str, &Path)], home: Option<&Path>) -> ProviderIo {
 
 pub fn run(integration: &str, stdout: PathBuf, session: Option<&str>) -> ObservedRun {
     ObservedRun {
-        run_id: Some(RUN_ID.parse().unwrap()),
-        launch_id: None,
         integration: integration.into(),
         session_id: session.map(str::to_owned),
         cwd: PathBuf::from(CWD),

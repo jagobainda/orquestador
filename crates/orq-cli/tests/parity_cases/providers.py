@@ -4,9 +4,7 @@ import shutil
 import sqlite3
 import sys
 from contextlib import closing
-from datetime import datetime
 from pathlib import Path
-from uuid import UUID
 
 from harness import HERE, SUFFIX, TESTS, Pair, pretty, read_json
 from differences import register
@@ -15,7 +13,6 @@ from differences import register
 ARGV_ROWS = {"claude": "P-094", "codex": "P-095-194", "kimi": "P-096-020", "antigravity": "P-097-020"}
 MODELS = {"claude": "opus", "codex": "gpt-6.1-sol", "kimi": "kimi-code/k3.1-pro",
           "antigravity": "gemini-4-neon", "sim": "a"}
-RUN = "6f1d3c1e-5b7a-4c2d-9e8f-0a1b2c3d4e5f"
 SESSION = "22222222-2222-4222-8222-222222222222"
 
 
@@ -126,39 +123,10 @@ def simulated_report_newline_p098(py):
     py["file:out.md"] = report.replace("\r\n", "\n")
 
 
-def hosted(pair):
-    for side in pair.sides:
-        path = side.path / "data/runs" / RUN
-        path.mkdir(parents=True)
-        side.env.update(ORQ_APP_RUN_DIR=str(path), ORQ_APP_RUN_ID=RUN)
-
-
 def assignment(pair):
     seed = read_json(TESTS / "selection/historico.json")
     for kind, data in seed[:3]:
         register(pair, pair.sides[0].path.parent.name + "-setup-" + kind, kind, data, expected_code=0)
-
-
-def hosted_plan(suite):
-    pair = Pair(suite, "hosted-plan")
-    hosted(pair)
-    def validate(py, rs):
-        raw = rs.pop("file:data/runs/" + RUN + "/plan.json")
-        data = json.loads(raw)
-        assert datetime.fromisoformat(data.pop("validatedAt")).utcoffset().total_seconds() == 0
-        assert data == {"tasks": [{"id": "T", "phase": "pistas", "files": ["src/a"]}]}
-    plan = {"tareas": [{"id": "T", "fase": "pistas", "archivos": ["src/a"]}]}
-    pair.run("P-181-183-hosted-plan", ["validar-plan", "-"], pretty(plan), transform=validate, expected_code=0)
-    for side in pair.sides:
-        path = side.path / "data/runs" / RUN / "plan.json"
-        path.unlink(missing_ok=True)
-        path.mkdir()
-    def warning(py, rs):
-        assert rs["stderr"].startswith("aviso: no se pudo escribir la instantánea del plan ")
-        assert len(rs["stderr"].splitlines()) == 1
-        assert py["stderr"] == ""
-        rs["stderr"] = ""
-    pair.run("P-181-183-hosted-warning", ["validar-plan", "-"], pretty(plan), transform=warning, expected_code=0)
 
 
 def launch(suite, provider, variant="success"):
@@ -169,8 +137,7 @@ def launch(suite, provider, variant="success"):
             bindir = side.path / "empty"
             shutil.copy2(suite.bin_dir / ("codex" + SUFFIX), bindir / ("claude" + SUFFIX))
             side.env["PATH"] = str(bindir)
-    if variant == "hosted":
-        hosted(pair)
+    if variant == "assignment":
         assignment(pair)
         for side in pair.sides:
             with closing(sqlite3.connect(side.path / "history.sqlite3")) as db:
@@ -194,7 +161,7 @@ def launch(suite, provider, variant="success"):
         args += [flag, os.path.join("{dir}", file)]
     if variant == "timeout":
         args += ["--timeout", "1"]
-    if variant == "hosted":
+    if variant == "assignment":
         args += ["--asignacion", "1"]
     def compare(py, rs):
         base = json.loads(py["stdout"])
@@ -206,7 +173,7 @@ def launch(suite, provider, variant="success"):
             doc = json.loads(obj["stdout"])
             assert obj["stdout"] == pretty(doc) + "\n"
             assert obj["file:meta.json"] == pretty(doc).replace("\n", os.linesep)
-            if variant == "hosted":
+            if variant == "assignment":
                 key = "file:history.sqlite3"
                 db = json.loads(obj[key])
                 fields = [col[1] for col in db["asignaciones/columns"]]
@@ -222,16 +189,6 @@ def launch(suite, provider, variant="success"):
                         assert row[pos] is None
                         row[pos] = preserved
                 obj[key] = pretty(db)
-            if variant == "hosted" and obj is rs:
-                records = [k for k in rs if k.startswith("file:data/runs/" + RUN + "/workers/")]
-                assert len(records) == 1, (rs.keys(), rs["stderr"])
-                handoff_key, = records
-                handoff = json.loads(rs.pop(handoff_key))
-                assert UUID(handoff["launchId"]).version == 4 and handoff_key.endswith(handoff["launchId"] + ".json")
-                assert handoff["state"] == "completed" and handoff["sessionId"] == SESSION
-                assert handoff["assignmentId"] == 1 and handoff["taskId"] == "H1"
-                assert handoff["provider"] == provider and handoff["pid"] == doc["pid"]
-                assert handoff["exitCode"] == doc["codigo_salida"] and handoff["endedAt"]
             assert type(doc["pid"]) is int and doc["pid"] > 0
             assert type(doc["duracion_s"]) is float and 0 <= doc["duracion_s"] < 15
             doc["pid"], doc["duracion_s"] = "<P-112-pid>", "<P-116-duration>"

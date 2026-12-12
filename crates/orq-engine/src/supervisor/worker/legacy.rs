@@ -6,6 +6,8 @@ use chrono::{DateTime, SecondsFormat, SubsecRound, Utc};
 use orq_core::python::python_text_mode;
 use serde_json::{Map, Value};
 
+use crate::providers::Brief;
+
 pub(super) fn now() -> DateTime<Utc> {
     Utc::now().trunc_subsecs(0)
 }
@@ -24,11 +26,15 @@ pub(super) fn suffixed(path: &Path, suffix: &str) -> PathBuf {
     name.into()
 }
 
-pub(super) fn read_briefs(paths: &[PathBuf]) -> io::Result<String> {
-    let texts = paths
+pub(super) fn read_briefs(briefs: &[Brief]) -> io::Result<String> {
+    let texts = briefs
         .iter()
-        .map(|path| {
-            fs::read_to_string(path).map(|text| text.replace("\r\n", "\n").replace('\r', "\n"))
+        .map(|brief| {
+            match brief {
+                Brief::File(path) => fs::read_to_string(path),
+                Brief::Text(text) => Ok(text.clone()),
+            }
+            .map(|text| text.replace("\r\n", "\n").replace('\r', "\n"))
         })
         .collect::<io::Result<Vec<_>>>()?;
     Ok(texts.join("\n\n"))

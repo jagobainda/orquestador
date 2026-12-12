@@ -180,7 +180,7 @@ pub struct LaunchWorkerArgs {
     #[arg(
         long = "brief",
         required = true,
-        help = "bloque común y de pista, en orden"
+        help = "bloque común y de pista, en orden; '-' lee un bloque de stdin"
     )]
     pub briefs: Vec<PathBuf>,
     #[arg(long = "meta", help = "ruta de meta.json en el scratchpad")]
@@ -192,6 +192,11 @@ pub struct LaunchWorkerArgs {
         help = "ID de asignación en histórico: guarda PID y cierra al terminar"
     )]
     pub assignment: Option<i64>,
+    #[arg(
+        long = "progreso",
+        help = "escribe en stderr una línea por mensaje del trabajador o llamada a herramienta"
+    )]
+    pub progress: bool,
 }
 
 #[derive(Debug, Args)]
@@ -470,6 +475,8 @@ fn localize_usage(command: &mut Command) {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use clap::error::ErrorKind;
 
     use super::{CliCommand, ModelAction, ProviderAction, RecordKind, Role, command, parse_from};
@@ -518,6 +525,8 @@ mod tests {
             "1.md",
             "--brief",
             "2.md",
+            "--brief=-",
+            "--progreso",
             "--meta",
             "m.json",
             "--timeout",
@@ -532,9 +541,9 @@ mod tests {
         };
         assert_eq!(args.launch.role, Role::Review);
         assert_eq!(args.launch.add_dirs.len(), 2);
-        assert_eq!(args.briefs.len(), 2);
+        assert_eq!(args.briefs, ["1.md", "2.md", "-"].map(PathBuf::from));
         assert_eq!(args.assignment, Some(7));
-        assert!(args.launch.read_only);
+        assert!(args.launch.read_only && args.progress);
         assert!(
             parse_from([
                 "orq",

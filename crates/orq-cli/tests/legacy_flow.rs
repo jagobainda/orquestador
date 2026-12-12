@@ -458,6 +458,20 @@ fn test_cancelacion_por_archivo() {
 }
 
 #[test]
+fn a_cancel_after_the_launch_died_does_not_cancel_the_next_launch() {
+    let flow = Flow::new();
+    let meta_path = flow.text_path("meta.json");
+    assert_eq!(
+        flow.json(&["cancelar", "--meta", &meta_path]),
+        json!({"solicitado": true, "meta": meta_path})
+    );
+    let (output, meta) = flow.launch("DORMIR=0.5", &[]);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(meta["estado"], "terminado");
+    assert!(!flow.path("meta.cancelar").exists());
+}
+
+#[test]
 fn test_informe_no_implica_terminado() {
     let flow = Flow::new();
     let (output, meta) = flow.launch("SALIDA=1", &[]);

@@ -15,6 +15,9 @@ use crate::error::CliError;
 use crate::output::print_json;
 
 pub fn run(cli: &Cli) -> Result<(), CliError> {
+    if let CliCommand::Launch(args) = &cli.command {
+        return launch::launch(cli, &io(), args);
+    }
     let context = load_context(cli)?;
     match &cli.command {
         CliCommand::Validate => print_json(&validate::summary(&context)),
@@ -35,12 +38,11 @@ pub fn run(cli: &Cli) -> Result<(), CliError> {
         CliCommand::Quota(args) => read_quota(&context, args),
         CliCommand::Models(args) => print_json(&models::catalog(&context, &io(), &args.provider)?),
         CliCommand::Command(args) => launch::command(&context, &io(), args),
-        CliCommand::Launch(args) => launch::launch(&context, &io(), args),
         CliCommand::Cancel(args) => print_json(
             &cancel(&args.meta).map_err(|error| CliError::runtime(format!("error: {error}")))?,
         ),
         CliCommand::Record(args) => register(&context, args),
-        CliCommand::ValidatePlan(args) => validate_plan(&context, &args.plan),
+        CliCommand::ValidatePlan(args) => validate_plan(&args.plan),
         CliCommand::Provider(args) => {
             let (id, enabled) = match &args.action {
                 ProviderAction::Enable(args) => (&args.id, true),
@@ -79,13 +81,10 @@ fn register(context: &CommandContext, args: &RecordArgs) -> Result<(), CliError>
     print_json(&record::record(context, kind.get_name(), data)?)
 }
 
-fn validate_plan(context: &CommandContext, plan: &str) -> Result<(), CliError> {
-    let outcome = plan::validate(context, &read_json_argument(plan, "plan")?)?;
-    print_json(&outcome.validation)?;
-    if let Some(warning) = &outcome.handoff_warning {
-        eprintln!("{warning}");
-    }
-    if outcome.validation.errors.is_empty() {
+fn validate_plan(plan: &str) -> Result<(), CliError> {
+    let validation = plan::validate(&read_json_argument(plan, "plan")?)?;
+    print_json(&validation)?;
+    if validation.errors.is_empty() {
         Ok(())
     } else {
         Err(CliError::exit(1))

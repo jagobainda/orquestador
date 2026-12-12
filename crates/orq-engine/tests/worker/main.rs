@@ -3,24 +3,24 @@
 mod fixture;
 
 use std::env;
-use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use orq_core::config::{CRITICALITIES, Integration, Policy};
+use orq_core::event::{Event, EventBody, Message, Speaker};
 use orq_core::projection::WorkerRole;
 use orq_core::provider::{
     IntegrationDescriptor, IntegrationKind, ProviderDescriptor, ProviderFeature,
 };
 use orq_engine::providers::{
-    AdapterError, Availability, CommandOutput, CommandRequest, CommandRunner, LaunchRequest,
+    AdapterError, Availability, Brief, CommandOutput, CommandRequest, CommandRunner, LaunchRequest,
     LaunchSpec, NativeSpec, ObservedEvent, ObservedRun, ProbeRequest, ProcessSession, ProcessSpec,
-    ProviderAdapter, ProviderIo, ProviderResource, Registry, SessionMetadata, SessionRequest,
-    StdinKind, TranscriptContext, TranscriptRecord, WorkerExit, WorkerOutcome,
+    ProviderAdapter, ProviderIo, ProviderResource, RecordPayload, Registry, SessionMetadata,
+    SessionRequest, StdinKind, TranscriptContext, TranscriptLocation, TranscriptRecord,
+    TranscriptSource, WorkerExit, WorkerOutcome,
 };
 use orq_engine::store::config::{DEFAULT_POLICY, DEFAULT_PROVIDERS};
 use orq_engine::store::legacy::History;
@@ -28,16 +28,16 @@ use orq_engine::store::paths::{DataFiles, DataRoot, PathEnv};
 use orq_engine::store::portable::replace;
 use orq_engine::supervisor::process::pid_is_alive;
 use orq_engine::supervisor::worker::{
-    Assignment, HostedRun, LaunchError, LaunchOutcome, WorkerLaunch, cancel, launch,
+    Assignment, LaunchError, LaunchOutcome, WorkerLaunch, cancel, launch,
 };
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use tempfile::TempDir;
-use uuid::Uuid;
 
 const WAIT: Duration = Duration::from_secs(15);
 const VOLATILE: [&str; 4] = ["inicio", "fin", "pid", "duracion_s"];
 const RESOURCE: &[u8] = "---\r\ntools: [Read, Glob]\r\n---\r\nñ\n".as_bytes();
+const PROGRESS_PREFIX: &str = "TEXTO=";
 
 struct TestAdapter {
     resource: Option<PathBuf>,
@@ -209,12 +209,42 @@ impl ProviderAdapter for TestAdapter {
             .map(|report| format!("{report}\n")))
     }
 
+    fn transcript_sources(
+        &self,
+        run: &ObservedRun,
+        _io: &ProviderIo,
+    ) -> Result<Vec<TranscriptSource>, AdapterError> {
+        Ok(vec![TranscriptSource {
+            identity: "stdout".into(),
+            priority: 0,
+            location: TranscriptLocation::OwnedLog(run.stdout.clone()),
+        }])
+    }
+
     fn normalize(
         &self,
-        _record: &TranscriptRecord,
-        _context: &mut TranscriptContext,
+        record: &TranscriptRecord,
+        context: &mut TranscriptContext,
     ) -> Result<Vec<ObservedEvent>, AdapterError> {
-        Ok(Vec::new())
+        let RecordPayload::Text(line) = &record.payload else {
+            return Ok(Vec::new());
+        };
+        Ok(line
+            .strip_prefix(PROGRESS_PREFIX)
+            .map(|text| ObservedEvent {
+                dedup_key: text.into(),
+                event: context.event(
+                    record.offset.to_string(),
+                    None,
+                    EventBody::Message(Message {
+                        speaker: Speaker::Assistant,
+                        text: text.into(),
+                        provisional: false,
+                    }),
+                ),
+            })
+            .into_iter()
+            .collect())
     }
 }
 
@@ -311,14 +341,14 @@ impl Case {
                 extra_dirs: Vec::new(),
                 report: Some(self.report()),
                 brief_ref: None,
-                briefs: vec![self.brief("brief.md", brief)],
+                briefs: vec![Brief::File(self.brief("brief.md", brief))],
                 resources_dir: self.root.resources(),
             },
             meta: self.meta(),
             timeout_s: 30,
             assignment: None,
             data_root: &self.root,
-            hosted: None,
+            progress: None,
         }
     }
 
@@ -366,19 +396,6 @@ impl Case {
                 "modelo": "modelo-1", "adaptador": "prueba-cli", "seleccion_id": selection
             })))
             .unwrap()
-    }
-
-    fn hosted(&self) -> (HostedRun, PathBuf) {
-        let run_id = Uuid::new_v4();
-        let run_dir = self.root.run_dir(run_id);
-        fs::create_dir_all(&run_dir).unwrap();
-        let hosted = HostedRun::resolve(
-            &self.root,
-            run_id.to_string().into(),
-            run_dir.clone().into(),
-        )
-        .unwrap();
-        (hosted, run_dir)
     }
 }
 
@@ -439,17 +456,6 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
                 .collect()
         })
         .unwrap_or_default()
-}
-
-fn junction(link: &Path, target: &Path) {
-    let status = Command::new("cmd")
-        .args(["/C", "mklink", "/J"])
-        .arg(link)
-        .arg(target)
-        .output()
-        .unwrap()
-        .status;
-    assert!(status.success());
 }
 
 fn wait_for(mut ready: impl FnMut() -> bool) {
@@ -789,7 +795,7 @@ fn brief_by_file_writes_combined_brief_and_empty_stdin() {
     worker
         .request
         .briefs
-        .push(case.brief("pista.md", "dos\rtres\n"));
+        .push(Brief::File(case.brief("pista.md", "dos\rtres\n")));
     worker.request.brief_ref = Some(PathBuf::from("ignorado.md"));
     let outcome = launch(worker).unwrap();
     let combined = case.scratch.join("meta.brief.md");
@@ -863,161 +869,9 @@ fn adapter_metadata_classification_and_report_follow_python() {
 }
 
 #[test]
-fn hosted_launch_writes_record_lifecycle_and_keeps_meta() {
+fn launch_writes_only_python_files() {
     let case = Case::new();
-    let assignment = case.seed_assignment();
-    let policy = policy();
-    let causes = causes(&policy);
-    let history = case.history();
-    let (hosted, run_dir) = case.hosted();
-    let workers = run_dir.join("workers");
-    let integration = integration("prueba-cli");
-    let brief = "DORMIR=2\nSESION=s-9\nclave sk-abcdefghijklmnopqrstuvwxyz";
-    let mut worker = case.worker(&integration, brief);
-    worker.hosted = Some(hosted);
-    worker.assignment = Some(Assignment {
-        id: assignment,
-        history: &history,
-        causes: &causes,
-    });
-    let outcome = thread::scope(|scope| {
-        let running = scope.spawn(|| launch(worker).unwrap());
-        wait_for(|| {
-            records(&workers)
-                .first()
-                .and_then(|path| record(path))
-                .is_some_and(|record| record["state"] == "running" && record["pid"].is_u64())
-        });
-        running.join().unwrap()
-    });
-    assert_eq!(outcome.handoff_warning, None);
-    let paths = records(&workers);
-    assert_eq!(paths.len(), 1);
-    let record = record(&paths[0]).unwrap();
-    assert_eq!(keys(&record), RECORD_KEYS);
-    let launch_id: Uuid = record["launchId"].as_str().unwrap().parse().unwrap();
-    assert_eq!(paths[0], workers.join(format!("{launch_id}.json")));
-    let report = record["report"].as_str().unwrap().to_owned();
-    assert!(
-        report.contains("clave [redactado]") && !report.contains("sk-"),
-        "{report}"
-    );
-    let started = outcome.meta["inicio"]
-        .as_str()
-        .unwrap()
-        .replace("+00:00", "Z");
-    let ended = outcome.meta["fin"].as_str().unwrap().replace("+00:00", "Z");
-    assert_eq!(
-        Value::Object(record),
-        json!({
-            "launchId": launch_id,
-            "assignmentId": assignment,
-            "taskId": "T1",
-            "provider": "prueba",
-            "integration": "prueba-cli",
-            "model": "modelo-1",
-            "effort": "high",
-            "role": "implementation",
-            "selectionReason": "Calidad demostrada",
-            "cwd": text(&case.project),
-            "pid": outcome.meta["pid"],
-            "metaPath": text(&case.meta()),
-            "stdoutPath": outcome.meta["stdout"],
-            "stderrPath": outcome.meta["stderr"],
-            "reportPath": text(&case.report()),
-            "sessionId": "s-9",
-            "state": "completed",
-            "startedAt": started,
-            "endedAt": ended,
-            "exitCode": 0,
-            "report": report,
-        })
-    );
-
-    let mut plain = case.worker(&integration, brief);
-    plain.assignment = Some(Assignment {
-        id: assignment,
-        history: &history,
-        causes: &causes,
-    });
-    let unhosted = launch(plain).unwrap();
-    assert_eq!(stable(&unhosted.meta), stable(&outcome.meta));
-    assert_eq!(records(&workers), paths);
-}
-
-const RECORD_KEYS: [&str; 21] = [
-    "launchId",
-    "assignmentId",
-    "taskId",
-    "provider",
-    "integration",
-    "model",
-    "effort",
-    "role",
-    "selectionReason",
-    "cwd",
-    "pid",
-    "metaPath",
-    "stdoutPath",
-    "stderrPath",
-    "reportPath",
-    "sessionId",
-    "state",
-    "startedAt",
-    "endedAt",
-    "exitCode",
-    "report",
-];
-
-fn records(workers: &Path) -> Vec<PathBuf> {
-    files(workers)
-        .into_iter()
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "json")
-        })
-        .collect()
-}
-
-fn record(path: &Path) -> Option<Map<String, Value>> {
-    serde_json::from_slice(&fs::read(path).ok()?).ok()
-}
-
-#[test]
-fn hosted_context_requires_valid_owned_run_directory() {
-    let case = Case::new();
-    let run_id = Uuid::new_v4();
-    let run_dir = case.root.run_dir(run_id);
-    let resolve = |id: &str, dir: &Path| {
-        HostedRun::resolve(&case.root, OsString::from(id), dir.as_os_str().to_owned())
-    };
-    assert_eq!(resolve(&run_id.to_string(), &run_dir), None);
-    fs::create_dir_all(&run_dir).unwrap();
-    assert!(resolve(&run_id.to_string(), &run_dir).is_some());
-    assert!(resolve(&run_id.to_string().to_uppercase(), &run_dir).is_some());
-    assert_eq!(resolve("no-es-uuid", &run_dir), None);
-    let other = case.root.run_dir(Uuid::new_v4());
-    fs::create_dir_all(&other).unwrap();
-    assert_eq!(resolve(&run_id.to_string(), &other), None);
-    let outside = case.dir.path().join("fuera").join(run_id.to_string());
-    fs::create_dir_all(&outside).unwrap();
-    assert_eq!(resolve(&run_id.to_string(), &outside), None);
-    let link = case.dir.path().join("enlace");
-    junction(&link, &run_dir);
-    assert_eq!(resolve(&run_id.to_string(), &link), None);
-    let linked_id = Uuid::new_v4();
-    junction(&case.root.run_dir(linked_id), &outside);
-    assert_eq!(
-        resolve(&linked_id.to_string(), &case.root.run_dir(linked_id)),
-        None
-    );
-}
-
-#[test]
-fn unhosted_launch_writes_only_python_files() {
-    let case = Case::new();
-    let outcome = case.run("SALIDA=0");
-    assert!(outcome.handoff_warning.is_none());
+    case.run("SALIDA=0");
     assert_eq!(files(case.root.path()), Vec::<PathBuf>::new());
     let names: Vec<String> = files(&case.scratch)
         .iter()
@@ -1033,25 +887,6 @@ fn unhosted_launch_writes_only_python_files() {
             "meta.stdout.log"
         ]
     );
-}
-
-#[test]
-fn handoff_write_failure_warns_once_without_changing_meta() {
-    let case = Case::new();
-    let (hosted, run_dir) = case.hosted();
-    fs::write(run_dir.join("workers"), "no es un directorio").unwrap();
-    let integration = integration("prueba-cli");
-    let mut worker = case.worker(&integration, "SALIDA=0");
-    worker.hosted = Some(hosted);
-    let outcome = launch(worker).unwrap();
-    let warning = outcome.handoff_warning.clone().unwrap();
-    assert!(
-        warning.starts_with("aviso: no se pudo escribir el registro de lanzamiento "),
-        "{warning}"
-    );
-    assert!(!warning.contains('\n') && warning.chars().count() <= 300);
-    assert!(outcome.completed());
-    assert_eq!(stable(&outcome.meta), stable(&case.run("SALIDA=0").meta));
 }
 
 #[test]
@@ -1097,4 +932,52 @@ fn provider_resources_are_materialized_byte_identical() {
         assert!(!case.meta().exists());
         assert!(!case.scratch.join("meta.stdout.log").exists());
     }
+}
+
+#[test]
+fn text_briefs_keep_their_position_between_files() {
+    let case = Case::new();
+    let integration = integration("prueba-archivo");
+    let mut worker = case.worker(&integration, "común");
+    worker.request.briefs.extend([
+        Brief::Text("pista ñandú — 漢字\r\n".into()),
+        Brief::File(case.brief("final.md", "SALIDA=0")),
+    ]);
+    assert!(launch(worker).unwrap().completed());
+    assert_eq!(
+        fs::read_to_string(case.scratch.join("meta.brief.md")).unwrap(),
+        "común\n\npista ñandú — 漢字\n\n\nSALIDA=0"
+    );
+}
+
+#[test]
+fn progress_streams_each_transcript_event_once_while_the_worker_runs() {
+    let case = Case::new();
+    let integration = integration("prueba-cli");
+    let brief = "TEXTO=uno\nTEXTO=dos ñ\nTEXTO=uno\nDORMIR=2";
+    let received = Mutex::new(Vec::new());
+    let sink = |event: &Event| {
+        if let EventBody::Message(message) = &event.body {
+            received
+                .lock()
+                .unwrap()
+                .push((message.text.clone(), Instant::now()));
+        }
+    };
+    let mut worker = case.worker(&integration, brief);
+    worker.progress = Some(&sink);
+    let outcome = launch(worker).unwrap();
+    let finished = Instant::now();
+    let received = received.into_inner().unwrap();
+    let texts: Vec<&str> = received.iter().map(|(text, _)| text.as_str()).collect();
+    assert_eq!(texts, ["uno", "dos ñ"]);
+    assert!(finished.duration_since(received[0].1) >= Duration::from_secs(1));
+    assert_eq!(stable(&outcome.meta), stable(&case.run(brief).meta));
+
+    let received = Mutex::new(Vec::new());
+    let sink = |event: &Event| received.lock().unwrap().push(event.id.clone());
+    let mut worker = case.worker(&integration, "TEXTO=al salir");
+    worker.progress = Some(&sink);
+    assert!(launch(worker).unwrap().completed());
+    assert_eq!(received.into_inner().unwrap().len(), 1);
 }

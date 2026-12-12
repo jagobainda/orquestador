@@ -11,10 +11,10 @@ use serde_json::{Map, Value, json};
 use super::CommandError;
 use super::context::CommandContext;
 use crate::providers::{
-    LaunchRequest, LaunchSpec, ProcessSpec, ProviderAdapter, ProviderIo, StdinKind,
+    Brief, LaunchRequest, LaunchSpec, ProcessSpec, ProviderAdapter, ProviderIo, StdinKind,
 };
 use crate::supervisor::process::resolve_executable;
-use crate::supervisor::worker::{self, Assignment, HostedRun, LaunchOutcome, WorkerLaunch};
+use crate::supervisor::worker::{self, Assignment, LaunchOutcome, ProgressSink, WorkerLaunch};
 
 const READ_ONLY_ROLES: [&str; 2] = ["revision", "exploracion"];
 
@@ -30,13 +30,14 @@ pub struct LaunchOptions<'a> {
     pub extra_dirs: &'a [PathBuf],
     pub read_only: bool,
     pub unsandboxed_authorized: bool,
-    pub briefs: &'a [PathBuf],
+    pub briefs: &'a [Brief],
 }
 
 pub struct WorkerOptions<'a> {
     pub meta: &'a Path,
     pub timeout: Option<i64>,
     pub assignment: Option<i64>,
+    pub progress: Option<ProgressSink<'a>>,
 }
 
 struct Prepared<'a> {
@@ -110,7 +111,7 @@ pub fn launch(
         timeout_s,
         assignment,
         data_root: &context.root,
-        hosted: HostedRun::from_env(&context.root),
+        progress: worker.progress,
     })?)
 }
 

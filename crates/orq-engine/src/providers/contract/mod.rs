@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
-    AdapterError, Availability, CatalogModel, CommandOutput, CommandRequest, CommandRunner,
+    AdapterError, Availability, Brief, CatalogModel, CommandOutput, CommandRequest, CommandRunner,
     Environment, HttpRequest, LaunchRequest, LaunchSpec, LoopbackHttp, NativeSpec, ObservedEvent,
     ObservedRun, ProbeRequest, ProcessSession, ProcessSpec, ProviderAdapter, ProviderIo,
     QuotaSnapshot, RecordPayload, Registry, SessionMetadata, SessionRequest, StdinKind,
@@ -328,7 +328,7 @@ pub fn launch_request(read_only: bool) -> LaunchRequest {
         extra_dirs: Vec::new(),
         report: Some(root.join("scratch").join("informe.md")),
         brief_ref: None,
-        briefs: vec![root.join("scratch").join("brief.md")],
+        briefs: vec![Brief::File(root.join("scratch").join("brief.md"))],
         resources_dir: root.join("resources"),
     }
 }
@@ -346,8 +346,6 @@ pub fn process_spec(executable: &str) -> ProcessSpec {
 
 pub fn observed_run(dir: &Path, integration: &str) -> ObservedRun {
     ObservedRun {
-        run_id: Some(RUN_ID),
-        launch_id: Some(LAUNCH_ID),
         integration: integration.into(),
         session_id: None,
         cwd: dir.to_path_buf(),

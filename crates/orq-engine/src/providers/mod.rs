@@ -410,8 +410,14 @@ pub struct LaunchRequest {
     pub extra_dirs: Vec<PathBuf>,
     pub report: Option<PathBuf>,
     pub brief_ref: Option<PathBuf>,
-    pub briefs: Vec<PathBuf>,
+    pub briefs: Vec<Brief>,
     pub resources_dir: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Brief {
+    File(PathBuf),
+    Text(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -640,8 +646,6 @@ pub struct WorkerOutcome {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObservedRun {
-    pub run_id: Option<Uuid>,
-    pub launch_id: Option<Uuid>,
     pub integration: String,
     pub session_id: Option<String>,
     pub cwd: PathBuf,

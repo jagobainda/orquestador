@@ -47,16 +47,26 @@ pub fn load_context(cli: &Cli) -> Result<CommandContext, CliError> {
     })
 }
 
+pub fn read_stdin(flag: &str) -> Result<String, CliError> {
+    let mut text = String::new();
+    io::stdin()
+        .read_to_string(&mut text)
+        .map(|_| text)
+        .map_err(|error| read_error(flag, error))
+}
+
 pub fn read_json_argument(value: &str, flag: &str) -> Result<Value, CliError> {
     let text = if value == "-" {
-        let mut text = String::new();
-        io::stdin().read_to_string(&mut text).map(|_| text)
+        read_stdin(flag)?
     } else if value.trim_start().starts_with('{') {
-        Ok(value.to_owned())
+        value.to_owned()
     } else {
-        fs::read_to_string(value)
-    }
-    .map_err(|error| CliError::runtime(format!("error: no se pudo leer {flag}: {error}")))?;
+        fs::read_to_string(value).map_err(|error| read_error(flag, error))?
+    };
     serde_json::from_str(&text)
         .map_err(|error| CliError::runtime(format!("error: JSON no válido en {flag}: {error}")))
+}
+
+fn read_error(flag: &str, error: io::Error) -> CliError {
+    CliError::runtime(format!("error: no se pudo leer {flag}: {error}"))
 }

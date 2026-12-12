@@ -1,26 +1,27 @@
-mod handoff;
 mod legacy;
+mod progress;
 mod resources;
+mod tail;
 
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
+use std::sync::mpsc;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use orq_core::config::Integration;
-use orq_core::projection::WorkerState;
 use orq_core::python::python_text_mode;
 use orq_core::rounding::round_half_even;
 use rusqlite::types::Value as SqlValue;
 use serde_json::{Map, Value, json};
-use uuid::Uuid;
 
-pub use handoff::{HostedRun, LaunchRecord, RUN_DIR_ENV, RUN_ID_ENV, is_reparse_point};
+pub use progress::ProgressSink;
 
-use self::handoff::{Handoff, Terminal, report_text};
 use self::legacy::{iso, now, path_text, read_briefs, suffixed, write_meta};
+use self::progress::Progress;
 use super::process::{CommandSpec, StopReason, resolve_executable, spawn_files, validate_argv};
 use crate::providers::{
     AdapterError, LaunchRequest, LaunchSpec, ObservedRun, ProviderAdapter, ProviderIo,
@@ -43,7 +44,7 @@ pub struct WorkerLaunch<'a> {
     pub timeout_s: i64,
     pub assignment: Option<Assignment<'a>>,
     pub data_root: &'a DataRoot,
-    pub hosted: Option<HostedRun>,
+    pub progress: Option<ProgressSink<'a>>,
 }
 
 pub struct Assignment<'a> {
@@ -68,7 +69,6 @@ impl Assignment<'_> {
 #[derive(Debug)]
 pub struct LaunchOutcome {
     pub meta: Map<String, Value>,
-    pub handoff_warning: Option<String>,
     pub history_warning: Option<String>,
 }
 
@@ -108,16 +108,11 @@ pub fn launch(launch: WorkerLaunch<'_>) -> Result<LaunchOutcome, LaunchError> {
         timeout_s,
         assignment,
         data_root,
-        hosted,
+        progress,
     } = launch;
     let mut identity = None;
-    let mut task = None;
     if let Some(assignment) = &assignment {
         let found = assignment.with_history(data_root, |history| {
-            task = hosted
-                .is_some()
-                .then(|| history.assignment_task(assignment.id).ok().flatten())
-                .flatten();
             history.assignment_identity(assignment.id)
         })?;
         identity = Some(found.ok_or_else(|| {
@@ -167,31 +162,6 @@ pub fn launch(launch: WorkerLaunch<'_>) -> Result<LaunchOutcome, LaunchError> {
         ("stdout".into(), path_text(&stdout).into()),
         ("stderr".into(), path_text(&stderr).into()),
     ]);
-    let handoff = hosted.map(|run| {
-        run.start(LaunchRecord {
-            launch_id: Uuid::new_v4(),
-            assignment_id: assignment.as_ref().map(|assignment| assignment.id),
-            selection_reason: task.as_ref().and_then(|task| task.selection_reason.clone()),
-            task_id: task.map(|task| task.task_id),
-            provider: provider.into(),
-            integration: integration.adaptador.clone(),
-            model: request.model.clone(),
-            effort: request.effort.clone(),
-            role: request.role,
-            cwd: path_text(&request.project),
-            pid: None,
-            meta_path: path_text(&meta_path),
-            stdout_path: path_text(&stdout),
-            stderr_path: path_text(&stderr),
-            report_path: request.report.as_deref().map(path_text),
-            session_id: None,
-            state: WorkerState::Starting,
-            started_at,
-            ended_at: None,
-            exit_code: None,
-            report: None,
-        })
-    });
     let mut command = CommandSpec::new(executable);
     command.args = process.args.clone();
     command.cwd = Some(request.project.clone());
@@ -209,36 +179,18 @@ pub fn launch(launch: WorkerLaunch<'_>) -> Result<LaunchOutcome, LaunchError> {
         meta_path: &meta_path,
         data_root,
         assignment: assignment.as_ref().zip(identity),
-        handoff,
+        provider,
+        progress,
         history_warning: None,
         started_at,
         stdout,
         stderr,
         meta,
     };
-    let supervised = worker.supervise(&command, input, started, deadline);
-    let Worker {
-        handoff,
-        meta,
-        history_warning,
-        ..
-    } = worker;
-    let handoff_warning = handoff.and_then(|mut handoff| {
-        if supervised.is_err() && !handoff.is_finished() {
-            handoff.finish(Terminal {
-                state: WorkerState::Failed,
-                ended_at: now(),
-                exit_code: None,
-                session_id: None,
-                report: None,
-            });
-        }
-        handoff.into_warning()
-    });
-    supervised.map(|()| LaunchOutcome {
-        meta,
-        handoff_warning,
-        history_warning,
+    worker.supervise(&command, input, started, deadline)?;
+    Ok(LaunchOutcome {
+        meta: worker.meta,
+        history_warning: worker.history_warning,
     })
 }
 
@@ -250,7 +202,8 @@ struct Worker<'a> {
     meta_path: &'a Path,
     data_root: &'a DataRoot,
     assignment: Option<(&'a Assignment<'a>, Vec<SqlValue>)>,
-    handoff: Option<Handoff>,
+    provider: &'a str,
+    progress: Option<ProgressSink<'a>>,
     history_warning: Option<String>,
     started_at: DateTime<Utc>,
     stdout: PathBuf,
@@ -290,6 +243,8 @@ impl Worker<'_> {
         started: Instant,
         deadline: Instant,
     ) -> Result<(), LaunchError> {
+        let marker = self.meta_path.with_extension("cancelar");
+        remove_marker(&marker)?;
         let mut process = spawn_files(
             command,
             File::create(&self.stdout)?,
@@ -311,15 +266,24 @@ impl Worker<'_> {
             self.meta.insert("entorno".into(), env.into());
         }
         write_meta(self.meta_path, &self.meta)?;
-        if let Some(handoff) = &mut self.handoff {
-            handoff.running(pid);
-        }
         self.record(|history, assignment| {
             history.update_assignment_pid(assignment.id, pid.into())
         })?;
         process.write_stdin(input)?;
-        let marker = self.meta_path.with_extension("cancelar");
-        let exit = process.wait_until(deadline, || Ok(marker.exists()))?;
+        let exit = thread::scope(|scope| {
+            let (stop, stopped) = mpsc::channel::<()>();
+            if let Some(sink) = self.progress {
+                let run = self.observed_run(None);
+                let (adapter, io, provider, request) =
+                    (self.adapter, self.io, self.provider, self.request);
+                scope.spawn(move || {
+                    Progress::new(adapter, io, &run, provider, request, sink).follow(&stopped);
+                });
+            }
+            let exit = process.wait_until(deadline, || Ok(marker.exists()));
+            drop(stop);
+            exit
+        })?;
         let elapsed = started.elapsed();
         let finished = now();
         let exit_code = exit.status.and_then(exit_code);
@@ -340,34 +304,14 @@ impl Worker<'_> {
             self.meta
                 .insert("salida_existe".into(), report.exists().into());
         }
-        if let Err(error) = fs::remove_file(&marker)
-            && error.kind() != io::ErrorKind::NotFound
-        {
-            return Err(error.into());
-        }
+        remove_marker(&marker)?;
         write_meta(self.meta_path, &self.meta)?;
-        self.conclude(state, finished, exit_code)
+        self.conclude(state)
     }
 
-    fn conclude(
-        &mut self,
-        state: WorkerExit,
-        finished: DateTime<Utc>,
-        exit_code: Option<i64>,
-    ) -> Result<(), LaunchError> {
+    fn conclude(&mut self, state: WorkerExit) -> Result<(), LaunchError> {
         let mut outcome = WorkerOutcome { state, cause: None };
-        let run = ObservedRun {
-            run_id: self.handoff.as_ref().map(Handoff::run_id),
-            launch_id: self.handoff.as_ref().map(Handoff::launch_id),
-            integration: self.integration.into(),
-            session_id: None,
-            cwd: self.request.project.clone(),
-            started_at: self.started_at,
-            stdout: self.stdout.clone(),
-            stderr: self.stderr.clone(),
-            report: self.request.report.clone(),
-            outcome: Some(outcome.clone()),
-        };
+        let run = self.observed_run(Some(outcome.clone()));
         let metadata = self
             .adapter
             .metadata(&run, self.io)
@@ -436,24 +380,28 @@ impl Worker<'_> {
                 self.meta.insert("asignacion_id".into(), id.into());
             }
         }
-        if let Some(handoff) = &mut self.handoff {
-            let session_id = metadata
-                .as_ref()
-                .and_then(|metadata| metadata.0.get("sesion"))
-                .and_then(Value::as_str)
-                .map(str::to_owned);
-            handoff.finish(Terminal {
-                state: self.meta["estado"]
-                    .as_str()
-                    .map_or(WorkerState::Unknown, WorkerState::from_legacy),
-                ended_at: finished,
-                exit_code,
-                session_id,
-                report: report_text(self.request.report.as_deref(), report.as_deref()),
-            });
-        }
         write_meta(self.meta_path, &self.meta)?;
         Ok(())
+    }
+
+    fn observed_run(&self, outcome: Option<WorkerOutcome>) -> ObservedRun {
+        ObservedRun {
+            integration: self.integration.into(),
+            session_id: None,
+            cwd: self.request.project.clone(),
+            started_at: self.started_at,
+            stdout: self.stdout.clone(),
+            stderr: self.stderr.clone(),
+            report: self.request.report.clone(),
+            outcome,
+        }
+    }
+}
+
+fn remove_marker(marker: &Path) -> io::Result<()> {
+    match fs::remove_file(marker) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
     }
 }
 
