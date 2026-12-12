@@ -131,7 +131,7 @@ const FINISHED: FakeOrq = {
     { stream: "stderr", text: "codex: leyendo el repo\n" },
     { stream: "stderr", text: "codex: Edit src/a.ts\n" },
     { stream: "stdout", text: '{"estado":"terminado",' },
-    { stream: "stdout", text: '"codigo_salida":0}\n' },
+    { stream: "stdout", text: '"codigo_salida":0,"timeout_s":1800}\n' },
   ],
 };
 
@@ -171,7 +171,7 @@ test("a codex worker runs orq lanzar with the brief on stdin and answers with it
     "codex: Edit src/a.ts\n",
   ]);
   const answer =
-    "# Informe P1\n\nhecho\n\norq lanzar: terminado (código 0, 12 s, meta C:\\Temp\\run 1\\meta.json)";
+    "# Informe P1\n\nhecho\n\norq lanzar: terminado (código 0, 12 s de 1800 s, meta C:\\Temp\\run 1\\meta.json)";
   expect(texts(chunks, "text")).toEqual([answer]);
   expect(chunks.some((chunk) => chunk.kind === "tool")).toBe(false);
   expect(chunks.at(-1)).toEqual({
@@ -218,7 +218,7 @@ test("a failed worker with a meta can return its partial report", async ($, on) 
     orq: {
       pieces: [
         { stream: "stderr", text: "aviso: trabajador interrumpido\n" },
-        { stream: "stdout", text: '{"estado":"fallido"}' },
+        { stream: "stdout", text: '{"estado":"fallido","timeout_s":null}' },
       ],
       code: 1,
     },
@@ -231,6 +231,32 @@ test("a failed worker with a meta can return its partial report", async ($, on) 
     "Informe parcial.\n\norq lanzar: fallido (código 1, 12 s, meta C:\\Temp\\run 1\\meta.json)",
   );
 });
+
+for (const { name, meta } of [
+  {
+    name: "without timeout_s",
+    meta: '{"estado":"terminado","codigo_salida":0}',
+  },
+  {
+    name: "with a text timeout_s",
+    meta: '{"estado":"terminado","timeout_s":"1800"}',
+  },
+]) {
+  test(`a valid meta ${name} keeps the fallback status line`, async ($, on) => {
+    fakeEngine(on, {
+      type: "orquestador:codex",
+      prompt: JSON.stringify(HEADER),
+      orq: { pieces: [{ stream: "stdout", text: meta }] },
+      report: "Informe.",
+    });
+
+    const { result } = await step($, AGENT_ID);
+
+    expect(result.answer).toBe(
+      "Informe.\n\norq lanzar: terminado (código 0, 12 s, meta C:\\Temp\\run 1\\meta.json)",
+    );
+  });
+}
 
 test("exit code 2 returns diagnostics without reading an existing report", async ($, on) => {
   const { reads } = fakeEngine(on, {

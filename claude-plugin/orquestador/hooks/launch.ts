@@ -29,6 +29,7 @@ export type Outcome = {
   code: number | null;
   failure?: string;
   seconds: number;
+  timeout?: number;
   meta: string;
 };
 
@@ -177,16 +178,23 @@ export const rowLabel = (provider: string, header: Header) =>
     .filter((part) => part !== undefined)
     .join(" · ");
 
-export function metaState(stdout: string) {
+export function readMeta(stdout: string): {
+  state?: string;
+  timeout?: number;
+} {
   try {
     const meta: unknown = JSON.parse(stdout);
-    const state =
-      typeof meta === "object" && meta !== null
-        ? (meta as { estado?: unknown }).estado
-        : undefined;
-    return typeof state === "string" ? state : undefined;
+    if (typeof meta !== "object" || meta === null) return {};
+    const { estado, timeout_s } = meta as {
+      estado?: unknown;
+      timeout_s?: unknown;
+    };
+    return {
+      state: typeof estado === "string" ? estado : undefined,
+      timeout: typeof timeout_s === "number" ? timeout_s : undefined,
+    };
   } catch {
-    return undefined;
+    return {};
   }
 }
 
@@ -197,7 +205,8 @@ export function finalText(outcome: Outcome) {
       : `no arrancó: ${outcome.failure.replace(/\s+/g, " ").trim()}`;
   const diagnostics =
     outcome.state === undefined ? outcome.diagnostics.join("\n") : "";
-  const summary = `orq lanzar: ${state ?? "sin estado"} (código ${outcome.code ?? "-"}, ${outcome.seconds} s, meta ${outcome.meta})`;
+  const limit = outcome.timeout === undefined ? "" : ` de ${outcome.timeout} s`;
+  const summary = `orq lanzar: ${state ?? "sin estado"} (código ${outcome.code ?? "-"}, ${outcome.seconds} s${limit}, meta ${outcome.meta})`;
   return [outcome.report.trim(), diagnostics, summary]
     .filter((part) => part !== "")
     .join("\n\n");

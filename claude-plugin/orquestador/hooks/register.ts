@@ -10,8 +10,8 @@ import {
   cancelArgv,
   finalText,
   launchArgv,
-  metaState,
   parsePrompt,
+  readMeta,
   rowLabel,
 } from "./launch";
 import type { Launch } from "./launch";
@@ -134,13 +134,14 @@ async function* runWorker(
 
   const seconds = Math.round(((await $.clock.now()) - started) / 1000);
   const code = ended?.code ?? null;
-  const state =
-    failure === undefined && code !== 2 ? metaState(stdout) : undefined;
+  const { state, timeout } =
+    failure === undefined && code !== 2 ? readMeta(stdout) : {};
   const report =
     state === undefined ? "" : await $.fs.read(header.salida).catch(() => "");
   return finalText({
     report: typeof report === "string" ? report : "",
     state,
+    timeout,
     diagnostics,
     code,
     failure,

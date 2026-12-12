@@ -44,7 +44,7 @@ The plugin spawns `orq` without a shell, in `repo` as the working directory, and
 ## Output
 
 - While the worker runs, each stderr line of `orq lanzar --progreso` is shown live in the subagent as a `thinking` chunk. Thinking chunks never reach the orchestrator. Progress lines read `asistente: <text>` or `herramienta: <name>[: <summary>]`, at most 1000 characters of text and 200 of name and summary, as the [CLI contract](orq-cli.md#launch-progress) specifies. Before launching, one more `thinking` chunk shows the argv.
-- At the end, the subagent answers with one text block ending in `orq lanzar: <state> (código <n>, <d> s, meta <path>)`. The plugin reads `salida` only when `orq` exits with a code other than 2 and stdout contains a meta JSON object with a string `estado`. When the file is readable, its content precedes the status line.
+- At the end, the subagent answers with one text block ending in `orq lanzar: <state> (código <n>, <d> s de <t> s, meta <path>)`, where `<t>` is the meta's `timeout_s`. Without a numeric `timeout_s` it ends in `orq lanzar: <state> (código <n>, <d> s, meta <path>)`. The plugin reads `salida` only when `orq` exits with a code other than 2 and stdout contains a meta JSON object with a string `estado`. When the file is readable, its content precedes the status line.
 - For code 2 or missing meta, the status line is preceded by at most the last 20 stderr lines starting with `error: ` or `aviso: `. Stderr progress is only shown as `thinking`. A process start failure includes the reason in the status line.
 - The subagent emits no `tool` chunks. `usage` is `null` in the `stop` chunk and in the turn result.
 
