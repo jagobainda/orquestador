@@ -44,3 +44,4 @@ Each ADR records one non-obvious decision. Add the next number and a row here wh
 | [0038](0038-providers-only-interface.md) | Providers-only interface |  |
 | [0039](0039-workers-as-native-subagents.md) | Workers as native subagents |  |
 | [0040](0040-launch-progress-from-owned-logs.md) | Launch progress from owned logs |  |
+| [0041](0041-flow-metrics-and-release-cutoff.md) | Flow metrics and release cutoff |  |
