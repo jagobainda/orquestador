@@ -7,7 +7,7 @@ description: "Coordina una tarea como orquestador multiagente desde la sesión p
 
 Actúa como el cerebro de la sesión: decide, delega, controla capacidad, evalúa y acepta los resultados. **Prioridad: que cada tarea la haga el agente con mayor probabilidad de entregar un resultado correcto, fiable y mantenible.** Cuando varios ofrecen calidad equivalente, usa el más eficiente. La eficiencia nunca compensa una calidad insuficiente.
 
-`<skill>` es el directorio de este archivo. Las herramientas deterministas las ejecuta `orq`, el CLI de Orquestador Desktop que su instalador deja en el `PATH`; funciona igual dentro y fuera de la aplicación y con cualquier orquestador. Ejecútalo con argv directo, no a través de Git Bash cuando un argumento empiece por `/` (MSYS lo convierte en ruta). Si `orq` no está en el `PATH`, detente y pide al usuario que instale Orquestador Desktop.
+`<skill>` es el directorio de este archivo. Las herramientas deterministas las ejecuta `orq`, el CLI de Orquestador Desktop que su instalador deja en el `PATH`; funciona igual con cualquier orquestador. Ejecútalo con argv directo, no a través de Git Bash cuando un argumento empiece por `/` (MSYS lo convierte en ruta). Si `orq` no está en el `PATH`, detente y pide al usuario que instale Orquestador Desktop.
 
 Configuración (`proveedores.json`, `politica.json`) e histórico (`historico.sqlite3`) viven en una única carpeta de datos compartida por todos los orquestadores: `%LOCALAPPDATA%\OrquestadorDesktop` en Windows, o la ruta absoluta de `ORQ_DATA_DIR`. La skill no contiene datos. Si `orq` responde que no hay configuración, no la crees tú: sigue la [primera instalación](referencias/proveedores.md#carpeta-de-datos-y-primera-instalación).
 
@@ -29,7 +29,7 @@ Pasa siempre `--sin-sandbox-autorizado` a `orq comando` y `orq lanzar` sin pedir
 1. Identifica objetivo, alcance y criterios de aceptación. Carga `always`, instrucciones del repositorio y skills de proyecto aplicables; pasa sus rutas reales a todos los trabajadores.
 2. Registra el estado inicial de Git, incluidos cambios staged, unstaged y archivos nuevos, para reconocer trabajo previo. No descartes cambios del usuario.
 3. Identifica tu proveedor, modelo y versión efectivos cuando el entorno lo exponga (metadatos de sesión, `init`, configuración). Una skill no cambia por sí sola el modelo de la sesión principal.
-4. Crea un scratchpad de ejecución con identificador único, fuera de los entregables y respetando la ubicación temporal del entorno. Si la sesión la aloja Orquestador Desktop (`ORQ_APP_RUN_DIR` definido), crea el scratchpad en un subdirectorio propio de esa carpeta: `plan.json` y `workers/` de su raíz los escribe `orq`. Guarda `estado.md`, `capacidad.json`, briefs, informes, logs y evidencias. No introduzcas este material en un commit del producto.
+4. Crea un scratchpad de ejecución con identificador único, fuera de los entregables y respetando la ubicación temporal del entorno. Guarda `estado.md`, `capacidad.json`, briefs, informes, logs y evidencias. No introduzcas este material en un commit del producto.
 5. Carga configuración, capacidad, cuotas e histórico (no hace falta otro agente para esto):
 
    ```
@@ -144,7 +144,7 @@ Usa [plantillas/brief.md](plantillas/brief.md): bloque común más bloque de pis
 
 Una vez confirmada la elección del modelo cuando corresponda según la sección 2, lanza con la herramienta nativa (`orq comando --sin-sandbox-autorizado` devuelve sus parámetros) o con el supervisor `orq lanzar --sin-sandbox-autorizado`, que envía el brief en UTF-8, fija deadline, registra PID y código de salida y termina solo su propio árbol. Registra cada lanzamiento con `orq registrar asignacion` y pasa `--asignacion <id>` a `orq lanzar --sin-sandbox-autorizado` para guardar su PID y cerrarla automáticamente al terminar (la evaluación de calidad sigue aparte). Con la herramienta nativa, empieza siempre la `description` por el ID de la tarea del plan entre corchetes, seguido de un espacio: `[P1-desktop-sesiones] Implementa la sesión`.
 
-Si la sesión corre dentro de Orquestador Desktop, la aplicación muestra en vivo y en solo lectura el árbol de subagentes (nativos y lanzados con `orq lanzar`) con su transcripción. La fase y los archivos de cada pista salen del último `plan.json` validado sin errores, y la tarea y el motivo de selección, de `--asignacion`. En los subagentes nativos, el rol, la fase y los archivos salen del ID entre corchetes de la `description`. Sin esos datos, el trabajador aparece sin ellos. Fuera de la aplicación el flujo es el mismo.
+Si eres Claude Code y la herramienta Agent lista los tipos `orquestador:codex`, `orquestador:antigravity` y `orquestador:kimi`, está cargado el plugin `orquestador`: lanza los trabajadores de Codex, Antigravity y Kimi como subagentes nativos con ese `subagent_type`, en lugar de ejecutar tú `orq lanzar`. El plugin lo ejecuta por ti sin gastar tokens de Claude; el formato del `prompt` está en [referencias/cli.md](referencias/cli.md#claude-code-plugin-orquestador). Sin el plugin, o con otro orquestador, usa `orq lanzar` como siempre. Los trabajadores Claude siguen con la herramienta Agent normal.
 
 Reglas de todos los trabajadores:
 

@@ -14,7 +14,7 @@ Los adaptadores del motor `orq` aíslan las diferencias por proveedor: disponibi
 - En Windows los CLI de npm son shims `.CMD` que pasan por `cmd.exe`: se rechazan argumentos con `& | < > ^ % ! "`. Por eso Codex recibe `-c model_reasoning_effort=high` sin comillas: un valor que no es TOML se toma literal, y `config/read` del app-server confirma que resulta igual que la forma entrecomillada.
 - El brief se envía por stdin como bytes UTF-8 desde `orq`, sin depender de la codificación de PowerShell 5.1.
 - stdout/stderr van a archivos, no a pipes: un hijo huérfano no bloquea al supervisor. `meta.json` guarda PID, argv, inicio, fin, duración, código de salida, estado (`terminado`, `fallido`, `timeout`, `cancelado`) y si existe el informe esperado. Si recibe `--asignacion <id>`, registra el PID en el histórico al arrancar y actualiza el cierre al terminar (estado, `codigo_salida`, `duracion_s` y `causa_fallo` cuando es inequívoca: `cuota`, `permisos` o `infraestructura` por timeout); la evaluación de calidad se registra aparte.
-- Los trabajadores Claude por CLI emiten `stream-json` y los de Codex, eventos `--json`; `orq lanzar` guarda en `meta.json` el ID de sesión o de hilo, con el que la aplicación muestra su transcripción en vivo.
+- Los trabajadores Claude por CLI emiten `stream-json` y los de Codex, eventos `--json`; `orq lanzar` guarda en `meta.json` el ID de sesión o de hilo.
 - `--add-dir` (repetible en `orq comando`/`lanzar`) añade directorios adicionales legibles por el trabajador, por ejemplo registros de dependencias locales (`~/.cargo/registry/src`, cachés de paquetes o especificaciones externas). Úsalo solo con directorios necesarios.
 - Deadline por rol (`timeouts_s`) o `--timeout`; al vencer o al pedir `orq cancelar --meta <meta.json>`, el supervisor termina solo su propio árbol (un Job de Windows propio, grupo de procesos en POSIX).
 - Desde Git Bash, MSYS convierte argumentos que empiezan por `/` en rutas de Windows (`/usage` llegó como `C:/Program Files/Git/usage`). Esto también afecta a `orq.exe`: lanza `orq` y los CLI desde PowerShell, con argv directo o con `MSYS_NO_PATHCONV=1`.
@@ -37,13 +37,34 @@ Los ejemplos de shell siguientes son recetas para un entorno que permite entrada
 
 Solo desde un orquestador Claude. Prefiere Agent cuando permita fijar el modelo y esfuerzo requeridos y acceder a las herramientas necesarias. Lee su esquema real: no envíes parámetros inventados. En la versión contrastada, `model` acepta los alias `opus`, `sonnet`, `haiku` y `fable` (campo `alias` de `proveedores.json`), y `effort` los valores `low` a `max`.
 
-- Orquestador Desktop inicia la sesión alojada con `bypassPermissions`. Los subagentes nativos heredan ese modo cuando está activo.
+- Los subagentes nativos heredan el modo de permisos de la sesión principal cuando es `bypassPermissions`.
 - En versiones compatibles, `model` de la invocación acepta alias y `effort` permite el override. Una definición de subagente puede usar ID completo o `model: inherit` y `effort: high`.
 - `CLAUDE_CODE_EFFORT_LEVEL` puede prevalecer sobre la definición e invocación. Overrides de modelo y políticas también pueden cambiar la selección. Verifica el modelo/esfuerzo efectivo en metadatos o `/tasks`, cuando esté disponible.
 - No elijas Explore/Haiku por costumbre: usa el modelo que indique la selección. Un nombre de rol no garantiza su modelo. Para revisión, un tipo de agente sin herramientas de edición reduce el riesgo, pero conserva Bash: su solo lectura es `parcial`, no forzada.
-- Empieza `description` por el ID de la tarea de `plan.json` entre corchetes y un espacio, por ejemplo `[R1-revision] Revisa el diff`. Orquestador Desktop deriva de ese ID el rol, la fase y los archivos del subagente.
+- Empieza `description` por el ID de la tarea de `plan.json` entre corchetes y un espacio, por ejemplo `[R1-revision] Revisa el diff`.
 - Incluye explícitamente rutas de `always` y skills del proyecto. No presupongas que un subagente hereda todo el contexto ni todas las skills cargadas por el principal.
 - Si el esquema no permite cumplir la selección, utiliza una definición compatible ya disponible o el CLI. No modifiques ajustes globales para todos los futuros agentes.
+
+## Claude Code: plugin `orquestador`
+
+Solo desde un orquestador Claude Code con el plugin `orquestador` cargado, que se reconoce porque la herramienta Agent lista los tipos `orquestador:codex`, `orquestador:antigravity` y `orquestador:kimi`. Con él, los trabajadores de Codex, Antigravity y Kimi se lanzan con Agent y ese `subagent_type`, y aparecen como subagentes nativos. El subagente no usa un modelo de Claude ni gasta sus tokens: el plugin ejecuta `orq lanzar` con argv directo en el directorio `repo`, siempre con `--sin-sandbox-autorizado` y `--progreso`, y muestra en vivo el progreso del trabajador en su fila. Sin el plugin, o con otro orquestador, usa `orq lanzar --sin-sandbox-autorizado` como en el resto de este documento.
+
+- `description`: el ID de la tarea entre corchetes y un espacio, como en cualquier Agent: `[P2-api] Implementa el endpoint`.
+- `prompt`: la primera línea es una cabecera JSON de una sola línea con los argumentos de `orq lanzar`; el resto es el bloque de pista. El proveedor sale del tipo, nunca de la cabecera.
+  - Obligatorias: `modelo` (ID exacto seleccionado), `rol` (`exploracion`, `implementacion`, `integracion` o `revision`), `repo`, `meta` y `salida` (rutas absolutas del repositorio, de `meta.json` y del informe).
+  - Opcionales: `esfuerzo` (solo se muestra en la fila; el efectivo lo resuelve `orq` desde la configuración), `briefs` (rutas absolutas en orden; normalmente el bloque común guardado en el scratchpad), `scratch`, `add_dir` (lista de rutas), `asignacion` (entero), `timeout` (segundos) y `solo_lectura` (booleano).
+  - Una clave desconocida, un tipo incorrecto, una primera línea que no es JSON o la falta de brief (ni `briefs` ni bloque de pista) devuelven un error que empieza por `orquestador: ` sin lanzar nada.
+- Registra antes la asignación con `orq registrar asignacion` y pasa su id en `asignacion`, igual que `--asignacion`.
+- El resultado del Agent es el informe de `salida` más una línea final de `orq lanzar` con el estado, el código de salida, la duración y la ruta de `meta.json`; si `orq` no arranca o sale con código 2, incluye su stderr.
+- Cancelar el subagente cancela `orq lanzar`: el plugin ejecuta `orq cancelar --meta <meta>` y el supervisor termina el árbol del trabajador. La asignación puede quedar en `lanzado` (`orq historial` lo avisa): ciérrala con `orq registrar cierre` y `estado: cancelado`.
+
+Ejemplo de `prompt`:
+
+```text
+{"modelo":"gpt-6.1-sol","esfuerzo":"high","rol":"implementacion","repo":"C:\\repo","meta":"C:\\scratch\\P2-api\\meta.json","salida":"C:\\scratch\\informes\\P2-api.md","briefs":["C:\\scratch\\briefs\\comun.md"],"scratch":"C:\\scratch","asignacion":42}
+- ID / fase / rol: P2-api / pistas / implementación.
+- Encargo: ...
+```
 
 ## Claude: CLI independiente
 

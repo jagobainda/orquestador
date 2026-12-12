@@ -4,7 +4,7 @@
 
 ## Carpeta de datos y primera instalación
 
-`proveedores.json`, `politica.json` e `historico.sqlite3` existen en una sola copia, en la carpeta de datos de Orquestador Desktop (`%LOCALAPPDATA%\OrquestadorDesktop` en Windows, o `ORQ_DATA_DIR`), compartida por cualquier orquestador dentro o fuera de la aplicación. Edítalos ahí; la skill no tiene copia propia. `--config`, `--politica` y `--db` solo sustituyen un archivo para un comando concreto.
+`proveedores.json`, `politica.json` e `historico.sqlite3` existen en una sola copia, en la carpeta de datos de Orquestador Desktop (`%LOCALAPPDATA%\OrquestadorDesktop` en Windows, o `ORQ_DATA_DIR`), compartida por cualquier orquestador. Edítalos ahí; la skill no tiene copia propia. `--config`, `--politica` y `--db` solo sustituyen un archivo para un comando concreto.
 
 Si `orq` responde que no hay configuración, la carpeta de datos está vacía. Con confirmación del usuario hay dos caminos:
 
@@ -17,7 +17,7 @@ Si `orq` responde que no hay configuración, la carpeta de datos está vacía. C
   Copia `proveedores.json` y `politica.json` de `--desde` y el histórico real (`--historico`, si no `ORQUESTADOR_HISTORICO`, si no `%LOCALAPPDATA%\orquestador\historico.sqlite3`), aplica las migraciones de esquema y no modifica el origen. Devuelve `{ok, cambiado, avisos}`. Es idempotente: con datos lógicamente iguales no cambia nada. Se detiene con código 1 si las dos copias instaladas de la skill (`~/.claude/skills/orquestador` y `~/.agents/skills/orquestador`) difieren en su configuración, si el histórico de origen está en uso o si la carpeta de datos ya tiene datos distintos; en ese último caso, `--sobrescribir` los reemplaza tras guardar una copia en `backups\` de la carpeta de datos. Las copias de `historico.sqlite3` dentro de la skill se ignoran y se informan en `avisos`.
 - Abrir la aplicación, que instala una configuración inicial cuando la carpeta de datos no tiene ninguna.
 
-Para llevar la configuración y el histórico a otro equipo, la aplicación los exporta e importa en un único archivo.
+Para llevar la configuración y el histórico a otro equipo, copia `proveedores.json`, `politica.json` e `historico.sqlite3` de la carpeta de datos cuando no haya ninguna ejecución de `orq` en curso.
 
 ## Activar y desactivar proveedores
 
