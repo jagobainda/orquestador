@@ -569,6 +569,53 @@ fn final_report_is_the_last_non_blank_assistant_text() {
     }
 }
 
+#[test]
+fn quota_errors_on_stderr_are_metadata_and_fail_the_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut run = contract::observed_run(dir.path(), "kimi-cli");
+    run.outcome = Some(WorkerOutcome {
+        state: WorkerExit::Fallido,
+        cause: None,
+    });
+    let fake = FakeIo::default();
+    write(&run.stdout, "{\"role\":\"tool\",\"content\":\"x\"}\n");
+    write(
+        &run.stderr,
+        "aviso: reintento\n  Error: 429 Too Many Requests: usage limit reached  \nfin\n",
+    );
+    let expected = metadata(json!({"error": "Error: 429 Too Many Requests: usage limit reached"}));
+    contract::assert_metadata(&Adapter, &run, &fake, expected.clone());
+    let observed = expected.unwrap();
+    for state in [WorkerExit::Terminado, WorkerExit::Fallido] {
+        contract::assert_classification(
+            &Adapter,
+            &WorkerOutcome { state, cause: None },
+            observed.as_ref(),
+            None,
+            Some(WorkerOutcome {
+                state: WorkerExit::Fallido,
+                cause: Some("cuota".into()),
+            }),
+        );
+    }
+    for outcome in [
+        None,
+        Some(WorkerOutcome {
+            state: WorkerExit::Terminado,
+            cause: None,
+        }),
+    ] {
+        run.outcome = outcome;
+        contract::assert_metadata(&Adapter, &run, &fake, Ok(None));
+    }
+    run.outcome = Some(WorkerOutcome {
+        state: WorkerExit::Fallido,
+        cause: None,
+    });
+    write(&run.stderr, "aviso: sin conexión\n");
+    contract::assert_metadata(&Adapter, &run, &fake, Ok(None));
+}
+
 fn state(cwd: &Path, session: &str) -> String {
     json!({"id": session, "cwd": cwd, "createdAt": 1767348000000u64}).to_string()
 }

@@ -673,6 +673,61 @@ fn classification_turns_false_success_into_permission_and_quota_failures() {
 }
 
 #[test]
+fn stderr_agy_error_fills_a_missing_result_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = contract::observed_run(dir.path(), "antigravity-cli");
+    let fake = FakeIo::default();
+    let short = "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 1h1m3s.";
+    write(
+        &run.stdout,
+        &stream(&[
+            json!({"event": "result", "result": {"status": "ERROR", "response": "parcial"}}),
+        ]),
+    );
+    write(
+        &run.stderr,
+        &format!(
+            "AGY_ERROR: {}\nsalida\n",
+            json!({"short_error": short, "status": "RESOURCE_EXHAUSTED", "error_code": 429, "retryable": true})
+        ),
+    );
+    contract::assert_metadata(
+        &Adapter,
+        &run,
+        &fake,
+        metadata(json!({"estado_resultado": "ERROR", "error": short})),
+    );
+    let observed = Adapter.metadata(&run, &fake.io()).unwrap();
+    contract::assert_classification(
+        &Adapter,
+        &WorkerOutcome {
+            state: WorkerExit::Terminado,
+            cause: None,
+        },
+        observed.as_ref(),
+        Some("parcial"),
+        failed(Some("cuota")),
+    );
+    write(&run.stderr, "AGY_ERROR: no es json\n");
+    contract::assert_metadata(
+        &Adapter,
+        &run,
+        &fake,
+        metadata(json!({"estado_resultado": "ERROR", "error": "no es json"})),
+    );
+    write(
+        &run.stdout,
+        &stream(&[json!({"event": "result", "result": {"status": "ERROR", "error": "de stdout"}})]),
+    );
+    contract::assert_metadata(
+        &Adapter,
+        &run,
+        &fake,
+        metadata(json!({"estado_resultado": "ERROR", "error": "de stdout"})),
+    );
+}
+
+#[test]
 fn classification_follows_rule_order_and_respects_forced_exits() {
     let outcome = |state| WorkerOutcome { state, cause: None };
     let fields = |value: Value| SessionMetadata(value.as_object().unwrap().clone());

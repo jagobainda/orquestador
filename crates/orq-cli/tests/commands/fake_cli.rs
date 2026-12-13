@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::io::{self, BufRead, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process;
 use std::thread;
 use std::time::Duration;
@@ -90,13 +90,11 @@ fn work(args: &[String]) {
     if let Some(seconds) = directives.get("DORMIR") {
         thread::sleep(Duration::from_secs_f64(seconds.parse().unwrap()));
     }
-    if let Some(report) = value_after("-o").filter(|_| !directives.contains_key("SIN_INFORME")) {
+    if !directives.contains_key("SIN_INFORME") {
         let model = value_after("-m").map_or("", String::as_str);
-        fs::write(
-            Path::new(report),
-            format!("# Informe\n\nModelo: {model}\n\n{brief}"),
-        )
-        .unwrap();
+        println!(
+            "{{\"type\":\"item.completed\",\"item\":{{\"id\":\"informe\",\"type\":\"agent_message\",\"text\":\"# Informe\\n\\nModelo: {model}\"}}}}"
+        );
     }
     process::exit(
         directives

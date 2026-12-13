@@ -30,14 +30,54 @@ fn thread_started(entry: &Value) -> Option<Uuid> {
         .and_then(|id| Uuid::parse_str(id).ok())
 }
 
+fn stdout_entries(run: &ObservedRun, io: &ProviderIo) -> Result<Vec<Value>, AdapterError> {
+    Ok(json_lines(&String::from_utf8_lossy(
+        &io.files.read(&run.stdout, STDOUT_LIMIT)?,
+    ))
+    .collect())
+}
+
+fn run_error(entries: &[Value]) -> Option<String> {
+    entries
+        .iter()
+        .rev()
+        .find_map(|entry| match entry["type"].as_str() {
+            Some("turn.completed") => Some(None),
+            Some("turn.failed") => Some(Some(&entry["error"]["message"])),
+            Some("error") => Some(Some(&entry["message"])),
+            _ => None,
+        })
+        .flatten()
+        .map(text)
+        .filter(|error| !error.trim().is_empty())
+}
+
 pub(super) fn session_metadata(
     run: &ObservedRun,
     io: &ProviderIo,
 ) -> Result<Option<SessionMetadata>, AdapterError> {
-    let stdout = io.files.read(&run.stdout, STDOUT_LIMIT)?;
-    Ok(json_lines(&String::from_utf8_lossy(&stdout))
-        .find_map(|entry| thread_started(&entry))
-        .map(|thread| SessionMetadata(Map::from_iter([("sesion".into(), json!(thread))]))))
+    let entries = stdout_entries(run, io)?;
+    let mut fields = Map::new();
+    if let Some(thread) = entries.iter().find_map(thread_started) {
+        fields.insert("sesion".into(), json!(thread));
+    }
+    if let Some(error) = run_error(&entries) {
+        fields.insert("error".into(), error.into());
+    }
+    Ok((!fields.is_empty()).then_some(SessionMetadata(fields)))
+}
+
+pub(super) fn final_report(
+    run: &ObservedRun,
+    io: &ProviderIo,
+) -> Result<Option<String>, AdapterError> {
+    Ok(stdout_entries(run, io)?
+        .iter()
+        .filter(|entry| entry["type"] == "item.completed")
+        .filter(|entry| entry["item"]["type"] == "agent_message")
+        .filter_map(|entry| entry["item"]["text"].as_str())
+        .rfind(|text| !text.trim().is_empty())
+        .map(str::to_owned))
 }
 
 fn sessions_dir(io: &ProviderIo) -> Option<PathBuf> {

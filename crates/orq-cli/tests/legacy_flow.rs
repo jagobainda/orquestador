@@ -127,6 +127,13 @@ impl Flow {
 
     fn launch_command(&self, brief: &str, extra: &[&str]) -> Command {
         let brief = self.write("brief.md", brief);
+        let report = self.text_path("informe.md");
+        let meta = self.text_path("meta.json");
+        self.launch_to(&brief, &meta, &report, extra)
+    }
+
+    fn launch_to(&self, brief: &str, meta: &str, report: &str, extra: &[&str]) -> Command {
+        let repo = self.repo();
         let mut args = vec![
             "lanzar",
             "--proveedor",
@@ -135,15 +142,35 @@ impl Flow {
             "a",
             "--rol",
             "implementacion",
+            "--repo",
+            &repo,
+            "--salida",
+            report,
+            "--brief",
+            brief,
+            "--meta",
+            meta,
         ];
-        let repo = self.repo();
-        let report = self.text_path("informe.md");
-        let meta = self.text_path("meta.json");
-        args.extend([
-            "--repo", &repo, "--salida", &report, "--brief", &brief, "--meta", &meta,
-        ]);
         args.extend(extra);
         self.command(&args)
+    }
+
+    fn assignment_row(&self, assignment: &str) -> Value {
+        rusqlite::Connection::open(self.path("h.sqlite3"))
+            .unwrap()
+            .query_row(
+                "SELECT estado, causa_fallo, duracion_s, codigo_salida FROM asignaciones WHERE id=?",
+                [assignment.parse::<i64>().unwrap()],
+                |row| {
+                    Ok(json!([
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<f64>>(2)?,
+                        row.get::<_, Option<i64>>(3)?
+                    ]))
+                },
+            )
+            .unwrap()
     }
 
     fn launch(&self, brief: &str, extra: &[&str]) -> (Output, Value) {
@@ -565,5 +592,140 @@ fn cuota_automatica_del_simulado_lee_su_archivo_o_queda_desconocida() {
     assert_eq!(
         unknown["lectura"]["avisos"],
         json!(["simulado sin telemetría"])
+    );
+}
+
+#[test]
+fn lanzar_crea_las_carpetas_de_meta_y_salida() {
+    let flow = Flow::new();
+    let brief = flow.write("brief.md", "SALIDA=0");
+    let meta = flow.path("meta ñ").join("T1").join("meta.json");
+    let report = flow.path("informes").join("T1.md");
+    let output = flow
+        .launch_to(
+            &brief,
+            &meta.display().to_string(),
+            &report.display().to_string(),
+            &[],
+        )
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert!(meta.is_file());
+    assert!(report.is_file());
+}
+
+#[test]
+fn lanzar_nombra_la_carpeta_que_no_puede_crear() {
+    let flow = Flow::new();
+    let brief = flow.write("brief.md", "SALIDA=0");
+    let blocker = flow.path("bloqueo");
+    fs::write(&blocker, "").unwrap();
+    let meta = blocker.join("meta.json");
+    let output = flow
+        .launch_to(
+            &brief,
+            &meta.display().to_string(),
+            &flow.text_path("informe.md"),
+            &[],
+        )
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.stdout, b"");
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.starts_with(&format!(
+            "error: no se pudo acceder a {}: ",
+            blocker.display()
+        )),
+        "{stderr}"
+    );
+    assert!(!flow.path("bloqueo.stdout.log").exists());
+}
+
+#[test]
+fn un_fallo_antes_de_arrancar_cierra_la_asignacion_lanzada() {
+    let flow = Flow::new();
+    let assignment = flow.assignment();
+    let missing = flow.text_path("no-existe.md");
+    let launch = || {
+        flow.launch_to(
+            &missing,
+            &flow.text_path("meta.json"),
+            &flow.text_path("informe.md"),
+            &["--asignacion", &assignment],
+        )
+        .output()
+        .unwrap()
+    };
+    let output = launch();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.stdout, b"");
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.starts_with(&format!("error: no se pudo acceder a {missing}: ")),
+        "{stderr}"
+    );
+    assert_eq!(
+        flow.assignment_row(&assignment),
+        json!(["fallido", "infraestructura", 0.0, null])
+    );
+    assert!(!flow.path("meta.json").exists());
+
+    flow.record(
+        "cierre",
+        json!({"asignacion_id": assignment.parse::<i64>().unwrap(), "estado": "terminado", "duracion_s": 5.0}),
+    );
+    assert_eq!(launch().status.code(), Some(1));
+    assert_eq!(flow.assignment_row(&assignment)[0], "terminado");
+}
+
+#[test]
+fn un_rechazo_cierra_la_asignacion_lanzada() {
+    let flow = Flow::new();
+    let assignment = flow.assignment();
+    flow.json(&[
+        "modelo",
+        "banear",
+        "--proveedor",
+        "sim",
+        "--modelo",
+        "a",
+        "--motivo",
+        "pruebas",
+    ]);
+    let output = flow
+        .launch_command("SALIDA=0", &["--asignacion", &assignment])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
+    assert_eq!(
+        flow.assignment_row(&assignment),
+        json!(["fallido", "infraestructura", 0.0, null])
+    );
+}
+
+#[test]
+fn un_fallo_tras_arrancar_no_cierra_la_asignacion() {
+    let flow = Flow::new();
+    let assignment = flow.assignment();
+    rusqlite::Connection::open(flow.path("h.sqlite3"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER rechaza_pid BEFORE UPDATE OF pid ON asignaciones \
+             BEGIN SELECT RAISE(ABORT, 'pid-rechazado'); END",
+        )
+        .unwrap();
+    let output = flow
+        .launch_command("SALIDA=0", &["--asignacion", &assignment])
+        .output()
+        .unwrap();
+    let stderr = text(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("pid-rechazado"), "{stderr}");
+    assert_eq!(
+        flow.assignment_row(&assignment),
+        json!(["lanzado", null, null, null])
     );
 }

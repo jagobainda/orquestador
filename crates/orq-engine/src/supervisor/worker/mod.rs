@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::sync::mpsc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, Utc};
 use orq_core::config::Integration;
@@ -18,21 +18,31 @@ use orq_core::rounding::round_half_even;
 use rusqlite::types::Value as SqlValue;
 use serde_json::{Map, Value, json};
 
-pub use progress::ProgressSink;
+pub use progress::{ProgressSink, one_line};
 
 use self::legacy::{iso, now, path_text, read_briefs, suffixed, write_meta};
 use self::progress::Progress;
 use super::process::{CommandSpec, StopReason, resolve_executable, spawn_files, validate_argv};
 use crate::providers::{
-    AdapterError, LaunchRequest, LaunchSpec, ObservedRun, ProviderAdapter, ProviderIo,
-    SessionMetadata, WorkerExit, WorkerOutcome,
+    AdapterError, LaunchRequest, LaunchSpec, ObservedRun, ProviderAdapter, ProviderIo, QUOTA_CAUSE,
+    SessionMetadata, WorkerExit, WorkerOutcome, error_text, quota_reset,
 };
+use crate::store::config::ConfigStoreError;
 use crate::store::legacy::{History, HistoryError};
 use crate::store::paths::DataRoot;
 use crate::store::portable;
 
 const REPORT_ORIGIN: &str = "último mensaje del trabajador";
-const TIMEOUT_CAUSE: &str = "infraestructura";
+const INFRASTRUCTURE_CAUSE: &str = "infraestructura";
+const ERROR_DETAIL_CHARS: usize = 300;
+const CLOSE_KEYS: [&str; 5] = [
+    "estado",
+    "causa_fallo",
+    "codigo_salida",
+    "duracion_s",
+    "fin",
+];
+const MERGED_METRICS: [&str; 2] = ["aviso", "reset_cuota"];
 
 pub struct WorkerLaunch<'a> {
     pub adapter: &'a dyn ProviderAdapter,
@@ -47,6 +57,7 @@ pub struct WorkerLaunch<'a> {
     pub progress: Option<ProgressSink<'a>>,
 }
 
+#[derive(Clone, Copy)]
 pub struct Assignment<'a> {
     pub id: i64,
     pub history: &'a Path,
@@ -60,10 +71,25 @@ impl Assignment<'_> {
         work: impl FnOnce(&mut History) -> Result<T, HistoryError>,
     ) -> Result<T, LaunchError> {
         let _lock = (self.history == root.history())
-            .then(|| portable::lock_shared(root))
+            .then(|| portable::lock_shared(root).map_err(access(&root.data_lock())))
             .transpose()?;
         Ok(work(&mut History::open(self.history)?)?)
     }
+}
+
+pub fn close_unstarted(assignment: &Assignment<'_>, root: &DataRoot) -> Result<(), LaunchError> {
+    let id = Value::from(assignment.id);
+    let closure = Map::from_iter([
+        ("estado".into(), json!(WorkerExit::Fallido)),
+        ("causa_fallo".into(), INFRASTRUCTURE_CAUSE.into()),
+        ("duracion_s".into(), 0.0.into()),
+        ("codigo_salida".into(), Value::Null),
+    ]);
+    assignment.with_history(root, |history| {
+        history
+            .close_if_launched(&id, &closure, assignment.causes)
+            .map(drop)
+    })
 }
 
 #[derive(Debug)]
@@ -89,7 +115,16 @@ pub enum LaunchError {
     #[error(transparent)]
     History(#[from] HistoryError),
     #[error(transparent)]
-    Io(#[from] io::Error),
+    Io(ConfigStoreError),
+}
+
+fn access(path: &Path) -> impl Fn(io::Error) -> LaunchError + '_ {
+    move |source| {
+        LaunchError::Io(ConfigStoreError::Io {
+            path: path.to_path_buf(),
+            source,
+        })
+    }
 }
 
 pub fn cancel(meta: &Path) -> io::Result<Value> {
@@ -98,6 +133,16 @@ pub fn cancel(meta: &Path) -> io::Result<Value> {
 }
 
 pub fn launch(launch: WorkerLaunch<'_>) -> Result<LaunchOutcome, LaunchError> {
+    let (assignment, data_root) = (launch.assignment, launch.data_root);
+    let mut spawned = false;
+    start(launch, &mut spawned).inspect_err(|_| {
+        if let Some(assignment) = assignment.filter(|_| !spawned) {
+            let _ = close_unstarted(&assignment, data_root);
+        }
+    })
+}
+
+fn start(launch: WorkerLaunch<'_>, spawned: &mut bool) -> Result<LaunchOutcome, LaunchError> {
     let WorkerLaunch {
         adapter,
         integration,
@@ -124,28 +169,41 @@ pub fn launch(launch: WorkerLaunch<'_>) -> Result<LaunchOutcome, LaunchError> {
         .integrations
         .iter()
         .any(|descriptor| descriptor.id == integration.adaptador && descriptor.brief_by_file);
-    let mut brief = None;
+    let brief = read_briefs(&request.briefs)?;
+    let combined = meta_path.with_extension("brief.md");
     if by_file {
-        let text = read_briefs(&request.briefs)?;
-        let combined = meta_path.with_extension("brief.md");
-        fs::write(&combined, &text)?;
-        request.brief_ref = Some(std::path::absolute(&combined)?);
-        brief = Some(text);
+        request.brief_ref = Some(std::path::absolute(&combined).map_err(access(&combined))?);
     }
     let spec = adapter.command(integration, &request, io)?;
     let LaunchSpec::Process(process) = &spec else {
         return Err(LaunchError::Native);
     };
-    let executable = resolve_executable(&process.executable).map_err(rejected)?;
-    let brief = match brief {
-        Some(text) => text,
-        None => read_briefs(&request.briefs)?,
-    };
+    let executable = resolve_executable(&process.executable)
+        .map_err(rejected(Path::new(&process.executable)))?;
     let input = adapter.input(&spec, &brief)?;
-    validate_argv(&executable, &process.args).map_err(rejected)?;
+    validate_argv(&executable, &process.args).map_err(rejected(&executable))?;
+    for dir in [
+        meta_path.parent(),
+        request.report.as_deref().and_then(Path::parent),
+        request.scratch.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|dir| !dir.as_os_str().is_empty())
+    {
+        fs::create_dir_all(dir).map_err(access(dir))?;
+    }
+    if by_file {
+        fs::write(&combined, &brief).map_err(access(&combined))?;
+    }
     resources::materialize(data_root, &process.resources)?;
 
     let started = Instant::now();
+    let report_before = request
+        .report
+        .as_ref()
+        .and_then(|path| fs::metadata(path).ok())
+        .and_then(|metadata| metadata.modified().ok());
     let deadline = started + Duration::from_secs(timeout_s.try_into().unwrap_or(0));
     let started_at = now();
     let base = meta_path.with_extension("");
@@ -183,11 +241,12 @@ pub fn launch(launch: WorkerLaunch<'_>) -> Result<LaunchOutcome, LaunchError> {
         progress,
         history_warning: None,
         started_at,
+        report_before,
         stdout,
         stderr,
         meta,
     };
-    worker.supervise(&command, input, started, deadline)?;
+    worker.supervise(&command, input, started, deadline, spawned)?;
     Ok(LaunchOutcome {
         meta: worker.meta,
         history_warning: worker.history_warning,
@@ -206,6 +265,7 @@ struct Worker<'a> {
     progress: Option<ProgressSink<'a>>,
     history_warning: Option<String>,
     started_at: DateTime<Utc>,
+    report_before: Option<SystemTime>,
     stdout: PathBuf,
     stderr: PathBuf,
     meta: Map<String, Value>,
@@ -242,14 +302,18 @@ impl Worker<'_> {
         input: Vec<u8>,
         started: Instant,
         deadline: Instant,
+        spawned: &mut bool,
     ) -> Result<(), LaunchError> {
         let marker = self.meta_path.with_extension("cancelar");
         remove_marker(&marker)?;
+        let at_executable = access(&command.executable);
         let mut process = spawn_files(
             command,
-            File::create(&self.stdout)?,
-            File::create(&self.stderr)?,
-        )?;
+            File::create(&self.stdout).map_err(access(&self.stdout))?,
+            File::create(&self.stderr).map_err(access(&self.stderr))?,
+        )
+        .map_err(&at_executable)?;
+        *spawned = true;
         let pid = process.pid();
         self.meta.insert("pid".into(), pid.into());
         if !command.env_set.is_empty() {
@@ -269,7 +333,7 @@ impl Worker<'_> {
         self.record(|history, assignment| {
             history.update_assignment_pid(assignment.id, pid.into())
         })?;
-        process.write_stdin(input)?;
+        process.write_stdin(input).map_err(&at_executable)?;
         let exit = thread::scope(|scope| {
             let (stop, stopped) = mpsc::channel::<()>();
             if let Some(sink) = self.progress {
@@ -283,7 +347,8 @@ impl Worker<'_> {
             let exit = process.wait_until(deadline, || Ok(marker.exists()));
             drop(stop);
             exit
-        })?;
+        })
+        .map_err(&at_executable)?;
         let elapsed = started.elapsed();
         let finished = now();
         let exit_code = exit.status.and_then(exit_code);
@@ -306,10 +371,10 @@ impl Worker<'_> {
         }
         remove_marker(&marker)?;
         write_meta(self.meta_path, &self.meta)?;
-        self.conclude(state)
+        self.conclude(state, finished)
     }
 
-    fn conclude(&mut self, state: WorkerExit) -> Result<(), LaunchError> {
+    fn conclude(&mut self, state: WorkerExit, finished: DateTime<Utc>) -> Result<(), LaunchError> {
         let mut outcome = WorkerOutcome { state, cause: None };
         let run = self.observed_run(Some(outcome.clone()));
         let metadata = self
@@ -340,47 +405,94 @@ impl Worker<'_> {
             outcome = classified;
         }
         if outcome.state == WorkerExit::Timeout && outcome.cause.is_none() {
-            outcome.cause = Some(TIMEOUT_CAUSE.into());
+            outcome.cause = Some(INFRASTRUCTURE_CAUSE.into());
+        }
+        let mut warning = None;
+        if outcome.state == WorkerExit::Fallido
+            && outcome.cause.as_deref() == Some(QUOTA_CAUSE)
+            && self.delivered()
+        {
+            outcome = WorkerOutcome {
+                state: WorkerExit::Terminado,
+                cause: None,
+            };
+            warning = Some(QUOTA_CAUSE);
         }
         self.meta.insert("estado".into(), json!(outcome.state));
         if let Some(cause) = &outcome.cause {
             self.meta
                 .insert("causa_fallo".into(), cause.as_str().into());
         }
+        if let Some(warning) = warning {
+            self.meta.insert("aviso".into(), warning.into());
+        }
+        let error = error_text(metadata.as_ref());
+        if let Some(detail) = error
+            .as_deref()
+            .map(|error| one_line(error, ERROR_DETAIL_CHARS))
+            .filter(|detail| !detail.is_empty())
+        {
+            self.meta.insert("detalle_error".into(), detail.into());
+        }
+        if outcome.cause.as_deref().or(warning) == Some(QUOTA_CAUSE)
+            && let Some(reset) = error
+                .as_deref()
+                .and_then(|error| quota_reset(error, finished))
+        {
+            self.meta.insert("reset_cuota".into(), iso(reset).into());
+        }
+        let written = self.write_report(report.as_deref());
+        self.close()?;
+        write_meta(self.meta_path, &self.meta)?;
+        written
+    }
+
+    fn delivered(&self) -> bool {
+        self.request
+            .report
+            .as_ref()
+            .and_then(|path| fs::metadata(path).ok())
+            .filter(|metadata| metadata.is_file() && metadata.len() > 0)
+            .and_then(|metadata| metadata.modified().ok())
+            .is_some_and(|modified| self.report_before.is_none_or(|before| modified > before))
+    }
+
+    fn write_report(&mut self, report: Option<&str>) -> Result<(), LaunchError> {
         if let Some(path) = &self.request.report
             && !path.exists()
-            && let Some(text) = &report
+            && let Some(text) = report
         {
-            fs::write(path, python_text_mode(text))?;
+            fs::write(path, python_text_mode(text)).map_err(access(path))?;
             self.meta.insert("salida_existe".into(), true.into());
             self.meta
                 .insert("salida_origen".into(), REPORT_ORIGIN.into());
         }
-        if let Some(id) = self
+        Ok(())
+    }
+
+    fn close(&mut self) -> Result<(), LaunchError> {
+        let Some(id) = self
             .assignment
             .as_ref()
             .map(|(assignment, _)| assignment.id)
-        {
-            let closure = [
-                "estado",
-                "causa_fallo",
-                "codigo_salida",
-                "duracion_s",
-                "fin",
-            ]
-            .into_iter()
-            .map(|key| {
-                let value = self.meta.get(key).cloned().unwrap_or(Value::Null);
-                (key.to_owned(), value)
-            })
-            .collect();
-            if self.record(|history, assignment| {
-                history.close_assignment(&id.into(), &closure, assignment.causes)
-            })? {
-                self.meta.insert("asignacion_id".into(), id.into());
-            }
+        else {
+            return Ok(());
+        };
+        let outcome = CLOSE_KEYS.into_iter().map(|key| {
+            let value = self.meta.get(key).cloned().unwrap_or(Value::Null);
+            (key.to_owned(), value)
+        });
+        let merged = MERGED_METRICS.into_iter().filter_map(|key| {
+            self.meta
+                .get(key)
+                .map(|value| (key.to_owned(), value.clone()))
+        });
+        let closure = outcome.chain(merged).collect();
+        if self.record(|history, assignment| {
+            history.close_assignment(&id.into(), &closure, assignment.causes)
+        })? {
+            self.meta.insert("asignacion_id".into(), id.into());
         }
-        write_meta(self.meta_path, &self.meta)?;
         Ok(())
     }
 
@@ -398,19 +510,19 @@ impl Worker<'_> {
     }
 }
 
-fn remove_marker(marker: &Path) -> io::Result<()> {
+fn remove_marker(marker: &Path) -> Result<(), LaunchError> {
     match fs::remove_file(marker) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(access(marker)(error)),
         _ => Ok(()),
     }
 }
 
-fn rejected(error: io::Error) -> LaunchError {
-    match error.kind() {
+fn rejected(path: &Path) -> impl Fn(io::Error) -> LaunchError + '_ {
+    move |error| match error.kind() {
         io::ErrorKind::NotFound | io::ErrorKind::InvalidInput => {
             LaunchError::Rejected(error.to_string())
         }
-        _ => error.into(),
+        _ => access(path)(error),
     }
 }
 

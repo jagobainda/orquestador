@@ -12,10 +12,13 @@ use uuid::Uuid;
 use crate::providers::{
     AdapterError, ObservedEvent, ObservedRun, ProviderIo, RecordPayload, SessionMetadata,
     TranscriptContext, TranscriptLocation, TranscriptRecord, TranscriptSource, json_lines,
+    last_stderr_line,
 };
 use crate::store::open_immutable;
 
 const STDOUT_LIMIT: u64 = 64 << 20;
+const STDERR_ERROR: &str = "AGY_ERROR:";
+const SUCCESS: &str = "SUCCESS";
 const CORRELATION_LIMIT: usize = 4096;
 const UNREDACTED_TEXT_LIMIT: usize = 2 * TEXT_LIMIT;
 const CONVERSATIONS_DIR: [&str; 3] = [".gemini", "antigravity-cli", "conversations"];
@@ -90,7 +93,21 @@ pub(super) fn session_metadata(
             _ => {}
         }
     }
+    if !fields.contains_key("error")
+        && fields.get("estado_resultado").and_then(Value::as_str) != Some(SUCCESS)
+        && let Some(error) = last_stderr_line(run, io, stderr_error)
+    {
+        fields.insert("error".into(), error.into());
+    }
     Ok((!fields.is_empty()).then_some(SessionMetadata(fields)))
+}
+
+fn stderr_error(line: &str) -> Option<String> {
+    let error = line.strip_prefix(STDERR_ERROR)?.trim();
+    let short = serde_json::from_str::<Value>(error)
+        .ok()
+        .and_then(|error| error["short_error"].as_str().map(str::to_owned));
+    Some(short.unwrap_or_else(|| error.to_owned())).filter(|error| !error.is_empty())
 }
 
 pub(super) fn final_report(
@@ -253,7 +270,7 @@ fn step_update(
 
 fn turn_result(result: &Value) -> Option<EventBody> {
     let outcome = match result["status"].as_str()? {
-        "SUCCESS" => ResultOutcome::Succeeded,
+        SUCCESS => ResultOutcome::Succeeded,
         "CANCELED" | "INTERRUPTED" => ResultOutcome::Canceled,
         "ERROR" | "INVALID" => ResultOutcome::Failed,
         "WAITING" => return Some(status(StatusState::AwaitingInput)),

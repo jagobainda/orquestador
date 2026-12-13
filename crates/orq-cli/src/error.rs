@@ -118,7 +118,7 @@ impl From<LaunchError> for CliError {
             LaunchError::Adapter(_) | LaunchError::Rejected(_) => Self::prefixed_rejected(error),
             LaunchError::Native => Self::runtime(error.to_string()),
             LaunchError::History(error) => error.into(),
-            LaunchError::Io(_) => Self::prefixed_runtime(error),
+            LaunchError::Io(error) => error.into(),
         }
     }
 }

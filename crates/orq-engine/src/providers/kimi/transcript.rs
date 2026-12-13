@@ -11,8 +11,8 @@ use serde_json::{Map, Value, json};
 
 use crate::providers::{
     AdapterError, ObservedEvent, ObservedRun, ProviderIo, RecordPayload, SessionMetadata,
-    TranscriptContext, TranscriptLocation, TranscriptRecord, TranscriptSource, content_text,
-    json_lines, summary,
+    TranscriptContext, TranscriptLocation, TranscriptRecord, TranscriptSource, WorkerExit,
+    content_text, is_quota_error, json_lines, last_stderr_line, summary,
 };
 
 const STDOUT_LIMIT: u64 = 64 << 20;
@@ -106,14 +106,25 @@ pub(super) fn session_metadata(
     run: &ObservedRun,
     io: &ProviderIo,
 ) -> Result<Option<SessionMetadata>, AdapterError> {
-    let Some(session) = resume_hint(&stdout_entries(run, io)?) else {
-        return Ok(None);
-    };
-    let mut fields = Map::from_iter([("sesion".into(), json!(session))]);
-    if let Some(wire) = wires(&session, io)?.first() {
-        wire_metadata(&mut fields, &io.files.read(wire, WIRE_LIMIT)?);
+    let mut fields = Map::new();
+    if let Some(session) = resume_hint(&stdout_entries(run, io)?) {
+        fields.insert("sesion".into(), json!(session));
+        if let Some(wire) = wires(&session, io)?.first() {
+            wire_metadata(&mut fields, &io.files.read(wire, WIRE_LIMIT)?);
+        }
     }
-    Ok(Some(SessionMetadata(fields)))
+    let failed = run
+        .outcome
+        .as_ref()
+        .is_some_and(|outcome| outcome.state != WorkerExit::Terminado);
+    if failed
+        && let Some(error) = last_stderr_line(run, io, |line| {
+            is_quota_error(line).then(|| line.to_owned())
+        })
+    {
+        fields.insert("error".into(), error.into());
+    }
+    Ok((!fields.is_empty()).then_some(SessionMetadata(fields)))
 }
 
 pub(super) fn final_report(

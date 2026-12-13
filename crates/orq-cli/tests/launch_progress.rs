@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 const FAKE_SOURCE: &str = r#"
@@ -20,8 +20,18 @@ fn main() {
     io::stdin().read_to_string(&mut brief).unwrap();
     let dir = PathBuf::from(env::var_os("ORQ_P5_FALSO").unwrap());
     fs::write(dir.join(format!("{name}.brief")), &brief).unwrap();
+    if let Ok(report) = fs::read_to_string(dir.join(format!("{name}.informe"))) {
+        let (path, body) = report.split_once('\n').unwrap();
+        fs::write(path, body).unwrap();
+    }
+    if let Ok(stderr) = fs::read(dir.join(format!("{name}.stderr"))) {
+        io::stderr().write_all(&stderr).unwrap();
+    }
     let transcript = fs::read(dir.join(format!("{name}.jsonl"))).unwrap();
     io::stdout().write_all(&transcript).unwrap();
+    if let Ok(code) = fs::read_to_string(dir.join(format!("{name}.codigo"))) {
+        std::process::exit(code.trim().parse().unwrap());
+    }
 }
 "#;
 
@@ -124,7 +134,7 @@ impl Orq {
         path.display().to_string()
     }
 
-    fn launch(&self, provider: &Provider, extra: &[&str], stdin: impl AsRef<[u8]>) -> Output {
+    fn command(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_orq"));
         command.env_clear();
         for key in ["SYSTEMROOT", "PATHEXT", "TEMP", "TMP"] {
@@ -135,11 +145,81 @@ impl Orq {
         for key in ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "KIMI_CODE_HOME"] {
             command.env(key, self.path("homes"));
         }
-        let path = |name: &str| self.path(name).display().to_string();
         command
             .env("PATH", self.path("bin"))
             .env("ORQ_DATA_DIR", self.path("datos"))
             .env("ORQ_P5_FALSO", self.path("falso"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        command
+    }
+
+    fn json(&self, args: &[&str]) -> Value {
+        let output = self.command().args(args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            text(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+
+    fn assignment(&self, provider: &Provider, integration: &str) -> String {
+        let record =
+            |kind: &str, data: Value| self.json(&["registrar", kind, "--datos", &data.to_string()]);
+        record(
+            "ejecucion",
+            json!({"id": "E1", "orquestador_proveedor": "claude", "orquestador_modelo": "claude-opus-5-5"}),
+        );
+        record(
+            "tarea",
+            json!({"ejecucion_id": "E1", "id": provider.id, "rol": "implementacion",
+                   "categorias": ["implementacion"], "complejidad": 2, "criticidad": "media"}),
+        );
+        record(
+            "asignacion",
+            json!({"ejecucion_id": "E1", "tarea_id": provider.id, "proveedor": provider.id,
+                   "modelo": provider.model, "adaptador": integration}),
+        )["asignacion_id"]
+            .to_string()
+    }
+
+    fn closed(&self, assignment: &str) -> (String, Option<String>, Option<Value>) {
+        rusqlite::Connection::open(self.path("datos").join("historico.sqlite3"))
+            .unwrap()
+            .query_row(
+                "SELECT estado, causa_fallo, metricas FROM asignaciones WHERE id=?",
+                [assignment.parse::<i64>().unwrap()],
+                |row| {
+                    let metrics: Option<String> = row.get(2)?;
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        metrics.map(|text| serde_json::from_str(&text).unwrap()),
+                    ))
+                },
+            )
+            .unwrap()
+    }
+
+    fn fake(&self, provider: &Provider, extension: &str, body: &str) {
+        fs::write(
+            self.path("falso")
+                .join(format!("{}.{extension}", provider.executable)),
+            body,
+        )
+        .unwrap();
+    }
+
+    fn report(&self, provider: &Provider) -> PathBuf {
+        self.path(&format!("{}.md", provider.id))
+    }
+
+    fn launch(&self, provider: &Provider, extra: &[&str], stdin: impl AsRef<[u8]>) -> Output {
+        let path = |name: &str| self.path(name).display().to_string();
+        let mut command = self.command();
+        command
             .args([
                 "lanzar".into(),
                 "--sin-sandbox-autorizado".into(),
@@ -149,12 +229,9 @@ impl Orq {
                 "--rol=implementacion".into(),
                 format!("--repo={}", path("repo")),
                 format!("--meta={}", path(&format!("{}.meta.json", provider.id))),
-                format!("--salida={}", path(&format!("{}.md", provider.id))),
+                format!("--salida={}", self.report(provider).display()),
             ])
-            .args(extra)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .args(extra);
         let mut child = command.spawn().unwrap();
         child
             .stdin
@@ -318,4 +395,294 @@ fn stdin_brief_read_failure_does_not_acquire_the_data_lock() {
     assert!(text(&output.stderr).starts_with("error: no se pudo leer --brief -:"));
     assert!(!orq.path("datos/data.lock").exists());
     assert!(!orq.path("codex.meta.json").exists());
+}
+
+const AGY_429: &str = "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 1h1m3s.";
+const PARTIAL: &str = "⏳ Checking scroll dimensions…";
+
+fn seconds_between(later: &Value, earlier: &Value) -> i64 {
+    rusqlite::Connection::open_in_memory()
+        .unwrap()
+        .query_row(
+            "SELECT CAST(strftime('%s', ?1) AS INTEGER) - CAST(strftime('%s', ?2) AS INTEGER)",
+            [later.as_str().unwrap(), earlier.as_str().unwrap()],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+fn antigravity_quota(orq: &Orq) -> &'static Provider {
+    let agy = &PROVIDERS[1];
+    orq.fake(
+        agy,
+        "jsonl",
+        &format!(
+            "{}\n{}\n",
+            json!({"event": "init", "conversation_id": "conv-429", "init": {"model": "gemini-4-neon"}}),
+            json!({"event": "result", "result": {"conversation_id": "conv-429", "status": "ERROR", "response": PARTIAL, "num_turns": 1}})
+        ),
+    );
+    orq.fake(
+        agy,
+        "stderr",
+        &format!(
+            "AGY_ERROR: {}\n",
+            json!({"short_error": AGY_429, "status": "RESOURCE_EXHAUSTED", "error_code": 429, "retryable": true})
+        ),
+    );
+    agy
+}
+
+#[test]
+fn antigravity_quota_after_the_report_completes_with_a_warning() {
+    let orq = Orq::new();
+    let agy = antigravity_quota(&orq);
+    let report = "# TA\n\nInforme completo.\n";
+    orq.fake(
+        agy,
+        "informe",
+        &format!("{}\n{report}", orq.report(agy).display()),
+    );
+    let assignment = orq.assignment(agy, "antigravity-cli");
+
+    let output = orq.launch(agy, &["--brief=-", "--asignacion", &assignment], "Pista");
+
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let meta = meta(&output);
+    assert_eq!(meta["estado"], "terminado");
+    assert_eq!(meta["aviso"], "cuota");
+    assert_eq!(meta["detalle_error"], AGY_429);
+    assert_eq!(seconds_between(&meta["reset_cuota"], &meta["fin"]), 3663);
+    assert!(meta["reset_cuota"].as_str().unwrap().ends_with("+00:00"));
+    assert!(meta.get("causa_fallo").is_none());
+    assert!(meta.get("salida_origen").is_none());
+    assert_eq!(fs::read_to_string(orq.report(agy)).unwrap(), report);
+    assert_eq!(
+        orq.closed(&assignment),
+        (
+            "terminado".into(),
+            None,
+            Some(json!({"aviso": "cuota", "reset_cuota": meta["reset_cuota"]}))
+        )
+    );
+}
+
+#[test]
+fn antigravity_quota_without_a_report_fails_with_the_cause() {
+    let orq = Orq::new();
+    let agy = antigravity_quota(&orq);
+    let assignment = orq.assignment(agy, "antigravity-cli");
+
+    let output = orq.launch(agy, &["--brief=-", "--asignacion", &assignment], "Pista");
+
+    assert_eq!(output.status.code(), Some(1));
+    let meta = meta(&output);
+    assert_eq!(meta["estado"], "fallido");
+    assert_eq!(meta["causa_fallo"], "cuota");
+    assert_eq!(meta["salida_origen"], "último mensaje del trabajador");
+    assert_eq!(seconds_between(&meta["reset_cuota"], &meta["fin"]), 3663);
+    assert!(meta.get("aviso").is_none());
+    assert!(
+        fs::read_to_string(orq.report(agy))
+            .unwrap()
+            .starts_with(PARTIAL)
+    );
+    let (state, cause, metrics) = orq.closed(&assignment);
+    assert_eq!(
+        (state.as_str(), cause.as_deref()),
+        ("fallido", Some("cuota"))
+    );
+    assert_eq!(metrics, Some(json!({"reset_cuota": meta["reset_cuota"]})));
+}
+
+#[test]
+fn codex_usage_limit_is_a_quota_failure_and_never_gets_the_report_path() {
+    let orq = Orq::new();
+    let codex = &PROVIDERS[0];
+    let limit = "You've hit your usage limit. Upgrade to Pro or try again at 10:35 PM.";
+    orq.fake(
+        codex,
+        "jsonl",
+        &format!(
+            "{}\n{}\n",
+            json!({"type": "turn.started"}),
+            json!({"type": "turn.failed", "error": {"message": format!("usage_limit_exceeded: {limit}")}})
+        ),
+    );
+
+    let output = orq.launch(codex, &["--brief=-"], "Pista");
+
+    assert_eq!(output.status.code(), Some(1));
+    let failed = meta(&output);
+    assert_eq!(failed["estado"], "fallido");
+    assert_eq!(failed["causa_fallo"], "cuota");
+    assert_eq!(
+        failed["detalle_error"],
+        format!("usage_limit_exceeded: {limit}")
+    );
+    assert!(failed.get("reset_cuota").is_none());
+    let argv = failed["argv"].as_array().unwrap();
+    let report = orq.report(codex).display().to_string();
+    assert!(!argv.contains(&json!("-o")));
+    assert!(!argv.contains(&json!(report)));
+
+    let written = "# R1\n\nInforme del trabajador.\n";
+    orq.fake(codex, "informe", &format!("{report}\n{written}"));
+    orq.fake(
+        codex,
+        "jsonl",
+        &format!(
+            "{}\n",
+            json!({"type": "item.completed", "item": {"id": "final", "type": "agent_message", "text": "Resumen final."}})
+        ),
+    );
+
+    let completed = meta(&orq.launch(codex, &["--brief=-"], "Pista"));
+
+    assert_eq!(completed["estado"], "terminado");
+    assert!(completed.get("salida_origen").is_none());
+    assert_eq!(fs::read_to_string(orq.report(codex)).unwrap(), written);
+}
+
+#[test]
+fn kimi_quota_on_stderr_is_a_quota_failure() {
+    let orq = Orq::new();
+    let kimi = &PROVIDERS[2];
+    orq.fake(
+        kimi,
+        "stderr",
+        "Error: 429 Too Many Requests: usage limit reached\n",
+    );
+    orq.fake(kimi, "codigo", "1");
+
+    let output = orq.launch(kimi, &["--brief=-"], "Pista");
+
+    assert_eq!(output.status.code(), Some(1));
+    let meta = meta(&output);
+    assert_eq!(meta["estado"], "fallido");
+    assert_eq!(meta["causa_fallo"], "cuota");
+    assert_eq!(
+        meta["detalle_error"],
+        "Error: 429 Too Many Requests: usage limit reached"
+    );
+}
+
+#[test]
+fn kimi_success_with_429_on_stderr_is_not_a_quota_failure() {
+    let orq = Orq::new();
+    let kimi = &PROVIDERS[2];
+    orq.fake(
+        kimi,
+        "stderr",
+        "src/rate_limit.rs:429 ok, 429 tests passed\n",
+    );
+
+    let output = orq.launch(kimi, &["--brief=-"], "Pista");
+
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let meta = meta(&output);
+    assert_eq!(meta["estado"], "terminado");
+    for key in ["causa_fallo", "aviso", "detalle_error", "reset_cuota"] {
+        assert!(meta.get(key).is_none(), "{key}");
+    }
+}
+
+#[test]
+fn antigravity_recovered_429_is_not_a_quota_warning() {
+    let orq = Orq::new();
+    let agy = antigravity_quota(&orq);
+    orq.fake(
+        agy,
+        "jsonl",
+        &format!(
+            "{}\n",
+            json!({"event": "result", "result": {"conversation_id": "conv-429", "status": "SUCCESS", "response": "Hecho.", "num_turns": 2}})
+        ),
+    );
+
+    let output = orq.launch(agy, &["--brief=-"], "Pista");
+
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let meta = meta(&output);
+    assert_eq!(meta["estado"], "terminado");
+    for key in ["causa_fallo", "aviso", "detalle_error", "reset_cuota"] {
+        assert!(meta.get(key).is_none(), "{key}");
+    }
+}
+
+#[test]
+fn an_empty_report_before_a_quota_failure_is_not_a_delivery() {
+    let orq = Orq::new();
+    let agy = antigravity_quota(&orq);
+    orq.fake(agy, "informe", &format!("{}\n", orq.report(agy).display()));
+
+    let output = orq.launch(agy, &["--brief=-"], "Pista");
+
+    assert_eq!(output.status.code(), Some(1));
+    let meta = meta(&output);
+    assert_eq!(meta["estado"], "fallido");
+    assert_eq!(meta["causa_fallo"], "cuota");
+    assert!(meta.get("aviso").is_none());
+}
+
+#[test]
+fn a_rejected_launch_creates_no_folders() {
+    let orq = Orq::new();
+    let kimi = &PROVIDERS[2];
+    let nested = orq.path("nuevo");
+    let launch = |brief: &str| {
+        let mut command = orq.command();
+        command.args([
+            "lanzar".into(),
+            "--sin-sandbox-autorizado".into(),
+            format!("--orquestador={}", kimi.orchestrator),
+            format!("--proveedor={}", kimi.id),
+            format!("--modelo={}", kimi.model),
+            "--rol=implementacion".into(),
+            format!("--repo={}", orq.path("repo").display()),
+            format!("--meta={}", nested.join("meta").join("kimi.json").display()),
+            format!(
+                "--salida={}",
+                nested.join("salida").join("kimi.md").display()
+            ),
+            format!("--scratch={}", nested.join("scratch").display()),
+            format!("--brief={brief}"),
+        ]);
+        let mut child = command.spawn().unwrap();
+        child.stdin.take().unwrap().write_all(b"Pista").unwrap();
+        child.wait_with_output().unwrap()
+    };
+
+    let rejected = launch(&orq.path("no-existe.md").display().to_string());
+
+    assert_ne!(rejected.status.code(), Some(0));
+    assert!(!nested.exists(), "{}", text(&rejected.stderr));
+
+    let accepted = launch("-");
+
+    assert_eq!(
+        accepted.status.code(),
+        Some(0),
+        "{}",
+        text(&accepted.stderr)
+    );
+    assert!(nested.join("meta").join("kimi.brief.md").is_file());
+    assert!(nested.join("scratch").is_dir());
+}
+
+#[test]
+fn an_untouched_report_from_before_the_launch_is_not_a_delivery() {
+    let orq = Orq::new();
+    let agy = antigravity_quota(&orq);
+    let previous = "# Intento anterior\n";
+    fs::write(orq.report(agy), previous).unwrap();
+
+    let output = orq.launch(agy, &["--brief=-"], "Pista");
+
+    assert_eq!(output.status.code(), Some(1));
+    let meta = meta(&output);
+    assert_eq!(meta["estado"], "fallido");
+    assert_eq!(meta["causa_fallo"], "cuota");
+    assert!(meta.get("aviso").is_none());
+    assert_eq!(fs::read_to_string(orq.report(agy)).unwrap(), previous);
 }

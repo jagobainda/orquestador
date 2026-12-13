@@ -5,11 +5,12 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use orq_core::config::{Integration, ValidationRegistry};
 use orq_core::event::{Event, EventBody, TimestampSource};
 use orq_core::projection::WorkerRole;
 use orq_core::provider::{IntegrationKind, ProviderDescriptor};
+use orq_core::python::{python_text, python_truth};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -36,12 +37,21 @@ register_providers! {
 }
 
 pub const METER_DIAGNOSTIC: &str = "objeto con 'scope' (Claude) o 'limit_id' (Codex/Kimi/Antigravity), o vacío para lectura manual";
+pub const QUOTA_CAUSE: &str = "cuota";
 
 const VERSION_TIMEOUT: Duration = Duration::from_secs(20);
 const VERSION_DETAIL_CHARS: usize = 300;
+const STDERR_LIMIT: u64 = 64 << 20;
 
 static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9-]{1,31}$").unwrap());
 static COLOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^#[0-9A-Fa-f]{6}$").unwrap());
+static QUOTA_ERROR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(individual quota reached|quota\b.*(reached|exceeded|exhausted)|rate.?limit|usage[ _]limit|RESOURCE_EXHAUSTED|\b429\b)")
+        .unwrap()
+});
+static RELATIVE_RESET: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\bresets?\s+in\s+(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?\b").unwrap()
+});
 
 pub trait ProviderAdapter: Send + Sync {
     fn descriptor(&self) -> &'static ProviderDescriptor;
@@ -373,6 +383,56 @@ fn content_text(content: &Value) -> String {
             .join("\n"),
         _ => String::new(),
     }
+}
+
+pub fn error_text(metadata: Option<&SessionMetadata>) -> Option<String> {
+    metadata
+        .and_then(|metadata| metadata.0.get("error"))
+        .filter(|error| python_truth(error))
+        .map(|error| python_text(error).into_owned())
+}
+
+pub fn is_quota_error(text: &str) -> bool {
+    QUOTA_ERROR.is_match(text)
+}
+
+pub fn quota_reset(error: &str, finished: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    let parts = RELATIVE_RESET.captures(error)?;
+    let mut seconds = None;
+    for (index, unit) in [(1, 3600), (2, 60), (3, 1)] {
+        if let Some(amount) = parts.get(index) {
+            let part = amount.as_str().parse::<i64>().ok()?.checked_mul(unit)?;
+            seconds = Some(seconds.unwrap_or(0i64).checked_add(part)?);
+        }
+    }
+    finished.checked_add_signed(TimeDelta::try_seconds(seconds?)?)
+}
+
+fn quota_failure(
+    outcome: &WorkerOutcome,
+    metadata: Option<&SessionMetadata>,
+) -> Option<WorkerOutcome> {
+    if matches!(outcome.state, WorkerExit::Timeout | WorkerExit::Cancelado) {
+        return None;
+    }
+    error_text(metadata)
+        .filter(|error| is_quota_error(error))
+        .map(|_| WorkerOutcome {
+            state: WorkerExit::Fallido,
+            cause: Some(QUOTA_CAUSE.into()),
+        })
+}
+
+fn last_stderr_line<T>(
+    run: &ObservedRun,
+    io: &ProviderIo,
+    pick: impl Fn(&str) -> Option<T>,
+) -> Option<T> {
+    let bytes = io.files.read(&run.stderr, STDERR_LIMIT).ok()?;
+    String::from_utf8_lossy(&bytes)
+        .lines()
+        .rev()
+        .find_map(|line| pick(line.trim()))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -894,6 +954,43 @@ mod tests {
             ),
         ] {
             assert_eq!(validate(descriptors), Err(RegistryError(error.into())));
+        }
+    }
+
+    #[test]
+    fn provider_contract_quota_patterns_and_relative_resets_are_shared() {
+        for text in [
+            "Individual quota reached",
+            "QUOTA for today was EXCEEDED",
+            "Rate-limit hit",
+            "You've hit your usage limit.",
+            "codex_error_info: usage_limit_exceeded",
+            "status RESOURCE_EXHAUSTED",
+            "\"error_code\":429",
+        ] {
+            assert!(is_quota_error(text), "{text}");
+        }
+        for text in ["", "permission denied", "4290 tokens", "quota: 12 %"] {
+            assert!(!is_quota_error(text), "{text}");
+        }
+        let finished = DateTime::parse_from_rfc3339("2026-12-13T10:00:00+00:00")
+            .unwrap()
+            .with_timezone(&Utc);
+        let reset = |text: &str| quota_reset(text, finished).map(|time| time.to_rfc3339());
+        assert_eq!(
+            reset("Individual quota reached. Resets in 1h1m3s."),
+            Some("2026-12-13T11:01:03+00:00".into())
+        );
+        assert_eq!(
+            reset("resets in 45m"),
+            Some("2026-12-13T10:45:00+00:00".into())
+        );
+        for text in [
+            "try again at 10:35 PM",
+            "Resets in soon",
+            "Resets in 99999999999999999999h",
+        ] {
+            assert_eq!(reset(text), None, "{text}");
         }
     }
 

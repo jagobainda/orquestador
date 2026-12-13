@@ -21,9 +21,9 @@ use serde_json::{Map, Value, json};
 use super::{
     AdapterError, Availability, CatalogModel, CommandRequest, LaunchRequest, LaunchSpec,
     ObservedEvent, ObservedRun, ProbeRequest, ProcessSpec, ProviderAdapter, ProviderIo,
-    ProviderResource, QuotaSnapshot, SessionMetadata, StdinKind, TranscriptContext,
-    TranscriptRecord, TranscriptSource, WorkerExit, WorkerOutcome, decode_trimmed, executable,
-    json_lines, probe_version, utf8,
+    ProviderResource, QUOTA_CAUSE, QuotaSnapshot, SessionMetadata, StdinKind, TranscriptContext,
+    TranscriptRecord, TranscriptSource, WorkerExit, WorkerOutcome, decode_trimmed, error_text,
+    executable, is_quota_error, json_lines, probe_version, utf8,
 };
 
 pub struct Adapter;
@@ -51,10 +51,6 @@ static EFFORT_SUFFIX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"-(low|medium|high|xhigh|max)$").unwrap());
 static EFFORT_LABEL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\s+\((Low|Medium|High|XHigh|Max)\)$").unwrap());
-static QUOTA_ERROR: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(individual quota reached|quota\b.*(reached|exceeded|exhausted)|rate.?limit)")
-        .unwrap()
-});
 static PERMISSION_ERROR: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)(required the ["']?\w+["']? permission|permission denied)"#).unwrap()
 });
@@ -336,18 +332,15 @@ fn classify(
             .and_then(|metadata| metadata.0.get(key))
             .unwrap_or(&Value::Null)
     };
-    let error = Some(field("error"))
-        .filter(|error| python_truth(error))
-        .map(|error| python_text(error).into_owned())
-        .unwrap_or_default();
+    let error = error_text(metadata).unwrap_or_default();
     let failed = |cause: Option<&str>| {
         Some(WorkerOutcome {
             state: WorkerExit::Fallido,
             cause: cause.map(str::to_owned),
         })
     };
-    if !error.is_empty() && QUOTA_ERROR.is_match(&error) {
-        failed(Some("cuota"))
+    if is_quota_error(&error) {
+        failed(Some(QUOTA_CAUSE))
     } else if !error.is_empty() && PERMISSION_ERROR.is_match(&error)
         || python_truth(field("acciones_denegadas")) && report.is_none_or(str::is_empty)
     {

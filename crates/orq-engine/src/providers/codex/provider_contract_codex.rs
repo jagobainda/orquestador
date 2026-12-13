@@ -71,7 +71,7 @@ fn probe_reports_version_failure_and_missing_executable() {
 }
 
 #[test]
-fn launch_execs_json_with_effort_sandbox_directories_and_report() {
+fn launch_execs_json_with_effort_sandbox_and_directories_but_never_the_report() {
     let fake = FakeIo::default();
     let brief = "Implementa la pista.\nCon acentos: áéíóú.";
     let assert_args = |request: &LaunchRequest, tail: &[&str]| {
@@ -97,7 +97,6 @@ fn launch_execs_json_with_effort_sandbox_directories_and_report() {
     let text = |path: &Path| path.to_str().unwrap().to_owned();
     let project = text(&write.project);
     let scratch = text(write.scratch.as_ref().unwrap());
-    let report = text(write.report.as_ref().unwrap());
     let extra = [
         std::env::temp_dir().join("orq-contract").join("extra uno"),
         std::env::temp_dir().join("orq-contract").join("extra-dos"),
@@ -115,24 +114,12 @@ fn launch_execs_json_with_effort_sandbox_directories_and_report() {
             &project,
             "--add-dir",
             &scratch,
-            "-o",
-            &report,
             "-",
         ],
     );
     assert_args(
         &contract::launch_request(true),
-        &[
-            effort[0],
-            effort[1],
-            "-s",
-            "read-only",
-            "-C",
-            &project,
-            "-o",
-            &report,
-            "-",
-        ],
+        &[effort[0], effort[1], "-s", "read-only", "-C", &project, "-"],
     );
     let unsandboxed = LaunchRequest {
         unsandboxed_authorized: true,
@@ -153,8 +140,6 @@ fn launch_execs_json_with_effort_sandbox_directories_and_report() {
             &first,
             "--add-dir",
             &second,
-            "-o",
-            &report,
             "-",
         ],
     );
@@ -164,10 +149,7 @@ fn launch_execs_json_with_effort_sandbox_directories_and_report() {
         extra_dirs: extra.to_vec(),
         ..contract::launch_request(true)
     };
-    assert_args(
-        &review,
-        &["-s", "read-only", "-C", &project, "-o", &report, "-"],
-    );
+    assert_args(&review, &["-s", "read-only", "-C", &project, "-"]);
     let without_report = LaunchRequest {
         effort: None,
         scratch: None,
@@ -483,6 +465,28 @@ fn metadata_records_the_first_verified_thread_from_stdout() {
             json!({"sesion": THREAD}).as_object().unwrap().clone(),
         ))),
     );
+    write(
+        &run.stdout,
+        &format!(
+            "{EXEC}{{\"type\":\"error\",\"message\":\"Reconnecting... 1/5\"}}\n{{\"type\":\"turn.failed\",\"error\":{{\"message\":\"You've hit your usage limit. Try again at 10:35 PM.\"}}}}\n"
+        ),
+    );
+    contract::assert_metadata(
+        &Adapter,
+        &run,
+        &FakeIo::default(),
+        Ok(Some(SessionMetadata(
+            json!({"sesion": THREAD, "error": "You've hit your usage limit. Try again at 10:35 PM."})
+                .as_object()
+                .unwrap()
+                .clone(),
+        ))),
+    );
+    write(
+        &run.stdout,
+        "{\"type\":\"error\",\"message\":\"429 Too Many Requests; retrying\"}\n{\"type\":\"turn.completed\"}\n",
+    );
+    contract::assert_metadata(&Adapter, &run, &FakeIo::default(), Ok(None));
     write(&run.stdout, "{\"type\":\"turn.started\"}\n");
     contract::assert_metadata(&Adapter, &run, &FakeIo::default(), Ok(None));
     std::fs::remove_file(&run.stdout).unwrap();
@@ -493,17 +497,56 @@ fn metadata_records_the_first_verified_thread_from_stdout() {
 }
 
 #[test]
-fn worker_writes_its_own_report_and_results_are_not_reclassified() {
+fn final_report_is_the_last_agent_message_and_only_quota_errors_are_reclassified() {
     let dir = tempfile::tempdir().unwrap();
     let run = contract::observed_run(dir.path(), "codex-cli");
     write(&run.stdout, EXEC);
+    contract::assert_final_report(
+        &Adapter,
+        &run,
+        &FakeIo::default(),
+        Ok(Some("Lectura terminada.".into())),
+    );
+    write(
+        &run.stdout,
+        "{\"type\":\"item.updated\",\"item\":{\"id\":\"a\",\"type\":\"agent_message\",\"text\":\"parcial\"}}\n{\"type\":\"item.completed\",\"item\":{\"id\":\"b\",\"type\":\"agent_message\",\"text\":\"  \"}}\n",
+    );
     contract::assert_final_report(&Adapter, &run, &FakeIo::default(), Ok(None));
+    let outcome = |state| WorkerOutcome { state, cause: None };
+    let error =
+        |message: &str| SessionMetadata(json!({"error": message}).as_object().unwrap().clone());
+    let quota = Some(WorkerOutcome {
+        state: WorkerExit::Fallido,
+        cause: Some("cuota".into()),
+    });
     for state in [WorkerExit::Terminado, WorkerExit::Fallido] {
+        contract::assert_classification(&Adapter, &outcome(state), None, Some("informe"), None);
+        for message in [
+            "You've hit your usage limit. Try again at 10:35 PM.",
+            "usage_limit_exceeded",
+        ] {
+            contract::assert_classification(
+                &Adapter,
+                &outcome(state),
+                Some(&error(message)),
+                None,
+                quota.clone(),
+            );
+        }
         contract::assert_classification(
             &Adapter,
-            &WorkerOutcome { state, cause: None },
+            &outcome(state),
+            Some(&error("stream disconnected")),
             None,
-            Some("informe"),
+            None,
+        );
+    }
+    for state in [WorkerExit::Timeout, WorkerExit::Cancelado] {
+        contract::assert_classification(
+            &Adapter,
+            &outcome(state),
+            Some(&error("usage_limit_exceeded")),
+            None,
             None,
         );
     }

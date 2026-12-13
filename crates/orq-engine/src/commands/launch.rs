@@ -79,16 +79,11 @@ pub fn launch(
     options: &LaunchOptions<'_>,
     worker: WorkerOptions<'_>,
 ) -> Result<LaunchOutcome, CommandError> {
-    let prepared = prepare(context, options)?;
-    let timeout_s = match worker.timeout.filter(|&timeout| timeout != 0) {
-        Some(timeout) => timeout,
-        None => prepared
-            .provider
-            .timeouts_seconds
-            .get(options.role)
-            .and_then(|&timeout| i64::try_from(timeout).ok())
-            .ok_or_else(|| CommandError::Rejected(format!("'{}'", options.role)))?,
-    };
+    let (prepared, timeout_s) = ready(context, options, worker.timeout).inspect_err(|_| {
+        if let Some(id) = worker.assignment {
+            close_unstarted(context, id);
+        }
+    })?;
     let causes = context.escalation_causes();
     let assignment = worker
         .assignment
@@ -113,6 +108,36 @@ pub fn launch(
         data_root: &context.root,
         progress: worker.progress,
     })?)
+}
+
+fn close_unstarted(context: &CommandContext, id: i64) {
+    let causes = context.escalation_causes();
+    if let Ok(history) = context.writable_history() {
+        let assignment = Assignment {
+            id,
+            history,
+            causes: &causes,
+        };
+        let _ = worker::close_unstarted(&assignment, &context.root);
+    }
+}
+
+fn ready<'a>(
+    context: &'a CommandContext,
+    options: &LaunchOptions<'_>,
+    timeout: Option<i64>,
+) -> Result<(Prepared<'a>, i64), CommandError> {
+    let prepared = prepare(context, options)?;
+    let timeout_s = match timeout.filter(|&timeout| timeout != 0) {
+        Some(timeout) => timeout,
+        None => prepared
+            .provider
+            .timeouts_seconds
+            .get(options.role)
+            .and_then(|&timeout| i64::try_from(timeout).ok())
+            .ok_or_else(|| CommandError::Rejected(format!("'{}'", options.role)))?,
+    };
+    Ok((prepared, timeout_s))
 }
 
 fn prepare<'a>(

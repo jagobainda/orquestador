@@ -410,7 +410,19 @@ fn comando_codex_resuelve_el_ejecutable_y_usa_exec_json() {
     let report = orq.text_path("informe.md");
     let mut args = base.to_vec();
     args.extend(["--salida", &report]);
-    assert_eq!(argument(&orq.json(&args), "-o"), report);
+    let with_report = orq.json(&args);
+    assert!(
+        !with_report["argv"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("-o"))
+    );
+    assert!(
+        !with_report["argv"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(report))
+    );
 }
 
 #[test]

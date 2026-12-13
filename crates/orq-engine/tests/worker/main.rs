@@ -3,11 +3,13 @@
 mod fixture;
 
 use std::env;
-use std::fs;
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
+
+use chrono::{DateTime, TimeDelta};
 
 use orq_core::config::{CRITICALITIES, Integration, Policy};
 use orq_core::event::{Event, EventBody, Message, Speaker};
@@ -20,9 +22,9 @@ use orq_engine::providers::{
     LaunchSpec, NativeSpec, ObservedEvent, ObservedRun, ProbeRequest, ProcessSession, ProcessSpec,
     ProviderAdapter, ProviderIo, ProviderResource, RecordPayload, Registry, SessionMetadata,
     SessionRequest, StdinKind, TranscriptContext, TranscriptLocation, TranscriptRecord,
-    TranscriptSource, WorkerExit, WorkerOutcome,
+    TranscriptSource, WorkerExit, WorkerOutcome, quota_reset,
 };
-use orq_engine::store::config::{DEFAULT_POLICY, DEFAULT_PROVIDERS};
+use orq_engine::store::config::{ConfigStoreError, DEFAULT_POLICY, DEFAULT_PROVIDERS};
 use orq_engine::store::legacy::History;
 use orq_engine::store::paths::{DataFiles, DataRoot, PathEnv};
 use orq_engine::store::portable::replace;
@@ -190,7 +192,7 @@ impl ProviderAdapter for TestAdapter {
             })
         };
         match metadata?.0.get("error")?.as_str()? {
-            "cuota" => failed("cuota"),
+            error if error.starts_with("cuota") => failed("cuota"),
             "permisos" if report.is_none() => failed("permisos"),
             _ => None,
         }
@@ -525,9 +527,11 @@ fn timeout_kills_own_tree_without_reclassifying() {
             "codigo_salida",
             "salida_existe",
             "metadatos",
-            "causa_fallo"
+            "causa_fallo",
+            "detalle_error"
         ]
     );
+    assert_eq!(outcome.meta["detalle_error"], "cuota");
     let grandchild: u32 = fs::read_to_string(format!("{}.hijo", case.report().display()))
         .unwrap()
         .parse()
@@ -663,7 +667,7 @@ fn assignment_records_pid_and_closes_with_outcome() {
     let causes = causes(&policy);
     let history = case.history();
     let integration = integration("prueba-cli");
-    let mut worker = case.worker(&integration, "SESION=s-1\nERROR=cuota");
+    let mut worker = case.worker(&integration, "SESION=s-1\nSIN_INFORME\nERROR=cuota");
     worker.assignment = Some(Assignment {
         id: assignment,
         history: &history,
@@ -840,7 +844,7 @@ fn native_and_unresolvable_launches_are_rejected() {
 #[test]
 fn adapter_metadata_classification_and_report_follow_python() {
     let case = Case::new();
-    let outcome = case.run("SESION=s-2\nERROR=cuota");
+    let outcome = case.run("SESION=s-2\nSIN_INFORME\nERROR=cuota");
     assert_eq!(
         (&outcome.meta["estado"], &outcome.meta["causa_fallo"]),
         (&json!("fallido"), &json!("cuota"))
@@ -851,7 +855,7 @@ fn adapter_metadata_classification_and_report_follow_python() {
     );
     assert_eq!(
         keys(&outcome.meta)[12..],
-        ["salida_existe", "metadatos", "causa_fallo"]
+        ["salida_existe", "metadatos", "causa_fallo", "detalle_error"]
     );
 
     let outcome = case.run("ERROR=permisos");
@@ -866,6 +870,7 @@ fn adapter_metadata_classification_and_report_follow_python() {
         outcome.meta["metadatos"],
         json!({"error": "metadatos ilegibles"})
     );
+    assert_eq!(outcome.meta["detalle_error"], "metadatos ilegibles");
 }
 
 #[test]
@@ -925,7 +930,7 @@ fn provider_resources_are_materialized_byte_identical() {
         worker.request.resources_dir = resources_dir;
         let error = launch(worker).unwrap_err();
         assert!(
-            matches!(&error, LaunchError::Io(error) if error.kind() == std::io::ErrorKind::InvalidInput),
+            matches!(&error, LaunchError::Io(ConfigStoreError::Io { source, .. }) if source.kind() == std::io::ErrorKind::InvalidInput),
             "{error:?}"
         );
         assert!(!case.root.path().join("fuera.md").exists());
@@ -980,4 +985,177 @@ fn progress_streams_each_transcript_event_once_while_the_worker_runs() {
     worker.progress = Some(&sink);
     assert!(launch(worker).unwrap().completed());
     assert_eq!(received.into_inner().unwrap().len(), 1);
+}
+
+fn closed_row(history: &Path, assignment: i64) -> (String, Option<String>, Option<String>) {
+    rusqlite::Connection::open(history)
+        .unwrap()
+        .query_row(
+            "SELECT estado, causa_fallo, metricas FROM asignaciones WHERE id=?",
+            [assignment],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap()
+}
+
+#[test]
+fn missing_folders_are_created_before_the_first_write() {
+    let case = Case::new();
+    let integration = integration("prueba-cli");
+    let meta = case.dir.path().join("no existe").join("meta.json");
+    let scratch = case.dir.path().join("scratch nuevo");
+    let report = case.dir.path().join("informes ñ").join("informe.md");
+    let mut worker = case.worker(&integration, "SALIDA=0");
+    worker.meta = meta.clone();
+    worker.request.scratch = Some(scratch.clone());
+    worker.request.report = Some(report.clone());
+    assert!(launch(worker).unwrap().completed());
+    assert!(meta.is_file());
+    assert!(scratch.is_dir());
+    assert!(report.is_file());
+}
+
+#[test]
+fn a_folder_that_cannot_be_created_names_its_path() {
+    let case = Case::new();
+    let blocker = case.scratch.join("archivo");
+    fs::write(&blocker, "").unwrap();
+    let integration = integration("prueba-cli");
+    let mut worker = case.worker(&integration, "SALIDA=0");
+    worker.meta = blocker.join("meta.json");
+    let error = launch(worker).unwrap_err();
+    assert!(
+        matches!(&error, LaunchError::Io(ConfigStoreError::Io { path, .. }) if *path == blocker),
+        "{error:?}"
+    );
+    assert!(
+        error
+            .to_string()
+            .starts_with(&format!("no se pudo acceder a {}: ", blocker.display())),
+        "{error}"
+    );
+    assert!(!case.scratch.join("meta.stdout.log").exists());
+}
+
+#[test]
+fn quota_after_delivery_completes_with_a_warning_and_merges_metrics() {
+    let case = Case::new();
+    let assignment = case.seed_assignment();
+    let previous = json!({"cuota": [{"presupuesto": "p", "delta_pct": 2, "observado": true}]});
+    rusqlite::Connection::open(case.history())
+        .unwrap()
+        .execute(
+            "UPDATE asignaciones SET metricas=? WHERE id=?",
+            (previous.to_string(), assignment),
+        )
+        .unwrap();
+    let policy = policy();
+    let causes = causes(&policy);
+    let history = case.history();
+    let integration = integration("prueba-cli");
+    let error = "cuota: Individual quota reached.\tResets in 1h1m3s.";
+    let mut worker = case.worker(&integration, &format!("ERROR={error}"));
+    worker.assignment = Some(Assignment {
+        id: assignment,
+        history: &history,
+        causes: &causes,
+    });
+    let outcome = launch(worker).unwrap();
+    assert!(outcome.completed());
+    assert_eq!(outcome.meta["aviso"], "cuota");
+    assert!(!outcome.meta.contains_key("causa_fallo"));
+    assert!(!outcome.meta.contains_key("salida_origen"));
+    assert_eq!(
+        outcome.meta["detalle_error"],
+        "cuota: Individual quota reached. Resets in 1h1m3s."
+    );
+    let finished = DateTime::parse_from_rfc3339(outcome.meta["fin"].as_str().unwrap()).unwrap();
+    let reset = (finished + TimeDelta::seconds(3663)).to_rfc3339();
+    assert!(reset.ends_with("+00:00"), "{reset}");
+    assert_eq!(outcome.meta["reset_cuota"], reset.as_str());
+    assert_eq!(
+        keys(&outcome.meta)[13..],
+        [
+            "metadatos",
+            "aviso",
+            "detalle_error",
+            "reset_cuota",
+            "asignacion_id"
+        ]
+    );
+    let (state, cause, metrics) = closed_row(&history, assignment);
+    assert_eq!((state.as_str(), cause), ("terminado", None));
+    let mut expected = previous;
+    expected["aviso"] = "cuota".into();
+    expected["reset_cuota"] = reset.into();
+    assert_eq!(
+        serde_json::from_str::<Value>(&metrics.unwrap()).unwrap(),
+        expected
+    );
+}
+
+#[test]
+fn a_report_older_than_the_launch_is_not_a_delivery() {
+    let case = Case::new();
+    fs::write(case.report(), "anterior").unwrap();
+    File::options()
+        .write(true)
+        .open(case.report())
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(3600))
+        .unwrap();
+    let outcome = case.run("SIN_INFORME\nINFORME=nuevo\nERROR=cuota sin reset");
+    assert_eq!(
+        (&outcome.meta["estado"], &outcome.meta["causa_fallo"]),
+        (&json!("fallido"), &json!("cuota"))
+    );
+    for key in ["aviso", "reset_cuota", "salida_origen"] {
+        assert!(!outcome.meta.contains_key(key), "{key}");
+    }
+    assert_eq!(fs::read_to_string(case.report()).unwrap(), "anterior");
+}
+
+#[test]
+fn a_failed_report_write_still_closes_the_assignment() {
+    let case = Case::new();
+    let assignment = case.seed_assignment();
+    let policy = policy();
+    let causes = causes(&policy);
+    let history = case.history();
+    let integration = integration("prueba-cli");
+    let report = case.scratch.join("informe?.md");
+    let mut worker = case.worker(&integration, "SIN_INFORME\nINFORME=hecho");
+    worker.request.report = Some(report.clone());
+    worker.assignment = Some(Assignment {
+        id: assignment,
+        history: &history,
+        causes: &causes,
+    });
+    let error = launch(worker).unwrap_err();
+    assert!(
+        matches!(&error, LaunchError::Io(ConfigStoreError::Io { path, .. }) if *path == report),
+        "{error:?}"
+    );
+    assert_eq!(closed_row(&history, assignment).0, "terminado");
+    assert_eq!(read_meta(&case.meta())["asignacion_id"], assignment);
+}
+
+#[test]
+fn relative_resets_accept_spaces_between_units() {
+    let finished = DateTime::parse_from_rfc3339("2026-12-13T18:00:00+00:00")
+        .unwrap()
+        .to_utc();
+    for (text, seconds) in [
+        ("Resets in 1h1m3s.", 3663),
+        ("Resets in 1h 30m", 5400),
+        ("resets in 2m 5s", 125),
+        ("Resets in 45s", 45),
+    ] {
+        assert_eq!(
+            quota_reset(text, finished),
+            Some(finished + TimeDelta::seconds(seconds)),
+            "{text}"
+        );
+    }
+    assert_eq!(quota_reset("Resets in a while", finished), None);
 }

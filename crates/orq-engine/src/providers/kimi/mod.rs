@@ -5,14 +5,19 @@ mod web;
 mod provider_contract_kimi;
 
 use chrono::SecondsFormat;
-use orq_core::python::{python_text, python_truth};
 use orq_core::config::Integration;
 use orq_core::provider::{
     IntegrationDescriptor, IntegrationKind, ProviderDescriptor, ProviderFeature,
 };
+use orq_core::python::{python_text, python_truth};
 use serde_json::{Map, Value, json};
 
-use super::{AdapterError, Availability, CatalogModel, LaunchRequest, LaunchSpec, ObservedEvent, ObservedRun, ProbeRequest, ProcessSpec, ProviderAdapter, ProviderIo, ProviderResource, QuotaSnapshot, SessionMetadata, StdinKind, TranscriptContext, TranscriptRecord, TranscriptSource, executable, probe_version, utf8};
+use super::{
+    AdapterError, Availability, CatalogModel, LaunchRequest, LaunchSpec, ObservedEvent,
+    ObservedRun, ProbeRequest, ProcessSpec, ProviderAdapter, ProviderIo, ProviderResource,
+    QuotaSnapshot, SessionMetadata, StdinKind, TranscriptContext, TranscriptRecord,
+    TranscriptSource, WorkerOutcome, executable, probe_version, quota_failure, utf8,
+};
 
 pub struct Adapter;
 
@@ -41,6 +46,7 @@ static DESCRIPTOR: ProviderDescriptor = ProviderDescriptor {
         features: &[
             ProviderFeature::Catalog,
             ProviderFeature::SessionMetadata,
+            ProviderFeature::ResultClassification,
             ProviderFeature::FinalReport,
         ],
         quota_source: Some(QUOTA_SOURCE),
@@ -246,6 +252,15 @@ impl ProviderAdapter for Adapter {
         io: &ProviderIo,
     ) -> Result<Option<SessionMetadata>, AdapterError> {
         transcript::session_metadata(run, io)
+    }
+
+    fn classify_result(
+        &self,
+        outcome: &WorkerOutcome,
+        metadata: Option<&SessionMetadata>,
+        _report: Option<&str>,
+    ) -> Option<WorkerOutcome> {
+        quota_failure(outcome, metadata)
     }
 
     fn final_report(

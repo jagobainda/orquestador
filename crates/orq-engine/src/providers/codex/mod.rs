@@ -5,15 +5,20 @@ pub mod transcript;
 mod provider_contract_codex;
 
 use chrono::{DateTime, SecondsFormat};
-use orq_core::python::python_truth;
 use orq_core::config::Integration;
 use orq_core::provider::{
     IntegrationDescriptor, IntegrationKind, ProviderDescriptor, ProviderFeature,
 };
+use orq_core::python::python_truth;
 use serde_json::{Map, Value, json};
 
 use self::app_server::AppServer;
-use super::{AdapterError, Availability, CatalogModel, LaunchRequest, LaunchSpec, ObservedEvent, ObservedRun, ProbeRequest, ProcessSpec, ProviderAdapter, ProviderIo, QuotaSnapshot, SessionMetadata, StdinKind, TranscriptContext, TranscriptRecord, TranscriptSource, executable, probe_version, remaining, utf8};
+use super::{
+    AdapterError, Availability, CatalogModel, LaunchRequest, LaunchSpec, ObservedEvent,
+    ObservedRun, ProbeRequest, ProcessSpec, ProviderAdapter, ProviderIo, QuotaSnapshot,
+    SessionMetadata, StdinKind, TranscriptContext, TranscriptRecord, TranscriptSource,
+    WorkerOutcome, executable, probe_version, quota_failure, remaining, utf8,
+};
 
 pub struct Adapter;
 
@@ -39,7 +44,12 @@ static DESCRIPTOR: ProviderDescriptor = ProviderDescriptor {
         kind: IntegrationKind::Cli,
         verified: true,
         executables: &["codex"],
-        features: &[ProviderFeature::Catalog, ProviderFeature::SessionMetadata],
+        features: &[
+            ProviderFeature::Catalog,
+            ProviderFeature::SessionMetadata,
+            ProviderFeature::ResultClassification,
+            ProviderFeature::FinalReport,
+        ],
         quota_source: Some(QUOTA_SOURCE),
         brief_by_file: false,
     }],
@@ -76,9 +86,6 @@ fn process_spec(
                 args.extend(["--add-dir".into(), utf8(dir)?]);
             }
         }
-    }
-    if let Some(report) = &request.report {
-        args.extend(["-o".into(), utf8(report)?]);
     }
     args.push("-".into());
     Ok(ProcessSpec {
@@ -295,6 +302,23 @@ impl ProviderAdapter for Adapter {
         io: &ProviderIo,
     ) -> Result<Option<SessionMetadata>, AdapterError> {
         transcript::session_metadata(run, io)
+    }
+
+    fn classify_result(
+        &self,
+        outcome: &WorkerOutcome,
+        metadata: Option<&SessionMetadata>,
+        _report: Option<&str>,
+    ) -> Option<WorkerOutcome> {
+        quota_failure(outcome, metadata)
+    }
+
+    fn final_report(
+        &self,
+        run: &ObservedRun,
+        io: &ProviderIo,
+    ) -> Result<Option<String>, AdapterError> {
+        transcript::final_report(run, io)
     }
 
     fn transcript_sources(
