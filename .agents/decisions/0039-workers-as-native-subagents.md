@@ -13,6 +13,8 @@ The orchestrator launched Codex, Antigravity and Kimi workers with `orq lanzar` 
 - An aborted dispatch runs `orq cancelar --meta` and ends the `orq` process, whose Job Object kills the worker tree.
 - The Agent map row label shows provider, model and effort from `$.state`.
 
+Claude Code's task notification still reports `subagent_tokens` as an estimate of the answer text size. The generated Claude Code declarations define `AgentInfo.usage` and `/cost` from model requests and exclude responses fabricated by hooks. The worker's answer enters the orchestrator's context as the Agent result without spending the worker's Claude quota.
+
 ## Hook budget
 
 A `turn.step` that never calls `next` ran a 16-minute worker without hitting a hook budget. A test mod, `orq-exp:espera`, waited in its `turn.step` for a `$.process.spawn` child, `powershell` running `Start-Sleep`. In Claude Code 2.1.341 in VS Code it finished normally after 960 s (960.6 s, exit code 0), and a second run of 60 s did too. Both reported `input_tokens: 0` and `output_tokens: 0` in the subagent message. The user confirmed that the row appears in the VS Code Agent map and that progress emitted as `thinking` shows when the row is opened.

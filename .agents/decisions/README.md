@@ -45,3 +45,6 @@ Each ADR records one non-obvious decision. Add the next number and a row here wh
 | [0039](0039-workers-as-native-subagents.md) | Workers as native subagents |  |
 | [0040](0040-launch-progress-from-owned-logs.md) | Launch progress from owned logs |  |
 | [0041](0041-flow-metrics-and-release-cutoff.md) | Flow metrics and release cutoff |  |
+| [0042](0042-worker-display-model-and-native-close.md) | Worker display model and native close |  |
+| [0043](0043-launch-outcome-and-quota-warning.md) | Launch outcome and quota warning |  |
+| [0044](0044-selection-overrides.md) | Selection overrides |  |

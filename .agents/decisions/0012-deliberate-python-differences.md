@@ -11,7 +11,7 @@ The P-001–205 matrix is the compatibility baseline. Several observed defects w
 | Matrix | Deliberate behavior |
 | --- | --- |
 | P-001, P-003–004, P-011–012, P-028, P-199 | Use clap's Spanish usage/validation surface and safe runtime diagnostics. Retain codes and compatibility-sensitive domain fields and known key-lookup wording, including documented key quotes. Replace Python traceback and unstable parser diagnostics. Version suggestions and help point to orq. |
-| P-017–021, P-087, P-135, P-151, P-202 | Read-only queries never stamp the current schema or create an absent database. Writes initialize it, and writable upgrades use explicit migrations. Configuration, history and resource routes follow ADRs [0004](0004-local-data-root.md), [0005](0005-sqlite-legacy-schema.md) and [0014](0014-engine-provider-resources.md). ORQUESTADOR_HISTORICO selects the migration source only. |
+| P-017–021, P-087, P-135, P-139, P-151, P-202 | Read-only queries never stamp the current schema or create an absent database. Writes initialize it, and writable upgrades use explicit migrations. Configuration, history and resource routes follow ADRs [0004](0004-local-data-root.md), [0005](0005-sqlite-legacy-schema.md) and [0014](0014-engine-provider-resources.md). ORQUESTADOR_HISTORICO selects the migration source only. |
 | P-017, P-087, P-202 | A `--db` that resolves to the legacy Python history is opened only with `mode=ro&immutable=1`. An older schema, a non-empty `-wal` or any write exits 2 without touching it ([ADR 0028](0028-data-integrity-guards.md)). |
 | P-018–019, P-031 | When `--config` or `--politica` is omitted and the data root has no such file, exit 1 with `error: no hay configuración en <raíz>; impórtala con 'orq migrar --desde <carpeta de la skill>' o abre la aplicación`. An explicit missing file keeps the Python `Configuración no válida` diagnostic and code 2. |
 | P-023, P-024, P-029, P-126, P-128, P-195 | Resolve trusted native delegates for known batch shims, apply the legacy metacharacter checks, and use an owned job with unconditional cleanup after a partial launch. |
@@ -24,6 +24,17 @@ The P-001–205 matrix is the compatibility baseline. Several observed defects w
 | P-117 | Any adapter error while reading metadata, not only an OS error, becomes `{"error": …}`. The final report is computed once and reused for the classification. The launch opens the history only for the assignment read and the PID and closure writes. It skips the writes and adds one stderr line when the assignment row changed ([ADR 0028](0028-data-integrity-guards.md)). |
 | P-121, P-162, P-197 | Automatic closure updates lifecycle fields; explicit close updates present fields. Omitted values preserve existing metrics, evidence, exit and timings; explicit null clears nullable ones. |
 | P-140 | The tie-break reproduces CPython's `count_run` and `binarysort` for up to 63 equivalent candidates. With 64 or more it fails with `el desempate admite hasta 63 candidatos equivalentes` instead of falling back to merges. |
+| P-031–036, P-184–189 | Validate the optional `equivalente_claude` tier and expose it through `modelo equivalente` ([ADR 0044](0044-selection-overrides.md)). |
+| P-031–036, P-139 | Validate the optional reserve release interval and apply it to provider budgets before reset ([ADR 0044](0044-selection-overrides.md)). |
+| P-132–152 | Support manual selection with `--forzar` and retain its motive with the automatic alternative ([ADR 0044](0044-selection-overrides.md)). |
+| P-139 | Report median observed consumption against headroom above the active reserve. |
+| P-054–058 | Automatic `cuota` exits 2 without probing a disabled provider. Manual budget readings are still accepted. |
+| P-133, P-156 | Validate selection categories and subcategory even without registration, with the same code and diagnostics as task registration. |
+| P-135, P-145–148 | Selection reasons distinguish low effective weight from a lower confidence bound below the quality floor. Low-confidence explanations include effective weight. |
+| P-155, P-190 | Help lists the `seleccionar` override flags and the input fields for each `registrar` kind. |
+| P-161 | Explicit closure accepts an unambiguous launched assignment by task ID and provider across executions, in addition to the legacy assignment ID. |
+| P-105–128 | `lanzar` creates the missing folders of meta, report and scratch, and every I/O error names its path as `no se pudo acceder a <ruta>: <causa>`. With `--asignacion`, a failure before the worker starts or a code 2 rejection closes the assignment as `fallido`/`infraestructura`; Python left it `lanzado` ([ADR 0043](0043-launch-outcome-and-quota-warning.md)). |
+| P-105–128, P-194 | Codex receives no `-o <salida>`: `orq` writes the report from the last agent message only when the worker did not, with `salida_origen`. The meta adds `aviso`, `detalle_error` and `reset_cuota`; a quota failure after the worker delivered its report is `terminado` with exit 0 ([ADR 0043](0043-launch-outcome-and-quota-warning.md)). |
 | P-154, P-156, P-161, P-165–166 | The shared secret pattern also recognizes Google API keys (`AIza` and 35 characters from `[0-9A-Za-z_-]`), so those texts are rejected where Python records them. |
 | P-190 | Use the .claude clone, including seleccionar --sin-sandbox-autorizado. Clone JSON compatibility is evaluated independently. |
 | P-191 | Use deterministic optional-version ordering without mixing incomparable types. Preserve scored rows and their aggregate operational count. When a reference has no scored samples, emit a version-null operational-only row per observed matching category with exactly `version: null`, `tareas: 0`, `n_eff: 0.0`, `media: 0.5`, `lcb: 0.025`, `fiabilidad: null`, `duracion_mediana_s: null`, `cuota_mediana: {}`, `complejidad_media: null`, `contradicciones: 0`, `fuentes: []` and `fallos_operativos` set to the reference's count. |
@@ -37,7 +48,7 @@ The P-001–205 matrix is the compatibility baseline. Several observed defects w
 | P-203 | Repair the broken quota table in the Markdown transition. |
 | P-204 | Compare the recorded CLI contracts using fake fixtures. Surface installed version differences through comprobar. |
 | P-205 | Read both encodings and keep legacy ASCII escaping for new tareas.categorias values. |
-| All commands (line endings) | orq writes stdout and stderr with LF line endings on every platform. Python text mode writes CRLF on Windows. JSON consumers are unaffected; parity fixtures normalize CRLF to LF. |
+| All commands (line endings) | orq writes stdout and stderr with LF line endings on every platform. Python text mode writes CRLF on Windows. JSON consumers are unaffected; parity fixtures normalize CRLF to LF. They also compare the oracle's Kimi and Antigravity templates with the embedded resources after that normalization, because a Windows checkout with `core.autocrlf` rewrites the oracle copy with CRLF. |
 
 ## Consequences
 
