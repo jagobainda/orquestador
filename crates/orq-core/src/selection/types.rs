@@ -92,6 +92,8 @@ pub struct BudgetObservation {
     pub blocked: bool,
     #[serde(rename = "hora", default, deserialize_with = "optional_date")]
     pub observed_at: Option<DateTime<Utc>>,
+    #[serde(rename = "ventanas", default)]
+    pub windows: Value,
 }
 
 fn null_or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
@@ -176,6 +178,12 @@ pub struct SelectionOptions<'a> {
     pub model_state: Option<&'a ModelState>,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct ForcedChoice<'a> {
+    pub reference: &'a str,
+    pub reason: &'a str,
+}
+
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum SelectionError {
     #[error("{}", crate::python::python_string_repr(.0))]
@@ -186,6 +194,8 @@ pub enum SelectionError {
     UnknownFailureCause { cause: String, known: String },
     #[error("el desempate admite hasta 63 candidatos equivalentes")]
     CyclicRanking,
+    #[error("{0}")]
+    Rejected(String),
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -220,6 +230,8 @@ pub struct QuotaAssessment {
     pub state: QuotaState,
     pub headroom: Option<f64>,
     pub details: Vec<String>,
+    pub(super) headroom_by_budget: BTreeMap<String, f64>,
+    pub(super) limitations: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]

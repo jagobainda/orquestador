@@ -8,6 +8,47 @@ use clap::{
 const HELP_TEMPLATE: &str =
     "{before-help}{about-with-newline}\nUso: {usage}\n\n{all-args}{after-help}";
 
+const RECORD_HELP: &str = "Campos de --datos por tipo:
+
+  ejecucion
+    Obligatorios: id, orquestador_proveedor, orquestador_modelo.
+    Opcionales: orquestador_version, fecha (ahora), scratchpad (hasta 300 caracteres).
+    Si ya existe, se conserva la ejecución registrada.
+
+  fin-ejecucion
+    Obligatorio: id.
+    Opcional: estado (texto libre, por defecto cerrada).
+
+  tarea
+    Obligatorios: ejecucion_id, id, rol, categorias (lista no vacía de la taxonomía),
+    complejidad (entero 1–5), criticidad: baja|media|alta|critica.
+    Opcionales: subcategoria (de una de las categorías), descripcion (hasta 200 caracteres).
+    Si ya existe, se actualiza.
+
+  asignacion
+    Obligatorios: ejecucion_id, tarea_id, proveedor, modelo, adaptador.
+    Opcionales: version_modelo y familia (por defecto, desde la configuración), esfuerzo,
+    exploracion (booleano), escalado_desde y seleccion_id (ID existente, entero > 0),
+    inicio (ahora), pid (entero > 0).
+    La ejecución y la tarea deben existir. Rechaza modelos baneados. Estado inicial: lanzado.
+
+  cierre
+    Obligatorios: asignacion_id o tarea_id y proveedor, y estado: terminado|fallido|timeout|cancelado.
+    Opcionales: causa_fallo (de escalado.causas), codigo_salida, duracion_s, fin,
+    metricas (objeto; cuota[] con observado), evidencias (hasta 20, de hasta 300 caracteres cada una).
+    aviso y reset_cuota (texto de hasta 300 caracteres; se fusionan en metricas).
+    Por tarea y proveedor debe haber una única asignación en estado lanzado.
+
+  evaluacion
+    Obligatorios: asignacion_id, fuente: usuario|objetiva|revision|orquestador,
+    resultado: exito|parcial|fallo, confianza (0–1).
+    Opcionales: evaluador (distinto del autor para revision), fecha (ahora), calidad,
+    cumplimiento_requisitos y cumplimiento_instrucciones (0–1), pruebas_ok, pruebas_fallidas,
+    iteraciones (1), correcciones (0), intervenciones_humanas (0), notas (hasta 500 caracteres)
+    y evidencias (hasta 20, de hasta 300 caracteres cada una).
+    La asignación debe estar cerrada.
+";
+
 #[derive(Debug, Parser)]
 #[command(
     name = "orq",
@@ -60,7 +101,8 @@ pub enum CliCommand {
     Select(SelectArgs),
     #[command(
         name = "registrar",
-        about = "escribe en el histórico (solo el orquestador)"
+        about = "escribe en el histórico (solo el orquestador)",
+        after_help = RECORD_HELP
     )]
     Record(RecordArgs),
     #[command(
@@ -230,6 +272,18 @@ pub struct SelectArgs {
     pub exclude: Vec<String>,
     #[arg(long = "fallo", help = "proveedor/modelo:causa del intento anterior")]
     pub failure: Option<String>,
+    #[arg(
+        long = "forzar",
+        requires = "force_reason",
+        help = "elige proveedor/modelo con --motivo"
+    )]
+    pub force: Option<String>,
+    #[arg(
+        long = "motivo",
+        requires = "force",
+        help = "motivo de --forzar (1–200 caracteres)"
+    )]
+    pub force_reason: Option<String>,
     #[arg(long = "sin-exploracion")]
     pub no_exploration: bool,
     #[arg(
@@ -293,9 +347,9 @@ pub struct ValidatePlanArgs {
 pub struct ModelArgs {
     #[arg(value_enum)]
     pub action: ModelAction,
-    #[arg(long = "proveedor")]
+    #[arg(long = "proveedor", required_if_eq("action", "equivalente"))]
     pub provider: Option<String>,
-    #[arg(long = "modelo")]
+    #[arg(long = "modelo", required_if_eq("action", "equivalente"))]
     pub model: Option<String>,
     #[arg(long = "motivo")]
     pub reason: Option<String>,
@@ -404,6 +458,8 @@ pub enum ModelAction {
     List,
     #[value(name = "pendientes")]
     Pending,
+    #[value(name = "equivalente")]
+    Equivalent,
 }
 
 pub fn command() -> Command {

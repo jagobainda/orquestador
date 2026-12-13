@@ -112,6 +112,13 @@ impl<'a> Thresholds<'a> {
 }
 
 pub fn select(input: SelectionInput<'_>) -> Result<SelectionResult, SelectionError> {
+    select_with_override(input, None)
+}
+
+pub fn select_with_override(
+    input: SelectionInput<'_>,
+    forced: Option<ForcedChoice<'_>>,
+) -> Result<SelectionResult, SelectionError> {
     let SelectionInput {
         config,
         policy,
@@ -143,25 +150,10 @@ pub fn select(input: SelectionInput<'_>) -> Result<SelectionResult, SelectionErr
             &inferred_state
         }
     };
-    let (mut action, retry_same) = match options.failure {
+    let (action, retry_same) = match options.failure {
         Some(failure) => decide_after_failure(policy, failure, options.attempts)?,
         None => ("delegar", false),
     };
-    if action == "detener" {
-        return Ok(build_result(
-            task,
-            action,
-            None,
-            &[],
-            thresholds.minimum,
-            format!(
-                "{} intentos: límite alcanzado; comunicar el bloqueo",
-                options.attempts.len()
-            ),
-            state,
-        ));
-    }
-
     let evidence = build_evidence(history, policy);
     let eligibility = Eligibility {
         config,
@@ -174,7 +166,12 @@ pub fn select(input: SelectionInput<'_>) -> Result<SelectionResult, SelectionErr
         now,
     };
     let mut candidates = Vec::new();
-    for provider in &config.providers {
+    let mut forced_candidate = None;
+    for provider in config
+        .providers
+        .iter()
+        .filter(|_| action != "detener" || forced.is_some())
+    {
         for model in &provider.models {
             let samples = evidence.samples.iter().filter(|sample| {
                 let row = sample.assignment;
@@ -195,11 +192,100 @@ pub fn select(input: SelectionInput<'_>) -> Result<SelectionResult, SelectionErr
                 .map_or(0, |failures| failures.count);
             let mut candidate =
                 Candidate::new(provider, model, candidates.len(), profile, failures);
-            eligibility.evaluate(&mut candidate)?;
+            if forced.is_some_and(|forced| forced.reference == candidate.reference) {
+                let mut candidate = candidate.clone();
+                eligibility.evaluate(&mut candidate, true)?;
+                if let Some(reason) = candidate.excluded {
+                    return Err(SelectionError::Rejected(format!(
+                        "{}: {reason}",
+                        candidate.reference
+                    )));
+                }
+                thresholds.classify(&mut candidate, &task.criticality, None, None);
+                if let Some(reason) = candidate.excluded.take() {
+                    candidate
+                        .limitations
+                        .push(format!("evidencia ignorada: {reason}"));
+                }
+                forced_candidate = Some(candidate);
+            }
+            eligibility.evaluate(&mut candidate, false)?;
             candidates.push(candidate);
         }
     }
 
+    let normal = rank_candidates(
+        &input,
+        &thresholds,
+        state,
+        &evidence,
+        &mut candidates,
+        action,
+        retry_same,
+    )?;
+    let Some(forced) = forced else {
+        return Ok(normal);
+    };
+    let Some(candidate) = forced_candidate else {
+        return Err(SelectionError::Rejected(format!(
+            "modelo desconocido: {}",
+            forced.reference
+        )));
+    };
+    let alternative = normal.chosen.as_ref().map_or_else(
+        || "orq no habría elegido ningún modelo".into(),
+        |chosen| {
+            format!(
+                "orq habría elegido {}/{} ({})",
+                chosen.provider, chosen.model, normal.reason
+            )
+        },
+    );
+    let index = candidate.order;
+    candidates[index] = candidate;
+    Ok(build_result(
+        task,
+        "delegar",
+        Some((&candidates[index], false)),
+        &candidates,
+        thresholds.minimum,
+        format!(
+            "forzado por el orquestador: {}; {alternative}",
+            forced.reason
+        ),
+        state,
+    ))
+}
+
+fn rank_candidates(
+    input: &SelectionInput<'_>,
+    thresholds: &Thresholds<'_>,
+    state: &ModelState,
+    evidence: &Evidence<'_>,
+    candidates: &mut [Candidate<'_>],
+    mut action: &str,
+    retry_same: bool,
+) -> Result<SelectionResult, SelectionError> {
+    let SelectionInput {
+        task,
+        policy,
+        options,
+        ..
+    } = *input;
+    if action == "detener" {
+        return Ok(build_result(
+            task,
+            action,
+            None,
+            &[],
+            thresholds.minimum,
+            format!(
+                "{} intentos: límite alcanzado; comunicar el bloqueo",
+                options.attempts.len()
+            ),
+            state,
+        ));
+    }
     if retry_same {
         let failure = options.failure.expect("a retry requires a failure");
         if let Some(index) = candidates.iter().position(|candidate| {
@@ -222,7 +308,7 @@ pub fn select(input: SelectionInput<'_>) -> Result<SelectionResult, SelectionErr
                 task,
                 action,
                 Some((&candidates[index], false)),
-                &candidates,
+                candidates,
                 thresholds.minimum,
                 format!("{}: {note}", failure.cause),
                 state,
@@ -257,7 +343,7 @@ pub fn select(input: SelectionInput<'_>) -> Result<SelectionResult, SelectionErr
         .collect();
     if eligible.is_empty() {
         return Ok(build_result(
-            task, "esperar_o_resolver_directamente", None, &candidates, thresholds.minimum,
+            task, "esperar_o_resolver_directamente", None, candidates, thresholds.minimum,
             "ningún candidato cumple capacidades, calidad mínima y cuota; secuenciar, esperar reset o resolver directamente".into(),
             state,
         ));
@@ -281,16 +367,16 @@ pub fn select(input: SelectionInput<'_>) -> Result<SelectionResult, SelectionErr
         chosen,
         &equivalents,
         exploration.is_some(),
-        &thresholds,
-        &input,
-        &evidence,
+        thresholds,
+        input,
+        evidence,
         action,
     )?;
     Ok(build_result(
         task,
         action,
         Some((chosen, exploration.is_some())),
-        &candidates,
+        candidates,
         thresholds.minimum,
         reason,
         state,
@@ -450,10 +536,22 @@ fn selection_reason(
         }
         reason
     } else {
+        let weight = float_text(chosen.profile.effective_samples);
+        let evidence_reason = if chosen.profile.effective_samples < thresholds.minimum {
+            format!(
+                "sin evidencia suficiente (peso efectivo {weight} < mínimo {} para criticidad {}; {task_count} tareas)",
+                policy_number_text(thresholds.minimum_text),
+                task.criticality,
+            )
+        } else {
+            format!(
+                "evidencia no concluyente (cota inferior {} < calidad mínima {}; peso efectivo {weight})",
+                float_text(chosen.profile.lower_bound),
+                policy_number_text(thresholds.quality_floor_text),
+            )
+        };
         let mut reason = format!(
-            "sin evidencia suficiente ({task_count} tareas; mínimo {} para criticidad {}): política conservadora por gama configurada ({})",
-            policy_number_text(thresholds.minimum_text),
-            task.criticality,
+            "{evidence_reason}: política conservadora por gama configurada ({})",
             chosen.model.tier.as_deref().unwrap_or("None"),
         );
         if !alternatives.is_empty() {

@@ -91,16 +91,29 @@ impl Fixture {
         capacity: &Capacity,
         options: SelectionOptions<'_>,
     ) -> SelectionResult {
-        select(SelectionInput {
-            config: &self.config,
-            policy: &self.policy,
-            task,
-            capacity,
-            descriptors: &DESCRIPTORS,
-            history: &self.history,
-            options,
-            now: now(),
-        })
+        self.select_forced(task, capacity, options, None)
+    }
+
+    fn select_forced(
+        &self,
+        task: &Task,
+        capacity: &Capacity,
+        options: SelectionOptions<'_>,
+        forced: Option<ForcedChoice<'_>>,
+    ) -> SelectionResult {
+        select_with_override(
+            SelectionInput {
+                config: &self.config,
+                policy: &self.policy,
+                task,
+                capacity,
+                descriptors: &DESCRIPTORS,
+                history: &self.history,
+                options,
+                now: now(),
+            },
+            forced,
+        )
         .unwrap()
     }
 
@@ -263,6 +276,7 @@ fn observe(capacity: &mut Capacity, budget: &str, remaining: u64) {
             remaining_pct: Some(remaining.into()),
             blocked: remaining == 0,
             observed_at: Some(now()),
+            ..BudgetObservation::default()
         },
     );
 }
@@ -389,6 +403,26 @@ fn test_muestras_insuficientes_no_concluyen() {
         Some("premium")
     );
     assert_excluded(&result, LUNA, "sin evidencia suficiente");
+    let evidence_notes = |reference| {
+        let result = fixture.select_forced(
+            &task("documentacion", 2, "media"),
+            &capacity(80, 80),
+            Default::default(),
+            Some(ForcedChoice {
+                reference,
+                reason: "prueba",
+            }),
+        );
+        result
+            .limitations
+            .into_iter()
+            .filter(|note| note.starts_with("evidencia ignorada: "))
+            .collect::<Vec<_>>()
+    };
+    let notes = evidence_notes(LUNA);
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].contains("sin evidencia suficiente"), "{notes:?}");
+    assert_eq!(evidence_notes(SOL), Vec::<String>::new());
 }
 
 #[test]
@@ -1425,5 +1459,135 @@ fn test_statistics_quota_median_wire_order() {
     assert_eq!(
         serde_json::to_string(quota).unwrap(),
         r#"{"zeta":5,"alfa":3.0}"#
+    );
+}
+
+#[test]
+fn releases_reserve_only_for_the_limiting_window_of_a_provider_budget() {
+    let mut fixture = Fixture::new();
+    fixture
+        .config
+        .budgets
+        .get_mut("claude-suscripcion")
+        .unwrap()
+        .reserve_pct = 10.into();
+    let readings = |codex_reset: &str| {
+        serde_json::from_value::<Capacity>(json!({
+            "orquestador": {"proveedor": "claude", "modelo": "claude-opus-5-5"},
+            "presupuestos": {
+                "claude-suscripcion": {"restante_pct": 14, "hora": now(), "ventanas": [
+                    {"restante_pct": 14, "reset": "2026-11-05T13:00:00Z"}
+                ]},
+                "codex-suscripcion": {"restante_pct": 9.1, "hora": now(), "ventanas": [
+                    {"restante_pct": 50, "reset": "2026-11-05T12:15:00Z"},
+                    {"restante_pct": 9.1, "reset": codex_reset}
+                ]}
+            }
+        }))
+        .unwrap()
+    };
+    let near = readings("2026-11-05T13:30:00Z");
+    let far = readings("2026-11-05T14:00:01Z");
+    let past = readings("2026-11-05T11:59:59Z");
+    let task = implementation();
+    let result = fixture.select(&task, &near, Default::default());
+    assert_excluded(&result, SOL, "cuota en reserva");
+    fixture.policy.reserve_release_minutes = Some(120.into());
+    let result = fixture.select(&task, &near, Default::default());
+    assert_chosen(&result, SOL);
+    assert_eq!(candidate(&result, SOL).quota, Some(QuotaState::Pressure));
+    assert!(
+        result
+            .limitations
+            .contains(&"reserva liberada: reset en 90 min".into())
+    );
+    assert_excluded(&result, OPUS, "cuota en reserva");
+    let mut tied = readings("2026-11-05T13:30:00Z");
+    tied.budgets.get_mut("codex-suscripcion").unwrap().windows = json!([{"restante_pct": 9.1, "reset": "2026-11-05T12:30:00Z"},
+               {"restante_pct": 9.5, "reset": "2026-11-09T12:00:00Z"}]);
+    for capacity in [&far, &past, &tied] {
+        let result = fixture.select(&task, capacity, Default::default());
+        assert_excluded(&result, SOL, "cuota en reserva");
+    }
+    fixture.policy.reserve_release_minutes = Some(0.into());
+    let result = fixture.select(&task, &readings("2026-11-05T12:00:00Z"), Default::default());
+    assert_excluded(&result, SOL, "cuota en reserva");
+}
+
+#[test]
+fn warns_when_observed_median_meets_the_budget_headroom() {
+    let mut fixture = Fixture::new();
+    fixture.seed(SOL, 4, Seed::default());
+    for (row, (delta, observed)) in
+        fixture
+            .history
+            .iter_mut()
+            .zip([(4, true), (8, true), (9, true), (90, false)])
+    {
+        row.metrics = Some(serde_json::from_value(json!({
+            "cuota": [{"presupuesto": "codex-suscripcion", "delta_pct": delta, "observado": observed}]
+        })).unwrap());
+    }
+    let task = implementation();
+    let result = fixture.select(&task, &capacity(14, 18), Default::default());
+    assert_chosen(&result, SOL);
+    assert!(
+        result
+            .limitations
+            .contains(&"consumo típico 8 % ≥ margen 8 % en codex-suscripcion".into())
+    );
+    let result = fixture.select(&task, &capacity(14, 19), Default::default());
+    assert!(
+        result
+            .limitations
+            .iter()
+            .all(|note| !note.contains("consumo típico"))
+    );
+    let result = fixture.select(&task, &capacity(14, 9), Default::default());
+    assert!(
+        candidate(&result, SOL)
+            .limitations
+            .iter()
+            .all(|note| !note.contains("consumo típico"))
+    );
+}
+
+#[test]
+fn evidence_motive_distinguishes_low_weight_from_low_lower_bound() {
+    let mut fixture = Fixture::new();
+    let task = implementation();
+    let capacity = capacity(14, 80);
+    let result = fixture.select(&task, &capacity, Default::default());
+    assert_chosen(&result, SOL);
+    assert!(
+        result
+            .reason
+            .contains("peso efectivo 0.0 < mínimo 5 para criticidad media; 0 tareas")
+    );
+    assert!(
+        result
+            .explanation
+            .contains("baja: sin evidencia suficiente (0 tareas evaluadas; peso efectivo 0.0)")
+    );
+
+    fixture.seed(
+        SOL,
+        6,
+        Seed {
+            quality: 0.76,
+            instructions: 0.76,
+            ..Seed::default()
+        },
+    );
+    let result = fixture.select(&task, &capacity, Default::default());
+    assert_chosen(&result, SOL);
+    let profile = candidate(&result, SOL);
+    assert!(
+        result.reason.contains(&format!(
+            "evidencia no concluyente (cota inferior {} < calidad mínima 0.6; peso efectivo {})",
+            profile.lower_bound, profile.effective_samples
+        )),
+        "{}",
+        result.reason
     );
 }

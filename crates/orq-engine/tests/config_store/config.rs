@@ -312,3 +312,63 @@ fn atomic_writes_reach_paths_beyond_the_windows_path_limit() {
 
     assert_eq!(fs::read(&file).unwrap(), b"[]");
 }
+
+#[test]
+fn toggling_preserves_utf8_notes_and_explicit_claude_tier() {
+    let original = with_provider("antigravity", |provider| {
+        provider["_nota_utf8"] = json!("mínimas y catálogo");
+    });
+    let store = Store::new(&original);
+    for enabled in [false, true] {
+        store.toggle("antigravity", enabled).unwrap();
+        let bytes = fs::read(&store.files.providers).unwrap();
+        let note = "mínimas y catálogo".as_bytes();
+        assert!(bytes.windows(note.len()).any(|window| window == note));
+        assert!(!bytes.windows(4).any(|window| window == br"\u00"));
+        let (config, _) = load(&store.providers(), DEFAULT_POLICY, &REGISTRY.validation()).unwrap();
+        let model = orq_core::config::find_model(&config, "antigravity", "gemini-4-neon").unwrap();
+        assert_eq!(model.claude_tier, Some(orq_core::config::ClaudeTier::Opus));
+    }
+}
+
+#[test]
+fn disabled_automatic_quota_never_calls_the_provider_runner() {
+    use std::sync::Arc;
+
+    use orq_engine::commands::CommandError;
+    use orq_engine::commands::context::CommandContext;
+    use orq_engine::commands::quota::{QuotaRequest, quota};
+    use orq_engine::providers::{
+        AdapterError, CommandOutput, CommandRequest, CommandRunner, ProcessSession, ProviderIo,
+        SessionRequest,
+    };
+
+    struct UnexpectedCommand;
+
+    impl CommandRunner for UnexpectedCommand {
+        fn run(&self, _: &CommandRequest) -> Result<CommandOutput, AdapterError> {
+            panic!("disabled provider ran a command")
+        }
+
+        fn spawn(&self, _: &SessionRequest) -> Result<Box<dyn ProcessSession>, AdapterError> {
+            panic!("disabled provider spawned a process")
+        }
+    }
+
+    let providers = with_provider("codex", |provider| provider["habilitado"] = false.into());
+    let store = Store::new(&providers);
+    let context = CommandContext::load(&store.root, Overrides::default(), &REGISTRY).unwrap();
+    let io = ProviderIo::system(Arc::new(UnexpectedCommand));
+    let request = QuotaRequest {
+        provider: Some("codex"),
+        budget: None,
+        remaining: None,
+        source: None,
+        time: None,
+        capacity: None,
+    };
+    assert!(
+        matches!(quota(&context, &io, request), Err(CommandError::Rejected(message))
+        if message == "codex está deshabilitado en proveedores.json: no se consulta su cuota")
+    );
+}

@@ -4,6 +4,7 @@ use chrono::{DateTime, Utc};
 
 use crate::config::{Config, Integration, Model, Policy, Provider, TIERS, resolve_effort};
 use crate::provider::ProviderDescriptor;
+use crate::rounding::round_half_even;
 
 use super::evidence::{EvidenceProfile, numeric};
 use super::{
@@ -56,6 +57,7 @@ pub(super) enum EvidenceClass {
     BelowMinimum = 2,
 }
 
+#[derive(Clone)]
 pub(super) struct Candidate<'a> {
     pub provider: &'a Provider,
     pub model: &'a Model,
@@ -144,12 +146,20 @@ pub(super) struct Eligibility<'a> {
 }
 
 impl<'a> Eligibility<'a> {
-    pub fn evaluate(&self, candidate: &mut Candidate<'a>) -> Result<(), SelectionError> {
-        candidate.excluded = self.exclusion(candidate)?;
+    pub fn evaluate(
+        &self,
+        candidate: &mut Candidate<'a>,
+        forced: bool,
+    ) -> Result<(), SelectionError> {
+        candidate.excluded = self.exclusion(candidate, forced)?;
         Ok(())
     }
 
-    fn exclusion(&self, candidate: &mut Candidate<'a>) -> Result<Option<String>, SelectionError> {
+    fn exclusion(
+        &self,
+        candidate: &mut Candidate<'a>,
+        forced: bool,
+    ) -> Result<Option<String>, SelectionError> {
         let provider = candidate.provider;
         let model = candidate.model;
         let role = self.task.role.as_str();
@@ -235,22 +245,44 @@ impl<'a> Eligibility<'a> {
         }
         let quota = assess_quota(self.config, self.policy, model, self.capacity, self.now)?;
         let state = quota.state;
-        candidate.quota = Some(quota);
-        if matches!(state, QuotaState::Exhausted | QuotaState::Reserve) {
-            let details = &candidate.quota.as_ref().expect("assigned quota").details;
-            return Ok(Some(format!(
-                "cuota en {}: {}",
-                state.as_str(),
-                details.join("; ")
-            )));
+        candidate
+            .limitations
+            .extend(quota.limitations.iter().cloned());
+        for (budget, margin) in &quota.headroom_by_budget {
+            if let Some(typical) = candidate
+                .profile
+                .median_quota
+                .get(budget)
+                .and_then(numeric_value)
+                && *margin > 0.0
+                && typical >= *margin
+            {
+                candidate.limitations.push(format!(
+                    "consumo típico {} % ≥ margen {} % en {budget}",
+                    round_half_even(typical, 3),
+                    round_half_even(*margin, 3)
+                ));
+            }
         }
-        Ok(self.concurrency_exclusion(candidate, state))
+        let quota_exclusion = matches!(state, QuotaState::Exhausted | QuotaState::Reserve)
+            .then(|| format!("cuota en {}: {}", state.as_str(), quota.details.join("; ")));
+        candidate.quota = Some(quota);
+        if let Some(reason) = quota_exclusion {
+            if !forced || state == QuotaState::Exhausted {
+                return Ok(Some(reason));
+            }
+            candidate
+                .limitations
+                .push(format!("reserva ignorada: {reason}"));
+        }
+        Ok(self.concurrency_exclusion(candidate, state, forced))
     }
 
     fn concurrency_exclusion(
         &self,
         candidate: &mut Candidate<'a>,
         state: QuotaState,
+        forced: bool,
     ) -> Option<String> {
         let provider = candidate.provider;
         let in_flight = self
@@ -277,24 +309,41 @@ impl<'a> Eligibility<'a> {
                     .and_then(|budgets| budgets.get(id).copied())
                     .unwrap_or(in_flight);
                 if count >= limit {
-                    return Some(format!(
-                        "concurrencia máxima del presupuesto {id} ({count}/{limit})"
-                    ));
+                    let reason =
+                        format!("concurrencia máxima del presupuesto {id} ({count}/{limit})");
+                    if !forced {
+                        return Some(reason);
+                    }
+                    candidate
+                        .limitations
+                        .push(format!("concurrencia ignorada: {reason}"));
                 }
             }
         }
         if in_flight >= provider.max_concurrency {
-            return Some(format!(
+            let reason = format!(
                 "concurrencia máxima ({in_flight}/{})",
                 provider.max_concurrency
-            ));
+            );
+            if !forced {
+                return Some(reason);
+            }
+            candidate
+                .limitations
+                .push(format!("concurrencia ignorada: {reason}"));
         }
         if matches!(state, QuotaState::Pressure | QuotaState::Unknown) {
             if in_flight >= 1 {
-                return Some(format!(
+                let reason = format!(
                     "cuota {}: tandas de uno en este presupuesto",
                     state.as_str()
-                ));
+                );
+                if !forced {
+                    return Some(reason);
+                }
+                candidate
+                    .limitations
+                    .push(format!("concurrencia ignorada: {reason}"));
             }
             candidate.limitations.push(format!(
                 "cuota {}: refrescar antes de lanzar y una sola tarea",

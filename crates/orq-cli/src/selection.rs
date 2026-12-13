@@ -1,6 +1,7 @@
 use clap::ValueEnum;
-use orq_core::selection::FailedModel;
+use orq_core::selection::{FailedModel, ForcedChoice};
 use orq_engine::commands::context::CommandContext;
+use orq_engine::commands::models;
 use orq_engine::selection_queries::{self as queries, FlowFilter, FlowMetrics, SelectionRequest};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -124,6 +125,11 @@ fn select(context: &CommandContext, args: &SelectArgs) -> Result<(), CliError> {
             authors: &authors,
             excluded: &excluded,
             failure: failure.as_ref(),
+            forced: args
+                .force
+                .as_deref()
+                .zip(args.force_reason.as_deref())
+                .map(|(reference, reason)| ForcedChoice { reference, reason }),
             exploration: !args.no_exploration,
             record: args.record,
         },
@@ -283,6 +289,10 @@ fn model(context: &CommandContext, args: &ModelArgs) -> Result<(), CliError> {
                 args.reason.as_deref(),
                 args.version_only,
             )?)
+        }
+        ModelAction::Equivalent => {
+            let (provider, model) = model_reference(args)?;
+            print_json(&models::equivalent(context, provider, model)?)
         }
         ModelAction::Unban => {
             let (provider, model) = model_reference(args)?;

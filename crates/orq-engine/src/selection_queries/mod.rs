@@ -4,11 +4,14 @@ use std::fs;
 use std::path::Path;
 
 use chrono::Utc;
-use orq_core::config::{CRITICALITIES, Config, LookupError, Policy, find_model, prohibition};
+use orq_core::config::{
+    CRITICALITIES, Config, LookupError, Policy, find_model, prohibition, validate_task_taxonomy,
+};
+use orq_core::secrets::contains_secret;
 use orq_core::selection::{
-    Attempt, Capacity, FailedModel, HistoricalAssignment, ModelState, PendingModel,
+    Attempt, Capacity, FailedModel, ForcedChoice, HistoricalAssignment, ModelState, PendingModel,
     PendingModelsInput, SelectionError, SelectionInput, SelectionOptions, SelectionResult,
-    StatisticsRow, Task, pending_models, select, statistics,
+    StatisticsRow, Task, pending_models, select_with_override, statistics,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -46,6 +49,7 @@ pub struct SelectionRequest<'a> {
     pub authors: &'a [String],
     pub excluded: &'a [String],
     pub failure: Option<&'a FailedModel>,
+    pub forced: Option<ForcedChoice<'a>>,
     pub exploration: bool,
     pub record: bool,
 }
@@ -93,6 +97,45 @@ pub fn select_task(
     context: &CommandContext,
     request: SelectionRequest<'_>,
 ) -> Result<SelectionResult, QueryError> {
+    for key in TASK_KEYS {
+        task_key(request.task, key)?;
+    }
+    validate_task_taxonomy(
+        &context.policy.taxonomy,
+        &request.task["categorias"],
+        request.task.get("subcategoria").unwrap_or(&Value::Null),
+    )
+    .map_err(QueryError::Rejected)?;
+    let task = parse_task(request.task)?;
+    let forced = request
+        .forced
+        .map(|forced| {
+            if forced.reason.trim().is_empty() || forced.reason.chars().count() > 200 {
+                return Err(QueryError::Rejected(
+                    "el motivo debe tener entre 1 y 200 caracteres".into(),
+                ));
+            }
+            if forced.reason.chars().any(char::is_control) {
+                return Err(QueryError::Rejected(
+                    "el motivo debe ser una sola línea sin caracteres de control".into(),
+                ));
+            }
+            if contains_secret(forced.reason) {
+                return Err(QueryError::Rejected(
+                    "el motivo parece contener un secreto".into(),
+                ));
+            }
+            let (provider, model) = forced
+                .reference
+                .split_once('/')
+                .filter(|(provider, model)| !provider.is_empty() && !model.is_empty())
+                .ok_or_else(|| {
+                    QueryError::Rejected("--forzar debe tener la forma proveedor/modelo".into())
+                })?;
+            let model = find_model(&context.config, provider, model)?;
+            Ok::<_, QueryError>((format!("{provider}/{}", model.id), forced.reason))
+        })
+        .transpose()?;
     let mut history = if request.record {
         Some(context.write_history()?)
     } else {
@@ -116,28 +159,36 @@ pub fn select_task(
             history.attempts(execution, task_id)
         })?)?;
     }
-    let task = parse_task(request.task)?;
     let assignments = assignments(history.as_ref(), None, None)?;
     let state = model_state(history.as_ref())?;
     let descriptors = context.descriptors();
-    let mut result = select(SelectionInput {
-        config: &context.config,
-        policy: &context.policy,
-        task: &task,
-        capacity: &capacity,
-        descriptors: &descriptors,
-        history: &assignments,
-        options: SelectionOptions {
-            authors: request.authors,
-            excluded: request.excluded,
-            failure: request.failure,
-            prior_explorations: prior_explorations
-                .as_deref()
-                .filter(|_| request.exploration),
-            attempts: &attempts,
-            model_state: Some(&state),
+    let mut result = select_with_override(
+        SelectionInput {
+            config: &context.config,
+            policy: &context.policy,
+            task: &task,
+            capacity: &capacity,
+            descriptors: &descriptors,
+            history: &assignments,
+            options: SelectionOptions {
+                authors: request.authors,
+                excluded: request.excluded,
+                failure: request.failure,
+                prior_explorations: prior_explorations
+                    .as_deref()
+                    .filter(|_| request.exploration),
+                attempts: &attempts,
+                model_state: Some(&state),
+            },
+            now: Utc::now(),
         },
-        now: Utc::now(),
+        forced
+            .as_ref()
+            .map(|(reference, reason)| ForcedChoice { reference, reason }),
+    )
+    .map_err(|error| match error {
+        SelectionError::Rejected(reason) => QueryError::Rejected(reason),
+        error => error.into(),
     })?
     .with_warnings(orphan_warnings(&open));
     if let (Some(history), Some(execution)) = (
@@ -150,6 +201,7 @@ pub fn select_task(
             execution,
             request.task,
             &result,
+            request.forced.is_some(),
         )?);
     }
     Ok(result)
@@ -269,9 +321,6 @@ pub fn unban_model(
 }
 
 fn parse_task(task: &Row) -> Result<Task, QueryError> {
-    for key in TASK_KEYS {
-        task_key(task, key)?;
-    }
     serde_json::from_value(Value::Object(task.clone()))
         .map_err(|error| QueryError::Invalid(format!("tarea no válida: {error}")))
 }
@@ -287,12 +336,17 @@ fn record_selection(
     execution: &str,
     task: &Row,
     result: &SelectionResult,
+    forced: bool,
 ) -> Result<i64, HistoryError> {
     let mut row = task.clone();
     row.insert("ejecucion_id".into(), execution.into());
     history.record_task(&row, &policy.taxonomy, CRITICALITIES)?;
     let result: Row = serde_json::from_value(serde_json::to_value(result)?)?;
-    history.record_selection(execution, &task["id"], &result)
+    if forced {
+        history.record_selection_with_reason_limit(execution, &task["id"], &result, None)
+    } else {
+        history.record_selection(execution, &task["id"], &result)
+    }
 }
 
 fn configured_model(

@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use crate::provider::{IntegrationDescriptor, ProviderDescriptor};
 
-use super::types::Object;
+use super::types::{ClaudeTier, Object};
 use crate::python::{
     python_equal, python_list_repr, python_number, python_repr, python_text, python_truth,
     python_tuple, python_type,
@@ -437,7 +437,13 @@ fn model_errors(
             "presupuestos",
             "version",
         ],
-        &["alias", "esfuerzo_predeterminado", "roles", "hipotesis"],
+        &[
+            "alias",
+            "esfuerzo_predeterminado",
+            "roles",
+            "hipotesis",
+            "equivalente_claude",
+        ],
         errors,
     );
     if !model
@@ -454,6 +460,14 @@ fn model_errors(
     }
     let enabled = field(model, "habilitado");
     boolean(enabled, &format!("{path}.habilitado"), errors);
+    if let Some(tier) = model.get("equivalente_claude") {
+        require_choice(
+            tier,
+            ClaudeTier::NAMES,
+            &format!("{path}.equivalente_claude"),
+            errors,
+        );
+    }
     let tier = field(model, "gama");
     if !tier.is_null() && !is_choice(tier, TIERS) {
         errors.push(format!(
@@ -565,7 +579,7 @@ pub fn validate_policy(policy: &Value) -> Vec<String> {
             "taxonomia",
             "version_esquema",
         ],
-        &["modelos_prohibidos"],
+        &["modelos_prohibidos", "reserva_libre_antes_reset_min"],
         &mut errors,
     );
     if !python_equal(field(policy, "version_esquema"), &json!(1)) {
@@ -599,6 +613,11 @@ pub fn validate_policy(policy: &Value) -> Vec<String> {
         "reserva_orquestador_pct",
         &mut errors,
     );
+    if let Some(minutes) = policy.get("reserva_libre_antes_reset_min")
+        && !minutes.as_f64().is_some_and(|minutes| minutes >= 0.0)
+    {
+        errors.push("reserva_libre_antes_reset_min: debe ser un número mayor o igual que 0".into());
+    }
     let selection = field(policy, "seleccion");
     for name in [
         "min_muestras",

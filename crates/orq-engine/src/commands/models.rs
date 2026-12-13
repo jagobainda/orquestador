@@ -1,8 +1,32 @@
-use orq_core::config::find_provider;
+use orq_core::config::{ClaudeTier, find_model, find_provider};
+use serde::Serialize;
 
 use super::CommandError;
 use super::context::CommandContext;
 use crate::providers::{CatalogModel, ProviderIo};
+
+#[derive(Serialize)]
+pub struct ModelEquivalent<'a> {
+    #[serde(rename = "proveedor")]
+    provider: &'a str,
+    #[serde(rename = "modelo")]
+    model: &'a str,
+    #[serde(rename = "equivalente_claude")]
+    claude_tier: Option<ClaudeTier>,
+}
+
+pub fn equivalent<'a>(
+    context: &'a CommandContext,
+    provider: &'a str,
+    model: &str,
+) -> Result<ModelEquivalent<'a>, CommandError> {
+    let model = find_model(&context.config, provider, model)?;
+    Ok(ModelEquivalent {
+        provider,
+        model: &model.id,
+        claude_tier: model.claude_tier,
+    })
+}
 
 pub fn catalog(
     context: &CommandContext,

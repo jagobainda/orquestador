@@ -5,7 +5,9 @@ use chrono::{DateTime, Utc};
 use crate::config::{Config, Model, Policy, find_model};
 
 use super::evidence::numeric;
-use super::{Capacity, QuotaAssessment, QuotaState, SelectionError, number, number_text};
+use super::{
+    BudgetObservation, Capacity, QuotaAssessment, QuotaState, SelectionError, number, number_text,
+};
 
 impl Capacity {
     pub fn merge_in_flight<'a>(
@@ -79,15 +81,14 @@ pub fn assess_quota(
             .budgets
             .get(id)
             .ok_or_else(|| SelectionError::MissingKey(id.clone()))?;
+        let protected = orchestrator_budgets.contains(id.as_str());
         let mut reserve = &budget.reserve_pct;
-        if orchestrator_budgets.contains(id.as_str())
-            && numeric(&policy.orchestrator_reserve_pct) > numeric(reserve)
-        {
+        if protected && numeric(&policy.orchestrator_reserve_pct) > numeric(reserve) {
             reserve = &policy.orchestrator_reserve_pct;
         }
         let observation = capacity.budgets.get(id);
         let remaining = observation.and_then(|observation| observation.remaining_pct.as_ref());
-        let state = match remaining.map(numeric) {
+        let mut state = match remaining.map(numeric) {
             _ if observation.is_some_and(|observation| observation.blocked) => {
                 QuotaState::Exhausted
             }
@@ -115,6 +116,21 @@ pub fn assess_quota(
                 }
             }
         };
+        let release = if state == QuotaState::Reserve && !protected {
+            observation
+                .zip(policy.reserve_release_minutes.as_ref())
+                .and_then(|(observation, threshold)| {
+                    minutes_until_reset(observation, now, numeric(threshold), numeric(reserve))
+                })
+        } else {
+            None
+        };
+        if let Some(minutes) = release {
+            state = QuotaState::Pressure;
+            result
+                .limitations
+                .push(format!("reserva liberada: reset en {minutes:.0} min"));
+        }
         let mut detail = format!("{id}: {}", state.as_str());
         if let Some(remaining) = remaining {
             detail.push_str(&format!(
@@ -123,7 +139,13 @@ pub fn assess_quota(
                 number_text(reserve)
             ));
             if state != QuotaState::Unknown {
-                let headroom = numeric(remaining) - numeric(reserve);
+                let active_reserve = if release.is_some() {
+                    0.0
+                } else {
+                    numeric(reserve)
+                };
+                let headroom = numeric(remaining) - active_reserve;
+                result.headroom_by_budget.insert(id.clone(), headroom);
                 result.headroom = Some(
                     result
                         .headroom
@@ -135,4 +157,31 @@ pub fn assess_quota(
         result.state = result.state.max(state);
     }
     Ok(result)
+}
+
+fn minutes_until_reset(
+    observation: &BudgetObservation,
+    now: DateTime<Utc>,
+    threshold: f64,
+    reserve: f64,
+) -> Option<f64> {
+    if threshold <= 0.0 {
+        return None;
+    }
+    let mut latest = None;
+    for window in observation.windows.as_array()? {
+        let Some(remaining) = window["restante_pct"].as_f64() else {
+            continue;
+        };
+        if remaining > reserve {
+            continue;
+        }
+        let reset = DateTime::parse_from_rfc3339(window["reset"].as_str()?).ok()?;
+        let minutes = (reset.with_timezone(&Utc) - now).as_seconds_f64() / 60.0;
+        if !(0.0..=threshold).contains(&minutes) {
+            return None;
+        }
+        latest = Some(latest.map_or(minutes, |latest: f64| latest.max(minutes)));
+    }
+    latest
 }

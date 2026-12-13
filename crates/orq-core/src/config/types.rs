@@ -102,6 +102,19 @@ pub struct Integration {
     pub extra: Object,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ClaudeTier {
+    Fable,
+    Opus,
+    Sonnet,
+    Haiku,
+}
+
+impl ClaudeTier {
+    pub(super) const NAMES: &[&str] = &["fable", "opus", "sonnet", "haiku"];
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Model {
     pub id: String,
@@ -136,6 +149,12 @@ pub struct Model {
     pub roles: Option<Vec<String>>,
     #[serde(rename = "hipotesis", default, skip_serializing_if = "Option::is_none")]
     pub hypotheses: Option<BTreeMap<String, String>>,
+    #[serde(
+        rename = "equivalente_claude",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub claude_tier: Option<ClaudeTier>,
     #[serde(flatten)]
     pub extra: Object,
 }
@@ -154,6 +173,12 @@ pub struct Policy {
     pub prohibited_models: Option<Vec<Prohibition>>,
     #[serde(rename = "reserva_orquestador_pct")]
     pub orchestrator_reserve_pct: Number,
+    #[serde(
+        rename = "reserva_libre_antes_reset_min",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub reserve_release_minutes: Option<Number>,
     #[serde(rename = "cuota_caducidad_min")]
     pub quota_expiry_minutes: Value,
     #[serde(rename = "seleccion")]

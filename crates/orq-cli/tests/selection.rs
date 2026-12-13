@@ -86,14 +86,19 @@ impl Orq {
     }
 
     fn run_with(&self, args: &[&str], stdin: Option<&str>) -> Output {
+        self.run_with_config(&fixture("proveedores.json"), args, stdin)
+    }
+
+    fn run_with_config(&self, config: &Path, args: &[&str], stdin: Option<&str>) -> Output {
         let mut child = Command::new(env!("CARGO_BIN_EXE_orq"))
+            .env("PATH", self.dir.path())
             .env("ORQ_DATA_DIR", self.dir.path().join("datos"))
             .env(
                 "ORQUESTADOR_HISTORICO",
                 self.dir.path().join("legado.sqlite3"),
             )
             .arg("--config")
-            .arg(fixture("proveedores.json"))
+            .arg(config)
             .arg("--politica")
             .arg(fixture("politica.json"))
             .arg("--db")
@@ -180,7 +185,7 @@ fn chosen_model(selection: &Value) -> &str {
 }
 
 #[test]
-fn reproduces_python_outputs_byte_for_byte() {
+fn selection_outputs_match_golden_bytes() {
     let orq = Orq::seeded();
     let cases: Vec<Case> = serde_json::from_str(&read_fixture("casos.json")).unwrap();
     let expected: Vec<Expected> = serde_json::from_str(&read_fixture("python.json")).unwrap();
@@ -601,4 +606,447 @@ fn malformed_arguments_fail_without_touching_history() {
         );
     }
     assert!(!orq.db().exists());
+}
+
+#[test]
+fn configured_claude_tier_is_queried_without_opening_history() {
+    let orq = Orq::new();
+    let config = orq.dir.path().join("proveedores.json");
+    fs::write(&config, orq_engine::store::config::DEFAULT_PROVIDERS).unwrap();
+    fs::create_dir(orq.db()).unwrap();
+    for (provider, model, expected) in [
+        ("antigravity", "gemini-4-neon", Some("opus")),
+        ("antigravity", "gemini-4-hydrogen", Some("haiku")),
+        ("antigravity", "claude-sonnet-5-5", Some("sonnet")),
+        ("codex", "gpt-6.2-astra", Some("fable")),
+        ("claude", "claude-opus-5-5", None),
+        ("codex", "gpt-6.1-terra", None),
+    ] {
+        let output = orq.run_with_config(
+            &config,
+            &[
+                "modelo",
+                "equivalente",
+                "--proveedor",
+                provider,
+                "--modelo",
+                model,
+            ],
+            None,
+        );
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            result,
+            json!({"proveedor": provider, "modelo": model, "equivalente_claude": expected})
+        );
+    }
+    for (provider, model, reason) in [
+        ("nadie", "gpt-6.2-astra", "proveedor desconocido: nadie"),
+        ("codex", "ninguno", "modelo desconocido en codex: ninguno"),
+    ] {
+        let output = orq.run_with_config(
+            &config,
+            &[
+                "modelo",
+                "equivalente",
+                "--proveedor",
+                provider,
+                "--modelo",
+                model,
+            ],
+            None,
+        );
+        assert_eq!(output.status.code(), Some(2));
+        assert!(text(&output.stderr).contains(reason));
+    }
+}
+
+#[test]
+fn closes_only_the_unique_launched_assignment_for_the_task_and_provider() {
+    let orq = Orq::new();
+    for execution in ["E1", "E2"] {
+        let mut task = task("T1", "implementacion", "implementacion", "media");
+        task["ejecucion_id"] = execution.into();
+        orq.apply(json!([
+            ["ejecucion", {"id": execution, "orquestador_proveedor": "sim", "orquestador_modelo": "a"}],
+            ["tarea", task]
+        ]));
+    }
+    let assignment = |execution, provider| {
+        json!([
+            ["asignacion", {"ejecucion_id": execution, "tarea_id": "T1", "proveedor": provider,
+                            "modelo": "a", "adaptador": "simulado"}]
+        ])
+    };
+    let close = r#"{"tarea_id":"T1","proveedor":"sim","estado":"terminado","duracion_s":1.5}"#;
+    let rejected = |data: &str, message: &str| {
+        let output = orq.run(&["registrar", "cierre", "--datos", data]);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(
+            text(&output.stderr).contains(message),
+            "{}",
+            text(&output.stderr)
+        );
+    };
+    rejected(
+        close,
+        "no hay ninguna asignación en estado lanzado para la tarea 'T1' y el proveedor 'sim'",
+    );
+    orq.apply(assignment("E1", "otro"));
+    orq.apply(assignment("E2", "sim"));
+    rejected(
+        r#"{"asignacion_id":2,"tarea_id":"T1","proveedor":"sim","estado":"terminado"}"#,
+        "asignacion_id o tarea_id y proveedor",
+    );
+    assert_eq!(
+        orq.json(&["registrar", "cierre", "--datos", close]),
+        json!({"ok": true})
+    );
+    let rows = orq.json(&["historial", "--json"]);
+    let rows = rows.as_array().unwrap();
+    assert!(
+        rows.iter()
+            .any(|row| row["id"] == 2 && row["estado"] == "terminado")
+    );
+    let db = rusqlite::Connection::open(orq.db()).unwrap();
+    let duration: f64 = db
+        .query_row(
+            "SELECT duracion_s FROM asignaciones WHERE id=2",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(duration, 1.5);
+    drop(db);
+    assert!(
+        rows.iter()
+            .any(|row| row["id"] == 1 && row["estado"] == "lanzado")
+    );
+    rejected(close, "no hay ninguna asignación");
+    orq.apply(assignment("E1", "sim"));
+    orq.apply(assignment("E2", "sim"));
+    rejected(
+        close,
+        "hay varias asignaciones en estado lanzado para la tarea 'T1' y el proveedor 'sim'",
+    );
+}
+
+#[test]
+fn explicit_close_merges_warning_into_explicit_metrics_and_checks_it() {
+    let orq = Orq::new();
+    let mut task = task("T1", "implementacion", "implementacion", "media");
+    task["ejecucion_id"] = "E1".into();
+    orq.apply(json!([
+        ["ejecucion", {"id": "E1", "orquestador_proveedor": "sim", "orquestador_modelo": "a"}],
+        ["tarea", task],
+        ["asignacion", {"ejecucion_id": "E1", "tarea_id": "T1", "proveedor": "sim",
+                        "modelo": "a", "adaptador": "simulado"}]
+    ]));
+    let close = |data: Value| orq.run(&["registrar", "cierre", "--datos", &data.to_string()]);
+    let secret = format!("sk-{}", "a".repeat(20));
+    for (key, value) in [("aviso", json!(secret)), ("reset_cuota", json!(3))] {
+        let output = close(json!({"asignacion_id": 1, "estado": "terminado", key: value}));
+        assert_eq!(output.status.code(), Some(2), "{key}");
+        assert!(text(&output.stderr).contains(&format!("cierre.{key}")));
+    }
+    let output = close(json!({"asignacion_id": 1, "estado": "terminado",
+                              "metricas": {"turnos": 3}, "aviso": "cuota"}));
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let metrics: String = rusqlite::Connection::open(orq.db())
+        .unwrap()
+        .query_row("SELECT metricas FROM asignaciones WHERE id=1", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&metrics).unwrap(),
+        json!({"turnos": 3, "aviso": "cuota"})
+    );
+}
+
+#[test]
+fn forced_selection_rejects_blank_multiline_or_secret_motives_before_recording() {
+    let orq = Orq::new();
+    orq.apply(json!([["ejecucion", {"id": "E1", "orquestador_proveedor": "sim", "orquestador_modelo": "a"}]]));
+    let task = task("T1", "implementacion", "implementacion", "media").to_string();
+    let capacity = orq.capacity();
+    let secret = format!("usa sk-{}", "a".repeat(20));
+    for (motive, message) in [
+        ("   ", "entre 1 y 200 caracteres"),
+        ("ok\nAviso: falso", "una sola línea"),
+        (secret.as_str(), "secreto"),
+    ] {
+        for record in [false, true] {
+            let mut args = vec![
+                "seleccionar",
+                "--tarea",
+                &task,
+                "--capacidad",
+                &capacity,
+                "--ejecucion",
+                "E1",
+                "--forzar",
+                "sim/b",
+                "--motivo",
+                motive,
+            ];
+            if record {
+                args.push("--registrar");
+            }
+            let output = orq.run(&args);
+            assert_eq!(output.status.code(), Some(2), "{motive:?}");
+            assert!(
+                text(&output.stderr).contains(message),
+                "{}",
+                text(&output.stderr)
+            );
+            assert!(!text(&output.stdout).contains("sk-"));
+        }
+    }
+    let tasks: i64 = rusqlite::Connection::open(orq.db())
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM tareas", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(tasks, 0);
+}
+
+#[test]
+fn forced_selection_records_the_motive_and_the_automatic_alternative() {
+    let orq = Orq::new();
+    orq.apply(json!([["ejecucion", {"id": "E1", "orquestador_proveedor": "sim", "orquestador_modelo": "a"}]]));
+    let task = task("T1", "implementacion", "implementacion", "media");
+    let normal = orq.select(task.clone(), &["--ejecucion", "E1"]);
+    assert_eq!(chosen_model(&normal), "a");
+    let forced = orq.select(
+        task,
+        &[
+            "--ejecucion",
+            "E1",
+            "--registrar",
+            "--forzar",
+            "sim/b",
+            "--motivo",
+            "Disponibilidad del equipo",
+        ],
+    );
+    assert_eq!(chosen_model(&forced), "b");
+    assert_eq!(forced["accion"], "delegar");
+    assert_eq!(forced["exploracion"], false);
+    assert_eq!(forced["confianza"], "baja");
+    assert_eq!(
+        forced["motivo"],
+        format!(
+            "forzado por el orquestador: Disponibilidad del equipo; orq habría elegido sim/a ({})",
+            normal["motivo"].as_str().unwrap()
+        )
+    );
+    let history = History::open_read(&orq.db()).unwrap().unwrap();
+    let rows = history.execution_selections("E1").unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["id"], forced["seleccion_id"]);
+    assert_eq!(rows[0]["modelo"], "b");
+    assert_eq!(rows[0]["motivo"], forced["motivo"]);
+}
+
+#[test]
+fn forced_selection_rejects_banned_models_and_requires_a_bounded_motive() {
+    let orq = Orq::new();
+    orq.json(&[
+        "modelo",
+        "banear",
+        "--proveedor",
+        "sim",
+        "--modelo",
+        "a",
+        "--motivo",
+        "baneado",
+    ]);
+    let task = task("T1", "implementacion", "implementacion", "media").to_string();
+    let oversized = "á".repeat(201);
+    for (options, message) in [
+        (
+            &["--forzar", "sim/a", "--motivo", "prueba"][..],
+            "baneado por el usuario",
+        ),
+        (&["--forzar", "sim/b"][..], "--motivo"),
+        (&["--motivo", "prueba"][..], "--forzar"),
+        (
+            &["--forzar", "sim/b", "--motivo", &oversized][..],
+            "entre 1 y 200 caracteres",
+        ),
+    ] {
+        let mut args = vec!["seleccionar", "--tarea", &task];
+        args.extend_from_slice(options);
+        let output = orq.run(&args);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{options:?}: {}",
+            text(&output.stderr)
+        );
+        assert!(
+            text(&output.stderr).contains(message),
+            "{options:?}: {}",
+            text(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn taxonomy_errors_match_with_without_and_during_registration() {
+    let orq = Orq::new();
+    for (category, subcategory, message) in [
+        (
+            "frontend",
+            None,
+            "tarea.categorias: ['frontend'] no están en la taxonomía",
+        ),
+        (
+            "implementacion",
+            Some("visual"),
+            "tarea.subcategoria: 'visual' no pertenece a ['implementacion']",
+        ),
+    ] {
+        let mut task = task("T1", "implementacion", category, "media");
+        if let Some(subcategory) = subcategory {
+            task["subcategoria"] = subcategory.into();
+        }
+        let input = task.to_string();
+        let base = ["seleccionar", "--tarea", &input];
+        let query = orq.run(&base);
+        let recorded = orq.run(&[
+            base[0],
+            base[1],
+            base[2],
+            "--ejecucion",
+            "E1",
+            "--registrar",
+        ]);
+        assert!(!orq.db().exists());
+        task["ejecucion_id"] = "E1".into();
+        let direct = orq.run(&["registrar", "tarea", "--datos", &task.to_string()]);
+        for output in [&query, &recorded, &direct] {
+            assert_eq!(output.status.code(), Some(2));
+            assert!(text(&output.stderr).contains(message));
+        }
+        assert_eq!(query.stderr, recorded.stderr);
+        assert_eq!(query.stderr, direct.stderr);
+        fs::remove_file(orq.db()).unwrap();
+    }
+}
+
+#[test]
+fn disabled_automatic_quota_exits_two_and_manual_reading_remains_available() {
+    let orq = Orq::new();
+    let path = orq.dir.path().join("proveedores.json");
+    let mut config: Value =
+        serde_json::from_str(orq_engine::store::config::DEFAULT_PROVIDERS).unwrap();
+    let codex = config["proveedores"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|provider| provider["id"] == "codex")
+        .unwrap();
+    codex["habilitado"] = false.into();
+    fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
+    let rejected = orq.run_with_config(&path, &["cuota", "--proveedor", "codex"], None);
+    assert_eq!(rejected.status.code(), Some(2));
+    assert_eq!(
+        text(&rejected.stderr),
+        "error: codex está deshabilitado en proveedores.json: no se consulta su cuota\n"
+    );
+    let manual = orq.run_with_config(
+        &path,
+        &[
+            "cuota",
+            "--proveedor",
+            "codex",
+            "--presupuesto",
+            "codex-suscripcion",
+            "--restante",
+            "9",
+        ],
+        None,
+    );
+    assert!(manual.status.success(), "{}", text(&manual.stderr));
+}
+
+#[test]
+fn registrar_help_documents_the_evaluation_fields() {
+    let output = Orq::new().run(&["registrar", "--help"]);
+    assert!(output.status.success());
+    let help = text(&output.stdout);
+    for text in [
+        "resultado: exito|parcial|fallo",
+        "confianza (0–1)",
+        "asignacion_id o tarea_id y proveedor",
+    ] {
+        assert!(help.contains(text));
+    }
+}
+
+#[test]
+fn json_stdout_pipe_preserves_raw_utf8() {
+    let source = "mínimas y catálogo";
+    let output = Orq::new().run(&[
+        "cuota",
+        "--presupuesto",
+        "sim-plan",
+        "--restante",
+        "9",
+        "--fuente",
+        source,
+    ]);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert!(
+        output
+            .stdout
+            .windows(source.len())
+            .any(|window| window == source.as_bytes())
+    );
+    assert!(!output.stdout.windows(4).any(|window| window == br"\u00"));
+    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["lectura"]["fuente"], format!("manual: {source}"));
+}
+
+#[test]
+fn forced_selection_lists_bypassed_limits_when_no_model_would_be_chosen() {
+    let orq = Orq::new();
+    let capacity = orq.dir.path().join("capacidad.json");
+    let mut observation: Value = serde_json::from_str(&read_fixture("capacidad.json")).unwrap();
+    observation["orquestador"] = Value::Null;
+    observation["presupuestos"]["sim-plan"]["restante_pct"] = 8.into();
+    observation["en_vuelo"]["sim"] = 2.into();
+    fs::write(&capacity, serde_json::to_vec(&observation).unwrap()).unwrap();
+    let task = task("T1", "implementacion", "implementacion", "media").to_string();
+    let result = orq.json(&[
+        "seleccionar",
+        "--tarea",
+        &task,
+        "--capacidad",
+        capacity.to_str().unwrap(),
+        "--forzar",
+        "sim/b",
+        "--motivo",
+        "Ejecutar ahora",
+    ]);
+    assert_eq!(chosen_model(&result), "b");
+    assert_eq!(
+        result["motivo"],
+        "forzado por el orquestador: Ejecutar ahora; orq no habría elegido ningún modelo"
+    );
+    let limitations = result["limitaciones"].as_array().unwrap();
+    for phrase in ["reserva ignorada:", "concurrencia ignorada:"] {
+        assert!(
+            limitations
+                .iter()
+                .any(|note| note.as_str().unwrap().starts_with(phrase))
+        );
+    }
+    assert!(
+        limitations
+            .iter()
+            .all(|note| !note.as_str().unwrap().starts_with("evidencia ignorada:"))
+    );
 }

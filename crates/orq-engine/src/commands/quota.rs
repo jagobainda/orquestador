@@ -107,6 +107,12 @@ fn automatic(
     provider_id: Option<&str>,
 ) -> Result<Reading, CommandError> {
     let provider = find_provider(&context.config, provider_id.unwrap_or("None"))?;
+    if !provider.enabled {
+        return Err(CommandError::Rejected(format!(
+            "{} está deshabilitado en proveedores.json: no se consulta su cuota",
+            provider.id
+        )));
+    }
     let snapshot = read_snapshot(context, io, provider)?.ok_or_else(|| {
         CommandError::Exit(format!(
             "{}: sin consulta automática verificada; usa --presupuesto/--restante con la lectura del panel",

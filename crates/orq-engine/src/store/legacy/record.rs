@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
-use orq_core::python::{python_repr, python_text, python_truth};
+use orq_core::config::validate_task_taxonomy;
+use orq_core::python::{python_text, python_truth};
 use orq_core::secrets::contains_secret;
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{OptionalExtension, params, params_from_iter};
@@ -77,36 +78,9 @@ impl History {
         taxonomy: &BTreeMap<String, Vec<Value>>,
         criticalities: &[&str],
     ) -> Result<(), HistoryError> {
-        let categories = match field(data, "categorias") {
-            Value::Array(categories) if !categories.is_empty() => categories,
-            _ => return Err(rejected("tarea.categorias: lista no vacía")),
-        };
-        let subcategories =
-            |category: &Value| category.as_str().and_then(|name| taxonomy.get(name));
-        let unknown: Vec<Value> = categories
-            .iter()
-            .filter(|category| subcategories(category).is_none())
-            .cloned()
-            .collect();
-        if !unknown.is_empty() {
-            return Err(rejected(format!(
-                "tarea.categorias: {} no están en la taxonomía ({})",
-                python_repr(&Value::Array(unknown)),
-                list(taxonomy.keys().map(String::as_str))
-            )));
-        }
         let subcategory = field(data, "subcategoria");
-        if python_truth(subcategory)
-            && !categories.iter().any(|category| {
-                subcategories(category).is_some_and(|subs| subs.contains(subcategory))
-            })
-        {
-            return Err(rejected(format!(
-                "tarea.subcategoria: '{}' no pertenece a {}",
-                python_text(subcategory),
-                python_repr(&Value::Array(categories.clone()))
-            )));
-        }
+        let categories = validate_task_taxonomy(taxonomy, field(data, "categorias"), subcategory)
+            .map_err(rejected)?;
         if !field(data, "criticidad")
             .as_str()
             .is_some_and(|criticality| criticalities.contains(&criticality))
@@ -134,7 +108,7 @@ impl History {
                 execution,
                 id,
                 role,
-                dumps(&Value::Array(categories.clone()), true),
+                dumps(categories, true),
                 sql(subcategory)?,
                 complexity,
                 sql(&data["criticidad"])?,
@@ -149,6 +123,16 @@ impl History {
         execution_id: &str,
         task_id: &Value,
         result: &Row,
+    ) -> Result<i64, HistoryError> {
+        self.record_selection_with_reason_limit(execution_id, task_id, result, Some(REASON_LIMIT))
+    }
+
+    pub(crate) fn record_selection_with_reason_limit(
+        &mut self,
+        execution_id: &str,
+        task_id: &Value,
+        result: &Row,
+        limit: Option<usize>,
     ) -> Result<i64, HistoryError> {
         let chosen = field(result, "elegido");
         let chosen_field = |key: &str| chosen.get(key).unwrap_or(&Value::Null);
@@ -167,13 +151,13 @@ impl History {
                     .into()
             })
             .collect();
-        let reason: String = field(result, "motivo")
-            .as_str()
-            .unwrap_or_default()
-            .chars()
-            .take(REASON_LIMIT)
-            .collect();
-        let reason = checked_str(&reason, "motivo", REASON_LIMIT)?;
+        let reason = field(result, "motivo").as_str().unwrap_or_default();
+        let limit = limit.unwrap_or(usize::MAX);
+        let end = reason
+            .char_indices()
+            .nth(limit)
+            .map_or(reason.len(), |(index, _)| index);
+        let reason = checked_str(&reason[..end], "motivo", limit)?;
         let tx = self.conn.transaction()?;
         tx.execute(
             "INSERT INTO selecciones (ejecucion_id, tarea_id, fecha, proveedor, modelo, accion, exploracion, \
@@ -325,8 +309,39 @@ impl History {
     }
 
     pub fn record_close(&mut self, data: &Row, causes: &[&str]) -> Result<(), HistoryError> {
-        let id = required(data, "asignacion_id")?;
-        self.close_assignment(id, data, causes)
+        let by_task = data.contains_key("tarea_id") || data.contains_key("proveedor");
+        if !by_task {
+            return self.close_assignment(required(data, "asignacion_id")?, data, causes);
+        }
+        if data.contains_key("asignacion_id") {
+            return Err(rejected(
+                "cierre: usa asignacion_id o tarea_id y proveedor, sin mezclarlos",
+            ));
+        }
+        let task = sql(required(data, "tarea_id")?)?;
+        let provider = sql(required(data, "proveedor")?)?;
+        let update = closing_update(data, causes)?;
+        let tx = self.conn.transaction()?;
+        let launched: Vec<i64> = tx
+            .prepare(
+                "SELECT id FROM asignaciones WHERE tarea_id=? AND proveedor=? AND estado='lanzado' LIMIT 2",
+            )?
+            .query_map(params![task, provider], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        let [id] = launched[..] else {
+            let problem = if launched.is_empty() {
+                "no hay ninguna asignación"
+            } else {
+                "hay varias asignaciones"
+            };
+            return Err(rejected(format!(
+                "cierre: {problem} en estado lanzado para la tarea '{}' y el proveedor '{}'",
+                python_text(field(data, "tarea_id")),
+                python_text(field(data, "proveedor"))
+            )));
+        };
+        apply_close(&tx, &id.into(), data, update, true)?;
+        Ok(tx.commit()?)
     }
 
     pub fn close_assignment(
@@ -335,61 +350,25 @@ impl History {
         data: &Row,
         causes: &[&str],
     ) -> Result<(), HistoryError> {
-        let closed_states = &ASSIGNMENT_STATES[1..];
-        let state = field(data, "estado");
-        if !state
-            .as_str()
-            .is_some_and(|state| closed_states.contains(&state))
-        {
-            return Err(rejected(format!(
-                "cierre.estado: uno de {}",
-                tuple(closed_states)
-            )));
-        }
-        let cause = field(data, "causa_fallo");
-        if !cause.is_null() && !cause.as_str().is_some_and(|cause| causes.contains(&cause)) {
-            let mut sorted = causes.to_vec();
-            sorted.sort_unstable();
-            return Err(rejected(format!(
-                "cierre.causa_fallo: una de {}",
-                list(sorted)
-            )));
-        }
-        let mut assignments = vec!["estado=?".to_owned(), "fin=COALESCE(?, fin, ?)".to_owned()];
-        let finished = field(data, "fin");
-        let mut values = vec![
-            sql(state)?,
-            if python_truth(finished) {
-                sql(finished)?
-            } else {
-                SqlValue::Null
-            },
-            now().into(),
-        ];
-        for key in ["duracion_s", "causa_fallo", "codigo_salida"] {
-            if let Some(value) = data.get(key) {
-                assignments.push(format!("{key}=?"));
-                values.push(sql(value)?);
-            }
-        }
-        if let Some(metrics) = data.get("metricas") {
-            assignments.push("metricas=?".to_owned());
-            values.push(metrics_text(metrics)?.into());
-        }
-        if let Some(evidences) = data.get("evidencias") {
-            assignments.push("evidencias=?".to_owned());
-            values.push(evidence_text(evidences)?.into());
-        }
-        values.push(sql(assignment_id)?);
+        let update = closing_update(data, causes)?;
         let tx = self.conn.transaction()?;
-        let statement = format!(
-            "UPDATE asignaciones SET {} WHERE id=?",
-            assignments.join(", ")
-        );
-        if tx.execute(&statement, params_from_iter(values))? == 0 {
+        if !apply_close(&tx, assignment_id, data, update, false)? {
             return Err(missing_assignment(assignment_id));
         }
         Ok(tx.commit()?)
+    }
+
+    pub fn close_if_launched(
+        &mut self,
+        assignment_id: &Value,
+        data: &Row,
+        causes: &[&str],
+    ) -> Result<bool, HistoryError> {
+        let update = closing_update(data, causes)?;
+        let tx = self.conn.transaction()?;
+        let closed = apply_close(&tx, assignment_id, data, update, true)?;
+        tx.commit()?;
+        Ok(closed)
     }
 
     pub fn record_evaluation(&mut self, data: &Row) -> Result<i64, HistoryError> {
@@ -631,6 +610,125 @@ fn evidence_text(value: &Value) -> Result<Option<String>, HistoryError> {
         .map(|item| checked_text(item, "evidencias[]", EVIDENCE_LIMIT).map(Value::from))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Some(dumps(&Value::Array(checked), false)))
+}
+
+struct ClosingUpdate {
+    assignments: Vec<String>,
+    values: Vec<SqlValue>,
+}
+
+fn closing_update(data: &Row, causes: &[&str]) -> Result<ClosingUpdate, HistoryError> {
+    let closed_states = &ASSIGNMENT_STATES[1..];
+    let state = field(data, "estado");
+    if !state
+        .as_str()
+        .is_some_and(|state| closed_states.contains(&state))
+    {
+        return Err(rejected(format!(
+            "cierre.estado: uno de {}",
+            tuple(closed_states)
+        )));
+    }
+    let cause = field(data, "causa_fallo");
+    if !cause.is_null() && !cause.as_str().is_some_and(|cause| causes.contains(&cause)) {
+        let mut sorted = causes.to_vec();
+        sorted.sort_unstable();
+        return Err(rejected(format!(
+            "cierre.causa_fallo: una de {}",
+            list(sorted)
+        )));
+    }
+    for key in ["aviso", "reset_cuota"] {
+        checked_text(field(data, key), &format!("cierre.{key}"), EVIDENCE_LIMIT)?;
+    }
+    let mut assignments = vec!["estado=?".to_owned(), "fin=COALESCE(?, fin, ?)".to_owned()];
+    let finished = field(data, "fin");
+    let mut values = vec![
+        sql(state)?,
+        if python_truth(finished) {
+            sql(finished)?
+        } else {
+            SqlValue::Null
+        },
+        now().into(),
+    ];
+    for key in ["duracion_s", "causa_fallo", "codigo_salida"] {
+        if let Some(value) = data.get(key) {
+            assignments.push(format!("{key}=?"));
+            values.push(sql(value)?);
+        }
+    }
+    if let Some(evidences) = data.get("evidencias") {
+        assignments.push("evidencias=?".to_owned());
+        values.push(evidence_text(evidences)?.into());
+    }
+    Ok(ClosingUpdate {
+        assignments,
+        values,
+    })
+}
+
+fn apply_close(
+    tx: &rusqlite::Transaction<'_>,
+    assignment_id: &Value,
+    data: &Row,
+    ClosingUpdate {
+        mut assignments,
+        mut values,
+    }: ClosingUpdate,
+    only_launched: bool,
+) -> Result<bool, HistoryError> {
+    if let Some(metrics) = closing_metrics(tx, assignment_id, data)? {
+        assignments.push("metricas=?".to_owned());
+        values.push(metrics_text(&metrics)?.into());
+    }
+    values.push(sql(assignment_id)?);
+    let condition = if only_launched {
+        " AND estado='lanzado'"
+    } else {
+        ""
+    };
+    let statement = format!(
+        "UPDATE asignaciones SET {} WHERE id=?{condition}",
+        assignments.join(", ")
+    );
+    Ok(tx.execute(&statement, params_from_iter(values))? > 0)
+}
+
+fn closing_metrics(
+    tx: &rusqlite::Transaction<'_>,
+    assignment_id: &Value,
+    data: &Row,
+) -> Result<Option<Value>, HistoryError> {
+    let merged: Vec<(String, Value)> = ["aviso", "reset_cuota"]
+        .into_iter()
+        .filter_map(|key| data.get(key).map(|value| (key.to_owned(), value.clone())))
+        .collect();
+    let explicit = data.get("metricas");
+    if merged.is_empty() {
+        return Ok(explicit.cloned());
+    }
+    let mut metrics: Map<String, Value> = match explicit {
+        Some(Value::Object(metrics)) => metrics.clone(),
+        Some(Value::Null) => Map::new(),
+        Some(_) => return Err(rejected("cierre.metricas: objeto")),
+        None => {
+            let stored: Option<String> = tx
+                .query_row(
+                    "SELECT metricas FROM asignaciones WHERE id=?",
+                    [sql(assignment_id)?],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .flatten();
+            match stored {
+                Some(text) => serde_json::from_str(&text)?,
+                None => Map::new(),
+            }
+        }
+    };
+    metrics.extend(merged);
+    Ok(Some(metrics.into()))
 }
 
 fn metrics_text(metrics: &Value) -> Result<Option<String>, HistoryError> {

@@ -577,3 +577,42 @@ fn malformed_json_reports_the_input_and_location_in_spanish() {
         "Configuración no válida:\n  - proveedores.json: JSON no válido en línea 2, columna 8"
     );
 }
+
+#[test]
+fn claude_equivalent_is_validated_and_round_trips() {
+    let (mut providers, policy) = raw();
+    for tier in ["fable", "opus", "sonnet", "haiku"] {
+        providers["proveedores"][0]["modelos"][0]["equivalente_claude"] = json!(tier);
+        let (config, _) = load_values(providers.clone(), policy.clone(), &registry()).unwrap();
+        let exported = serde_json::to_value(config).unwrap();
+        assert_eq!(
+            exported["proveedores"][0]["modelos"][0]["equivalente_claude"],
+            tier
+        );
+    }
+    for invalid in [json!("premium"), json!(null), json!(1)] {
+        providers["proveedores"][0]["modelos"][0]["equivalente_claude"] = invalid;
+        let errors = validate_providers(&providers, &registry());
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].ends_with(
+            ".equivalente_claude: debe ser uno de ('fable', 'opus', 'sonnet', 'haiku')"
+        ));
+    }
+}
+
+#[test]
+fn reserve_release_policy_requires_a_nonnegative_number_when_present() {
+    let (_, mut policy) = raw();
+    assert!(validate_policy(&policy).is_empty());
+    for valid in [json!(0), json!(90.5)] {
+        policy["reserva_libre_antes_reset_min"] = valid;
+        assert!(validate_policy(&policy).is_empty());
+    }
+    for invalid in [json!(-1), json!(null), json!("120"), json!(true)] {
+        policy["reserva_libre_antes_reset_min"] = invalid;
+        assert_eq!(
+            validate_policy(&policy),
+            ["reserva_libre_antes_reset_min: debe ser un número mayor o igual que 0"]
+        );
+    }
+}

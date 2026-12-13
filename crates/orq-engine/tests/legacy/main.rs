@@ -239,6 +239,51 @@ fn test_revision_del_mismo_modelo_no_es_independiente() {
 }
 
 #[test]
+fn closing_only_a_launched_assignment_never_overwrites_a_closed_one() {
+    let mut fixture = Fixture::new();
+    execution(&mut fixture, "E", "codex", "sol");
+    fixture
+        .task(json!({
+            "ejecucion_id": "E", "id": "T", "rol": "implementacion",
+            "categorias": ["testing"], "complejidad": 2, "criticidad": "baja"
+        }))
+        .unwrap();
+    let id = launch(&mut fixture, "E", "codex", "gpt-6.1-sol").unwrap();
+    let policy = policy();
+    let causes = causes(&policy);
+    let failed =
+        data(json!({"estado": "fallido", "causa_fallo": "infraestructura", "duracion_s": 0}));
+    fixture
+        .close(
+            id,
+            json!({"estado": "terminado", "duracion_s": 42, "metricas": {"turnos": 3}}),
+        )
+        .unwrap();
+    assert!(
+        !fixture
+            .history
+            .close_if_launched(&id.into(), &failed, &causes)
+            .unwrap()
+    );
+    let row: (String, f64, String) = fixture
+        .raw()
+        .query_row(
+            "SELECT estado, duracion_s, metricas FROM asignaciones WHERE id=?",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(row, ("terminado".into(), 42.0, r#"{"turnos": 3}"#.into()));
+    let relaunched = launch(&mut fixture, "E", "codex", "gpt-6.1-sol").unwrap();
+    assert!(
+        fixture
+            .history
+            .close_if_launched(&relaunched.into(), &failed, &causes)
+            .unwrap()
+    );
+}
+
+#[test]
 fn test_no_evalua_antes_del_cierre() {
     let mut fixture = Fixture::new();
     execution(&mut fixture, "E", "codex", "sol");

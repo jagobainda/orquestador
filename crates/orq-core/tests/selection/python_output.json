@@ -38,7 +38,7 @@
         }
       ]
     },
-    "motivo": "sin evidencia suficiente (0 tareas; mínimo 5 para criticidad media): política conservadora por gama configurada (premium)",
+    "motivo": "sin evidencia suficiente (peso efectivo 0.0 < mínimo 5 para criticidad media; 0 tareas): política conservadora por gama configurada (premium)",
     "limitaciones": [
       "ID no comprobado en esta sesión: verificar antes de lanzar"
     ],
@@ -78,7 +78,7 @@
         "cuota": "normal"
       }
     ],
-    "explicacion": "Tarea: T (implementacion, complejidad 3, criticidad media).\nSeleccionado: codex/gpt-6.1-sol con esfuerzo high.\nMotivo: sin evidencia suficiente (0 tareas; mínimo 5 para criticidad media): política conservadora por gama configurada (premium).\nConfianza: baja: sin evidencia suficiente (0 tareas evaluadas).\nAutorización requerida: modelo no registrado aún en la BD interna; preguntar al usuario con AskUserQuestion/ask_question (o equivalente) antes de lanzar, ofreciendo autorizar, banear permanentemente o descartar solo esta vez."
+    "explicacion": "Tarea: T (implementacion, complejidad 3, criticidad media).\nSeleccionado: codex/gpt-6.1-sol con esfuerzo high.\nMotivo: sin evidencia suficiente (peso efectivo 0.0 < mínimo 5 para criticidad media; 0 tareas): política conservadora por gama configurada (premium).\nConfianza: baja: sin evidencia suficiente (0 tareas evaluadas; peso efectivo 0.0).\nAutorización requerida: modelo no registrado aún en la BD interna; preguntar al usuario con AskUserQuestion/ask_question (o equivalente) antes de lanzar, ofreciendo autorizar, banear permanentemente o descartar solo esta vez."
   },
   {
     "tarea": "T",

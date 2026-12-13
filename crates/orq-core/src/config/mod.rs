@@ -3,16 +3,17 @@ mod types;
 mod validation;
 mod versions;
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde_json::Value;
 
-use crate::python::{python_string_repr, python_text, python_truth};
+use crate::python::{python_repr, python_string_repr, python_text, python_truth};
 use prohibition::first_prohibition;
 pub use prohibition::prohibition;
 pub use types::{
-    Budget, Config, EscalationPolicy, ExplorationPolicy, Integration, Model, Object, Policy,
-    Prohibition, Provider, SelectionPolicy,
+    Budget, ClaudeTier, Config, EscalationPolicy, ExplorationPolicy, Integration, Model, Object,
+    Policy, Prohibition, Provider, SelectionPolicy,
 };
 pub use validation::{
     CRITICALITIES, MODEL, ROLES, TIERS, ValidationRegistry, validate_policy,
@@ -137,6 +138,43 @@ pub fn find_model<'a>(
                 || model.alias.as_ref().and_then(Value::as_str) == Some(id_or_alias)
         })
         .ok_or_else(|| LookupError(format!("modelo desconocido en {provider}: {id_or_alias}")))
+}
+
+pub fn validate_task_taxonomy<'a>(
+    taxonomy: &BTreeMap<String, Vec<Value>>,
+    categories: &'a Value,
+    subcategory: &Value,
+) -> Result<&'a Value, String> {
+    let values = categories
+        .as_array()
+        .filter(|values| !values.is_empty())
+        .ok_or("tarea.categorias: lista no vacía")?;
+    let subcategories = |category: &Value| category.as_str().and_then(|name| taxonomy.get(name));
+    let unknown: Vec<_> = values
+        .iter()
+        .filter(|category| subcategories(category).is_none())
+        .cloned()
+        .collect();
+    if !unknown.is_empty() {
+        let known = taxonomy.keys().cloned().map(Value::String).collect();
+        return Err(format!(
+            "tarea.categorias: {} no están en la taxonomía ({})",
+            python_repr(&Value::Array(unknown)),
+            python_repr(&Value::Array(known))
+        ));
+    }
+    if python_truth(subcategory)
+        && !values
+            .iter()
+            .any(|category| subcategories(category).is_some_and(|subs| subs.contains(subcategory)))
+    {
+        return Err(format!(
+            "tarea.subcategoria: '{}' no pertenece a {}",
+            python_text(subcategory),
+            python_repr(categories)
+        ));
+    }
+    Ok(categories)
 }
 
 pub fn resolve_effort<'a>(

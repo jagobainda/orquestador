@@ -27,6 +27,7 @@
     { "patron": "antigravity/claude-*-4-6*", "motivo": "decisión del usuario: versión antigua de Claude" }
   ],
   "reserva_orquestador_pct": 15,
+  "reserva_libre_antes_reset_min": 120,
   "cuota_caducidad_min": 30,
   "seleccion": {
     "min_muestras": { "baja": 3, "media": 5, "alta": 8, "critica": 12 },

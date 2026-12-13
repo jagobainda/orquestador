@@ -70,7 +70,10 @@ pub(super) fn build_result(
     let confidence = candidate.confidence(minimum);
     let task_count = candidate.profile.task_count;
     let confidence_text = if confidence == Confidence::Low {
-        format!("baja: sin evidencia suficiente ({task_count} tareas evaluadas)")
+        format!(
+            "baja: sin evidencia suficiente ({task_count} tareas evaluadas; peso efectivo {})",
+            float_text(candidate.profile.effective_samples)
+        )
     } else {
         format!(
             "{}, basada en {task_count} tareas evaluadas (peso efectivo {})",
