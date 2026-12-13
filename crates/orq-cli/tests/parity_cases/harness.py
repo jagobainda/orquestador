@@ -139,6 +139,68 @@ class Side:
         return {"code": proc.returncode, "stdout": output(proc.stdout), "stderr": output(proc.stderr)}
 
 
+INSUFFICIENT = re.compile(r"sin evidencia suficiente \((\d+) tareas; mínimo (\S+) para criticidad (\w+)\)")
+
+
+def evidence_reason(reason, candidates, reference, policy_path):
+    insufficient = INSUFFICIENT.search(reason)
+    if not insufficient:
+        return reason
+    tasks, minimum, criticality = insufficient.groups()
+    candidate = next(item for item in candidates if item["ref"] == reference)
+    weight = candidate["n_eff"]
+    if weight < float(minimum):
+        updated = (f"sin evidencia suficiente (peso efectivo {weight} < mínimo {minimum} "
+                   f"para criticidad {criticality}; {tasks} tareas)")
+    else:
+        floor = read_json(policy_path)["seleccion"]["calidad_minima"][criticality]
+        lcb = candidate["lcb"]
+        assert lcb < floor
+        updated = (f"evidencia no concluyente (cota inferior {lcb} < calidad mínima {floor}; "
+                   f"peso efectivo {weight})")
+    return reason.replace(insufficient[0], updated, 1)
+
+
+def selection_evidence(py, rs, policy_path):
+    if py["code"] != 0 or rs["code"] != 0 or not py["stdout"].startswith("{"):
+        return
+    selection = json.loads(py["stdout"])
+    chosen = selection["elegido"]
+    if chosen is None:
+        return
+    reference = f'{chosen["proveedor"]}/{chosen["modelo"]}'
+    old_reason = selection["motivo"]
+    reason = evidence_reason(old_reason, selection["candidatos"], reference, policy_path)
+    explanation = selection["explicacion"].replace(f"Motivo: {old_reason}.", f"Motivo: {reason}.", 1)
+    if selection["confianza"] == "baja":
+        candidate = next(item for item in selection["candidatos"] if item["ref"] == reference)
+        weight, tasks = candidate["n_eff"], candidate["tareas"]
+        old = f"Confianza: baja: sin evidencia suficiente ({tasks} tareas evaluadas)."
+        new = f"Confianza: baja: sin evidencia suficiente ({tasks} tareas evaluadas; peso efectivo {weight})."
+        assert old in explanation
+        explanation = explanation.replace(old, new, 1)
+    py["stdout"] = py["stdout"].replace(pretty(old_reason), pretty(reason), 1).replace(
+        pretty(selection["explicacion"]), pretty(explanation), 1)
+
+
+def recorded_evidence(py, policy_path):
+    key = "file:history.sqlite3"
+    if not isinstance(py.get(key), str):
+        return
+    db = json.loads(py[key])
+    column = {name: index for index, name, *_ in db.get("selecciones/columns", [])}
+    changed = False
+    for row in db.get("selecciones/rows", []):
+        reason = row[column["motivo"]]
+        reference = f'{row[column["proveedor"]]}/{row[column["modelo"]]}'
+        candidates = json.loads(row[column["candidatos"]] or "[]")
+        updated = evidence_reason(reason, candidates, reference, policy_path)[:600]
+        changed |= updated != reason
+        row[column["motivo"]] = updated
+    if changed:
+        py[key] = pretty(db)
+
+
 class Pair:
     def __init__(self, suite, name, group="commands"):
         root = suite.root / name
@@ -153,11 +215,12 @@ class Pair:
         for side in self.sides:
             side.env["PATH"] = str(side.bin_dir)
 
-    def run(self, name, args, stdin="", transform=None, expected_code=None, timeout=15, defaults=(), cancel=False):
+    def run(self, name, args, stdin="", transform=None, expected_code=None, timeout=15, defaults=(),
+            cancel=False, python_args=None):
         observed = []
-        for side in self.sides:
+        for side, side_args in zip(self.sides, (args if python_args is None else python_args, args)):
             before = side.files()
-            result = side.run(args, stdin, timeout, defaults, cancel)
+            result = side.run(side_args, stdin, timeout, defaults, cancel)
             after = side.files()
             for key in before.keys() | after.keys():
                 if before.get(key) != after.get(key):
@@ -166,6 +229,10 @@ class Pair:
         py, rs = observed
         if expected_code is not None:
             assert py["code"] == expected_code, (name, py["stderr"], py["code"])
+        policy_path = self.sides[0].path / "policy.json"
+        if args and args[0] == "seleccionar" and "--forzar" not in args:
+            selection_evidence(py, rs, policy_path)
+        recorded_evidence(py, policy_path)
         if transform:
             transform(py, rs)
         self.suite.compare(name, py, rs)

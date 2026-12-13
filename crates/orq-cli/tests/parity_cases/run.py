@@ -9,7 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from harness import HERE, TESTS, Pair, Suite, read_json
 from differences import global_cases, record_cases
 from deadlines import deadline
-from edge_cases import config_edges, default_routes, existing_database, lifecycle, selection_edges, windows_shim
+from edge_cases import (config_edges, configuration_overrides, default_routes, existing_database, lifecycle,
+                        selection_edges, selection_overrides, windows_shim)
 from providers import launch, probes, simulated
 
 
@@ -62,6 +63,8 @@ def standard_cases(suite):
     existing_database(suite)
     lifecycle(suite)
     selection_edges(suite)
+    selection_overrides(suite)
+    configuration_overrides(suite)
     windows_shim(suite)
     probes(suite)
     simulated(suite)

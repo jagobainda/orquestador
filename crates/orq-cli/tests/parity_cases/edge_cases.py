@@ -4,9 +4,10 @@ import shutil
 import sqlite3
 import time
 from contextlib import closing
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from differences import diagnostic, register
+from differences import absent_history_p017, diagnostic, register
 from harness import Pair, TESTS, pretty, read_json
 from providers import assignment, command, expected_command, projected_argv
 
@@ -31,14 +32,116 @@ def selection_edges(suite):
     py, _ = pair.run("P-152-no-choice", args + ["--excluir", "sim/a,sim/b,sim/c"], pretty(task), expected_code=0)
     assert json.loads(py["stdout"])["elegido"] is None
     for label, overrides in (("numeric-id", {"id": 13}), ("decimal", {"complejidad": 2.5}),
-                             ("invalid-fields", {"criticidad": "bad", "categorias": ["missing"]})):
+                             ("invalid-criticality", {"criticidad": "bad"})):
         pair.run("P-133-" + label, args, pretty(dict(task, **overrides)))
+    def invalid_taxonomy(field, detail):
+        def compare(py, rs):
+            assert json.loads(py["stdout"])["elegido"] is not None
+            assert rs["code"] == 2 and rs["stdout"] == ""
+            assert rs["stderr"].startswith(f"error: tarea.{field}: {detail}")
+            py.update(code=2, stdout="", stderr=rs["stderr"])
+        return compare
+    for field, value, detail in (
+        ("categorias", ["missing"], "['missing'] no están en la taxonomía"),
+        ("subcategoria", "missing", "'missing' no pertenece a ['documentacion']"),
+    ):
+        pair.run(f"P-133-invalid-{field}", args, pretty(dict(task, **{field: value})),
+                 transform=invalid_taxonomy(field, detail), expected_code=0)
     pair.run("P-138-198-failure-without-colon", args + ["--fallo", "sim/a"], pretty(task),
              transform=diagnostic("ValueError", "--fallo"), expected_code=1)
     pair.run("P-170-type", ["registrar", "fin-ejecucion", "--datos", "-"], "[]",
              transform=diagnostic("TypeError", "error:"), expected_code=1)
     register(pair, "P-156-validation-order", "tarea",
              dict(task, ejecucion_id="E", criticidad="bad", categorias=["missing"]), expected_code=2)
+
+
+def selection_overrides(suite):
+    pair = Pair(suite, "selection-overrides", "selection")
+    task = {"id": "T", "rol": "implementacion", "complejidad": 2, "criticidad": "media",
+            "categorias": ["implementacion"]}
+    args = ["seleccionar", "--tarea", "-", "--capacidad", "{capacidad}"]
+    now = datetime.now(timezone.utc)
+    for side in pair.sides:
+        (side.path / "capacity.json").write_text(pretty({"presupuestos": {"sim-plan": {
+            "restante_pct": 8, "hora": now.isoformat(),
+            "ventanas": [{"restante_pct": 8, "reset": (now + timedelta(minutes=90)).isoformat()}],
+        }}}), encoding="utf-8")
+    def forced_choice(py, rs):
+        assert "unrecognized arguments" in py["stderr"] and "--forzar" in py["stderr"]
+        selection = json.loads(rs["stdout"])
+        assert rs["code"] == 0 and rs["stderr"] == ""
+        assert selection["elegido"]["modelo"] == "b" and selection["accion"] == "delegar"
+        assert selection["motivo"] == (
+            "forzado por el orquestador: antes del reset; orq no habría elegido ningún modelo")
+        assert any(note.startswith("reserva ignorada:") for note in selection["limitaciones"])
+        py.update(code=0, stdout=rs["stdout"], stderr="")
+    pair.run("P-132-forced-choice", args + ["--forzar", "sim/b", "--motivo", "antes del reset"],
+             pretty(task), transform=forced_choice, expected_code=2)
+    policy_path = pair.sides[1].path / "policy.json"
+    policy = read_json(policy_path)
+    policy["reserva_libre_antes_reset_min"] = 120
+    policy_path.write_text(pretty(policy), encoding="utf-8")
+    def release_reserve(py, rs):
+        original, selected = (json.loads(result["stdout"]) for result in (py, rs))
+        assert original["elegido"] is None
+        assert selected["elegido"]["modelo"] == "a"
+        assert any(note.startswith("reserva liberada: reset en ") for note in selected["limitaciones"])
+        py["stdout"] = rs["stdout"]
+        absent_history_p017(py, rs)
+    pair.run("P-139-reserve-release", args, pretty(task), transform=release_reserve, expected_code=0)
+
+    pair = Pair(suite, "budget-headroom", "selection")
+    for index, (kind, data) in enumerate(read_json(TESTS / "selection" / "historico.json")):
+        register(pair, f"headroom-seed-{index}-{kind}", kind, data, expected_code=0)
+    for side in pair.sides:
+        capacity_path = side.path / "capacity.json"
+        capacity = read_json(capacity_path)
+        capacity["presupuestos"]["sim-plan"]["restante_pct"] = 16
+        capacity_path.write_text(pretty(capacity), encoding="utf-8")
+    def observed_consumption(py, rs):
+        left, right = (json.loads(result["stdout"]) for result in (py, rs))
+        note = "consumo típico 2.5 % ≥ margen 1 % en sim-plan"
+        matches = [candidate for candidate in right["candidatos"] if note in candidate.get("limitaciones", ())]
+        assert len(matches) == 1
+        candidate, = matches
+        same = next(item for item in left["candidatos"] if item["ref"] == candidate["ref"])
+        same["limitaciones"].insert(candidate["limitaciones"].index(note), note)
+        if left["elegido"]["modelo"] == candidate["ref"].split("/", 1)[1]:
+            left["limitaciones"].insert(right["limitaciones"].index(note), note)
+        py["stdout"] = pretty(left) + "\n"
+    pair.run("P-139-typical-consumption", args + ["--detalle"], pretty(dict(task, complejidad=3)),
+             transform=observed_consumption, expected_code=0)
+
+
+def configuration_overrides(suite):
+    pair = Pair(suite, "model-equivalent", "selection")
+    config_path = pair.sides[1].path / "providers.json"
+    config = read_json(config_path)
+    config["proveedores"][0]["modelos"][0]["equivalente_claude"] = "fable"
+    config_path.write_text(pretty(config), encoding="utf-8")
+    def model_equivalent(py, rs):
+        assert "invalid choice" in py["stderr"] and "equivalente" in py["stderr"]
+        assert rs["code"] == 0 and rs["stderr"] == ""
+        py.update(code=0, stderr="", stdout=pretty({
+            "proveedor": "sim", "modelo": "a", "equivalente_claude": "fable"
+        }) + "\n")
+    pair.run("P-184-model-equivalent", ["modelo", "equivalente", "--proveedor", "sim", "--modelo", "a"],
+             transform=model_equivalent, expected_code=2)
+
+    pair = Pair(suite, "disabled-quota")
+    pair.fake_path()
+    for side in pair.sides:
+        config_path = side.path / "providers.json"
+        config = read_json(config_path)
+        next(provider for provider in config["proveedores"] if provider["id"] == "codex")["habilitado"] = False
+        config_path.write_text(pretty(config), encoding="utf-8")
+    def disabled_quota(py, rs):
+        assert json.loads(py["stdout"])["presupuestos"]["codex-suscripcion"]["restante_pct"] == 67.0
+        assert rs["code"] == 2 and rs["stdout"] == ""
+        assert rs["stderr"] == "error: codex está deshabilitado en proveedores.json: no se consulta su cuota\n"
+        py.update(code=2, stdout="", stderr=rs["stderr"])
+    pair.run("P-055-disabled-provider", ["cuota", "--proveedor", "codex"], transform=disabled_quota,
+             expected_code=0)
 
 
 def config_edges(suite):

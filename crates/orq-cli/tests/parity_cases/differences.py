@@ -26,7 +26,9 @@ def global_cases(suite):
     pair.run("P-001-028-help", ["--help"], transform=diagnostic("python scripts/orq.py", "Uso: orq", "stdout"),
              expected_code=0)
     pair.run("P-190-select-help", ["seleccionar", "--help"], transform=diagnostic(
-        "--sin-sandbox-autorizado", "--sin-sandbox-autorizado", "stdout"), expected_code=0)
+        "--sin-sandbox-autorizado", "--forzar", "stdout"), expected_code=0)
+    pair.run("P-155-record-help", ["registrar", "--help"], transform=diagnostic(
+        "--datos", "resultado: exito|parcial|fallo, confianza (0–1)", "stdout"), expected_code=0)
     pair.run("P-003-no-command", [], transform=diagnostic("required", "orden"), expected_code=2)
     pair.run("P-004-invalid-choice", ["comando", "--proveedor", "claude", "--modelo", "opus", "--rol", "jefe",
              "--repo", "{dir}"], transform=diagnostic("invalid choice", "jefe"), expected_code=2)
@@ -63,6 +65,17 @@ def register(pair, name, kind, data, **kwargs):
     return pair.run(name, ["registrar", kind, "--datos", "-"], json.dumps(data), **kwargs)
 
 
+def close_by_task_difference(py, rs):
+    assert json.loads(py["stdout"]) == {"ok": True}
+    assert rs["code"] == 2 and rs["stdout"] == ""
+    assert "no hay ninguna asignación en estado lanzado para la tarea 'T' y el proveedor 'sim'" in rs["stderr"]
+    db = json.loads(py.pop("file:history.sqlite3"))
+    state_column = next(column[0] for column in db["asignaciones/columns"] if column[1] == "estado")
+    assert db["asignaciones/rows"][0][state_column] == "terminado"
+    assert "file:history.sqlite3" not in rs
+    py.update(code=2, stdout="", stderr=rs["stderr"])
+
+
 def record_cases(suite):
     pair = Pair(suite, "records", "selection")
     task = {"ejecucion_id": "E1", "id": "T", "rol": "implementacion", "complejidad": 2,
@@ -96,6 +109,11 @@ def record_cases(suite):
         py[key] = pretty(snapshot)
     register(pair, "P-162-197-omitted", "cierre", {"asignacion_id": 1, "estado": "fallido",
              "fin": "2099-01-02T00:00:00+00:00"}, transform=patch_close_p197, expected_code=0)
+    register(pair, "P-161-close-by-task", "cierre",
+             {"tarea_id": "T", "proveedor": "sim", "estado": "terminado"},
+             python_args=["registrar", "cierre", "--datos", '{"asignacion_id": 1, "estado": "terminado"}'],
+             expected_code=0,
+             transform=close_by_task_difference)
     register(pair, "P-197-explicit-null", "cierre", {**dict.fromkeys(closure), "asignacion_id": 1,
              "estado": "fallido", "fin": "2099-01-03T00:00:00+00:00", "causa_fallo": "infraestructura"},
              expected_code=0)
@@ -107,7 +125,9 @@ def record_cases(suite):
             "contradicciones": 0, "fuentes": [], "fallos_operativos": 1}]) + "\n"
     pair.run("P-191-operational", ["stats", "--json"], transform=operational_only_p191, expected_code=0)
     register(pair, "P-191-mixed-assignment", "asignacion", assignment, expected_code=0)
-    register(pair, "P-191-mixed-close", "cierre", {"asignacion_id": 2, "estado": "terminado"}, expected_code=0)
+    register(pair, "P-191-mixed-close", "cierre", {"tarea_id": "T", "proveedor": "sim", "estado": "terminado"},
+             python_args=["registrar", "cierre", "--datos", '{"asignacion_id": 2, "estado": "terminado"}'],
+             expected_code=0)
     register(pair, "P-191-mixed-score", "evaluacion", {"asignacion_id": 2, "fuente": "usuario", "confianza": 1,
              "resultado": "exito", "fecha": "2099-01-01T00:00:00+00:00"}, expected_code=0)
     for side in pair.sides:

@@ -80,6 +80,7 @@ def main(name, args):
         if "-o" in args:
             Path(args[args.index("-o") + 1]).write_bytes(brief.encode())
         emit({"type": "thread.started", "thread_id": "22222222-2222-4222-8222-222222222222"})
+        emit({"type": "item.completed", "item": {"id": "item_0", "type": "agent_message", "text": brief}})
         return 7 if "FALLO" in brief else 0
     elif name == "kimi" and args[0] == "-p":
         assert sys.stdin.buffer.read() == b""

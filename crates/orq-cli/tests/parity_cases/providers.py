@@ -14,6 +14,7 @@ ARGV_ROWS = {"claude": "P-094", "codex": "P-095-194", "kimi": "P-096-020", "anti
 MODELS = {"claude": "opus", "codex": "gpt-6.1-sol", "kimi": "kimi-code/k3.1-pro",
           "antigravity": "gemini-4-neon", "sim": "a"}
 SESSION = "22222222-2222-4222-8222-222222222222"
+REPORT_ORIGIN = "último mensaje del trabajador"
 
 
 def command(provider, action="comando"):
@@ -25,8 +26,9 @@ def projected_argv(suite, provider, argv):
     if provider == "codex":
         assert argv[1] == "exec"
         argv.insert(2, "--json")
-        if argv[-3:] == ["-o", None, "-"]:
-            del argv[-3:-1]
+        if "-o" in argv:
+            output = argv.index("-o")
+            del argv[output:output + 2]
     elif provider == "claude":
         k = argv.index("--output-format") + 1
         assert argv[k] == "json"
@@ -117,10 +119,10 @@ def simulated(suite):
     pair.run("P-098-guard", args, expected_code=2)
 
 
-def simulated_report_newline_p098(py):
-    report = py["file:out.md"]
+def text_mode_report(obj):
+    report = obj["file:out.md"]
     assert "\n" not in report.replace("\r\n", "")
-    py["file:out.md"] = report.replace("\r\n", "\n")
+    obj["file:out.md"] = report.replace("\r\n", "\n")
 
 
 def assignment(pair):
@@ -196,15 +198,23 @@ def launch(suite, provider, variant="success"):
                 projected_argv(suite, provider, doc["argv"])
                 if provider in ("codex", "claude") and variant not in ("timeout", "cancel"):
                     tail = {key: doc.pop(key) for key in ("asignacion_id",) if key in doc}
+                    if provider == "codex":
+                        tail = {"salida_origen": REPORT_ORIGIN, **tail}
                     doc.update(metadatos={"sesion": SESSION}, **tail)
+                if provider == "antigravity":
+                    items = list(doc.items())
+                    items.insert(list(doc).index("causa_fallo") + 1, ("detalle_error", doc["metadatos"]["error"]))
+                    doc = dict(items)
                 if provider == "sim":
-                    simulated_report_newline_p098(obj)
+                    text_mode_report(obj)
+            if obj is rs and provider == "codex" and "file:out.md" in obj:
+                text_mode_report(obj)
             if obj is rs and provider in ("kimi", "antigravity"):
                 flag = "--agent-file" if provider == "kimi" else "--settings"
                 resource = Path(doc["argv"][doc["argv"].index(flag) + 1])
                 key = "file:" + resource.relative_to("{dir}").as_posix()
                 expected = suite.script.parents[1] / "plantillas" / resource.name
-                py[key] = expected.read_bytes().decode("utf-8")
+                py[key] = expected.read_bytes().decode("utf-8").replace("\r\n", "\n")
             obj["stdout"] = pretty(doc) + "\n"
             obj["file:meta.json"] = pretty(doc).replace("\n", os.linesep)
     pair.run(f"P-105-128-{provider}-{variant}", args, transform=compare, cancel=variant == "cancel",
