@@ -1,5 +1,5 @@
 import { describe, expect, test } from "claude-code/testing";
-import { launchArgv, parsePrompt, rowLabel } from "../hooks/launch";
+import { launchArgv, parsePrompt, readMeta, rowLabel } from "../hooks/launch";
 import type { Launch } from "../hooks/launch";
 
 const BASE = {
@@ -193,5 +193,56 @@ describe("rowLabel", () => {
     expect(rowLabel("kimi", { ...BASE, rol: "revision" })).toBe(
       "kimi · gpt-5.5",
     );
+  });
+});
+
+describe("readMeta", () => {
+  test("normalizes whitespace and controls in every displayed text field", () => {
+    const text =
+      "\tuno\x00\x1fdos\x7f\x80\x9ftres\u200e\u200fcuatro\u202a\u202b\u202c\u202d\u202ecinco\u2066\u2067\u2068\u2069seis\u2003\r\n";
+    const clean = "uno dos tres cuatro cinco seis";
+    expect(
+      readMeta(
+        JSON.stringify({
+          estado: text,
+          causa_fallo: text,
+          aviso: text,
+          detalle_error: text,
+          reset_cuota: text,
+          codigo_salida: 0,
+          timeout_s: 1800,
+        }),
+      ),
+    ).toEqual({
+      state: clean,
+      cause: clean,
+      warning: clean,
+      detail: clean,
+      reset: clean,
+      workerCode: 0,
+      timeout: 1800,
+    });
+  });
+
+  test("cuts after 300 Unicode characters and appends an ellipsis", () => {
+    const boundary = "á".repeat(299) + "🔎";
+    expect(
+      readMeta(
+        JSON.stringify({ detalle_error: boundary + " fuera", aviso: boundary }),
+      ),
+    ).toEqual({ detail: boundary + "…", warning: boundary });
+  });
+
+  test("ignores typed mismatches and invalid JSON", () => {
+    expect(
+      readMeta(
+        '{"estado":null,"causa_fallo":0,"aviso":[],"detalle_error":{},"reset_cuota":true,"codigo_salida":"0","timeout_s":"1800"}',
+      ),
+    ).toEqual({});
+    expect(readMeta("[{}]")).toEqual({});
+    expect(
+      readMeta('{"estado":" \\r\\n","causa_fallo":"","detalle_error":"\\u200e"}'),
+    ).toEqual({});
+    expect(readMeta('{"estado":')).toEqual({});
   });
 });

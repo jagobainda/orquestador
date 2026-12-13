@@ -22,14 +22,22 @@ export type Header = {
 
 export type Launch = { header: Header; stdinBrief?: string };
 
-export type Outcome = {
-  report: string;
+type LaunchMeta = {
   state?: string;
+  cause?: string;
+  warning?: string;
+  detail?: string;
+  reset?: string;
+  workerCode?: number;
+  timeout?: number;
+};
+
+export type Outcome = LaunchMeta & {
+  report: string;
   diagnostics: string[];
   code: number | null;
   failure?: string;
   seconds: number;
-  timeout?: number;
   meta: string;
 };
 
@@ -39,11 +47,11 @@ type Rule = {
   expected: string;
 };
 
+const CONTROLS =
+  /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
 const hasControl = (value: unknown) =>
-  typeof value === "string" &&
-  /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(
-    value,
-  );
+  typeof value === "string" && value.search(CONTROLS) !== -1;
 
 const isText = (value: unknown): value is string =>
   typeof value === "string" && value.trim() !== "";
@@ -178,24 +186,47 @@ export const rowLabel = (provider: string, header: Header) =>
     .filter((part) => part !== undefined)
     .join(" · ");
 
-export function readMeta(stdout: string): {
-  state?: string;
-  timeout?: number;
-} {
-  try {
-    const meta: unknown = JSON.parse(stdout);
-    if (typeof meta !== "object" || meta === null) return {};
-    const { estado, timeout_s } = meta as {
-      estado?: unknown;
-      timeout_s?: unknown;
-    };
-    return {
-      state: typeof estado === "string" ? estado : undefined,
-      timeout: typeof timeout_s === "number" ? timeout_s : undefined,
-    };
-  } catch {
-    return {};
-  }
+export function readEquivalent(stdout: string) {
+  const model = parseFields(stdout)?.equivalente_claude;
+  if (
+    model === "fable" ||
+    model === "opus" ||
+    model === "sonnet" ||
+    model === "haiku"
+  )
+    return model;
+  return undefined;
+}
+
+function metaText(value: unknown) {
+  if (typeof value !== "string") return undefined;
+  const line = value
+    .replace(CONTROLS, " ")
+    .split(/\p{White_Space}+/u)
+    .filter(Boolean)
+    .join(" ");
+  if (line === "") return undefined;
+  const characters = Array.from(line);
+  return characters.length <= 300
+    ? line
+    : characters.slice(0, 300).join("") + "…";
+}
+
+const metaNumber = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) ? value : undefined;
+
+export function readMeta(stdout: string): LaunchMeta {
+  const meta = parseFields(stdout);
+  if (meta === undefined) return {};
+  return {
+    state: metaText(meta.estado),
+    cause: metaText(meta.causa_fallo),
+    warning: metaText(meta.aviso),
+    detail: metaText(meta.detalle_error),
+    reset: metaText(meta.reset_cuota),
+    workerCode: metaNumber(meta.codigo_salida),
+    timeout: metaNumber(meta.timeout_s),
+  };
 }
 
 export function finalText(outcome: Outcome) {
@@ -205,9 +236,17 @@ export function finalText(outcome: Outcome) {
       : `no arrancó: ${outcome.failure.replace(/\s+/g, " ").trim()}`;
   const diagnostics =
     outcome.state === undefined ? outcome.diagnostics.join("\n") : "";
+  const cause = outcome.cause === undefined ? "" : ` · causa ${outcome.cause}`;
+  const warning =
+    outcome.warning === undefined ? "" : ` · aviso ${outcome.warning}`;
+  const reset = outcome.reset === undefined ? "" : ` · reset ${outcome.reset}`;
   const limit = outcome.timeout === undefined ? "" : ` de ${outcome.timeout} s`;
-  const summary = `orq lanzar: ${state ?? "sin estado"} (código ${outcome.code ?? "-"}, ${outcome.seconds} s${limit}, meta ${outcome.meta})`;
-  return [outcome.report.trim(), diagnostics, summary]
+  const summary = `orq lanzar: ${state ?? "sin estado"}${cause}${warning}${reset} (orq ${outcome.code ?? "-"}, trabajador ${outcome.workerCode ?? "-"}, ${outcome.seconds} s${limit}, meta ${outcome.meta})`;
+  const status =
+    outcome.detail === undefined
+      ? summary
+      : `detalle: ${outcome.detail}\n${summary}`;
+  return [outcome.report.trim(), diagnostics, status]
     .filter((part) => part !== "")
     .join("\n\n");
 }

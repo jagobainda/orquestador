@@ -2,6 +2,7 @@ import { expect, test } from "claude-code/testing";
 import type { Engine } from "claude-code/testing";
 import type {
   AgentInfo,
+  AgentReportInput,
   Chunk,
   On,
   ProcessSpawnChunk,
@@ -17,11 +18,15 @@ type FakeOrq = {
 type World = {
   type: string;
   prompt: string;
+  description?: string;
+  startTime?: number;
   orq?: FakeOrq;
+  run?: { stdout?: string; code?: number; cannotStart?: true };
   report?: string;
 };
 
 const AGENT_ID = "a1";
+const CORE = { plugin: "engine", tier: "core" } as const;
 
 const HEADER = {
   modelo: "gpt-5.5",
@@ -33,15 +38,19 @@ const HEADER = {
   briefs: ["C:\\Temp\\briefs\\comun.md"],
 };
 
-const agent = (type: string): AgentInfo => ({
+const agent = (
+  type: string,
+  description = "[P1] pista",
+  startTime = 250,
+): AgentInfo => ({
   id: AGENT_ID,
-  description: "[P1] pista",
+  description,
   type,
   status: "running",
   kind: "local_agent",
   taskStatus: "running",
   label: "[P1] pista",
-  startTime: 0,
+  startTime,
   cwd: "C:\\Repos\\mi repo",
   tokenCount: 0,
   tokenSamples: [],
@@ -54,7 +63,14 @@ function fakeEngine(on: On, world: World) {
   const closed: string[] = [];
   const reads: string[] = [];
   const times = [1_000, 13_400];
-  on("agent.list", () => ({ value: [agent(world.type)] }));
+  on("agent.list", () => ({
+    value: [agent(world.type, world.description, world.startTime)],
+  }));
+  on("agent.spawn", (_, e) => ({
+    agentId: AGENT_ID,
+    model: e.model ?? "haiku",
+  }));
+  on("agent.report", (_, e) => ({ text: e.text, review: "none" }));
   on("session.messages", () => ({
     value: [
       { role: "user", text: "mensaje anterior", toolUses: [] },
@@ -71,10 +87,11 @@ function fakeEngine(on: On, world: World) {
   });
   on("process.run", (_, e) => {
     ran.push({ argv: e.argv, cwd: e.init?.cwd });
+    if (world.run?.cannotStart) return { deny: "no se encuentra el programa" };
     return {
       value: {
-        exitCode: 0,
-        stdout: '{"solicitado":true}',
+        exitCode: world.run?.code ?? 0,
+        stdout: world.run?.stdout ?? '{"solicitado":true}',
         stderr: "",
         isStdoutTruncated: false,
         isStderrTruncated: false,
@@ -126,6 +143,206 @@ async function step($: Engine, agentId?: string) {
 const texts = (chunks: Chunk<"turn.step">[], kind: "text" | "thinking") =>
   chunks.flatMap((chunk) => (chunk.kind === kind ? [chunk.text] : []));
 
+const spawnAgent = ($: Engine, { type, prompt }: World, model = "haiku") =>
+  $.agent.spawn({
+    tool_use_id: "agent-call",
+    prompt,
+    description: "[P1] pista",
+    subagentType: type,
+    provider: CORE,
+    model,
+    parentModel: "opus",
+    background: false,
+    fork: false,
+  });
+
+const reportAgent = (
+  $: Engine,
+  subagentType: string,
+  status: AgentReportInput["status"],
+  parentAgentId?: string,
+) =>
+  $.agent.report({
+    agentId: AGENT_ID,
+    parentAgentId,
+    subagentType,
+    provider: CORE,
+    status,
+    text: "# Informe nativo\n\nResultado.",
+  });
+
+for (const model of ["fable", "opus", "sonnet", "haiku"]) {
+  test(
+    `a worker spawns with the ${model} equivalent returned by orq`,
+    { options: { orqPath: "C:\\Program Files\\Orq\\orq.exe" } },
+    async ($, on) => {
+      const world = {
+        type: "orquestador:codex",
+        prompt: `${JSON.stringify({ ...HEADER, modelo: "--modelo-raro" })}\n## Pista`,
+        run: { stdout: JSON.stringify({ equivalente_claude: model }) },
+      };
+      const { ran } = fakeEngine(on, world);
+
+      expect(await spawnAgent($, world)).toEqual({ agentId: AGENT_ID, model });
+      expect(ran.map(({ argv }) => argv)).toEqual([
+        [
+          "C:\\Program Files\\Orq\\orq.exe",
+          "modelo",
+          "equivalente",
+          "--proveedor=codex",
+          "--modelo=--modelo-raro",
+        ],
+      ]);
+    },
+  );
+}
+
+for (const { name, run } of [
+  { name: "a null equivalent", run: { stdout: '{"equivalente_claude":null}' } },
+  {
+    name: "an unknown equivalent",
+    run: { stdout: '{"equivalente_claude":"inherit"}' },
+  },
+  { name: "broken JSON", run: { stdout: '{"equivalente_claude":' } },
+  {
+    name: "a nonzero exit",
+    run: { code: 2, stdout: '{"equivalente_claude":"opus"}' },
+  },
+  { name: "a start failure", run: { cannotStart: true } as const },
+]) {
+  test(`a worker keeps its model after ${name}`, async ($, on) => {
+    const world = {
+      type: "orquestador:kimi",
+      prompt: JSON.stringify(HEADER),
+      run,
+    };
+    const { ran } = fakeEngine(on, world);
+
+    expect(await spawnAgent($, world, "sonnet")).toEqual({
+      agentId: AGENT_ID,
+      model: "sonnet",
+    });
+    expect(ran).toHaveLength(1);
+  });
+}
+
+for (const { name, type, prompt } of [
+  {
+    name: "an invalid header",
+    type: "orquestador:antigravity",
+    prompt: '{"modelo":"x"}',
+  },
+  { name: "a native type", type: "Explore", prompt: JSON.stringify(HEADER) },
+]) {
+  test(`a spawn with ${name} skips the model lookup`, async ($, on) => {
+    const world = { type, prompt };
+    const { ran } = fakeEngine(on, world);
+
+    expect(await spawnAgent($, world, "sonnet")).toEqual({
+      agentId: AGENT_ID,
+      model: "sonnet",
+    });
+    expect(ran).toEqual([]);
+  });
+}
+
+for (const [status, state] of [
+  ["completed", "terminado"],
+  ["failed", "fallido"],
+  ["stopped", "cancelado"],
+] as const) {
+  test(
+    `a ${status} native agent closes its assignment and keeps its report`,
+    { options: { orqPath: "C:\\Program Files\\Orq\\orq.exe" } },
+    async ($, on) => {
+      const type = "general-purpose";
+      const { ran } = fakeEngine(on, { type, prompt: "" });
+
+      expect(await reportAgent($, type, status)).toEqual({
+        text: "# Informe nativo\n\nResultado.",
+        review: "none",
+      });
+      expect(ran).toEqual([
+        {
+          argv: [
+            "C:\\Program Files\\Orq\\orq.exe",
+            "registrar",
+            "cierre",
+            `--datos={"tarea_id":"P1","proveedor":"claude","estado":"${state}","duracion_s":0.8}`,
+          ],
+          cwd: HEADER.repo,
+        },
+      ]);
+    },
+  );
+}
+
+test("native reports with an absent or malformed task prefix skip closing", async ($, on) => {
+  const world = { type: "Explore", description: "", prompt: "" };
+  const { ran } = fakeEngine(on, world);
+  for (const description of [
+    "pista [P1]",
+    "[P1]",
+    "[] pista",
+    "[P 1] pista",
+    "[P\u00851] pista",
+    "[P]1] pista",
+    `[${"a".repeat(81)}] pista`,
+  ]) {
+    world.description = description;
+    expect(await reportAgent($, world.type, "completed")).toEqual({
+      text: "# Informe nativo\n\nResultado.",
+      review: "none",
+    });
+  }
+  expect(ran).toEqual([]);
+});
+
+test("a nested native agent report skips closing its parent's assignment", async ($, on) => {
+  const type = "Explore";
+  const { ran } = fakeEngine(on, { type, prompt: "" });
+
+  expect(await reportAgent($, type, "completed", "padre")).toEqual({
+    text: "# Informe nativo\n\nResultado.",
+    review: "none",
+  });
+  expect(ran).toEqual([]);
+});
+
+test("a native close never records a negative duration", async ($, on) => {
+  const type = "general-purpose";
+  const { ran } = fakeEngine(on, { type, prompt: "", startTime: 5_000 });
+
+  await reportAgent($, type, "completed");
+  expect(ran.map(({ argv }) => argv.at(-1))).toEqual([
+    '--datos={"tarea_id":"P1","proveedor":"claude","estado":"terminado","duracion_s":0}',
+  ]);
+});
+
+test("a provider worker report skips native closing", async ($, on) => {
+  const type = "orquestador:codex";
+  const { ran } = fakeEngine(on, { type, prompt: "" });
+
+  expect(await reportAgent($, type, "completed")).toEqual({
+    text: "# Informe nativo\n\nResultado.",
+    review: "none",
+  });
+  expect(ran).toEqual([]);
+});
+
+for (const run of [{ code: 2 }, { cannotStart: true } as const]) {
+  test(`a native report survives ${"code" in run ? "a failed close" : "a close that cannot start"}`, async ($, on) => {
+    const type = "Explore";
+    const { ran } = fakeEngine(on, { type, prompt: "", run });
+
+    expect(await reportAgent($, type, "failed")).toEqual({
+      text: "# Informe nativo\n\nResultado.",
+      review: "none",
+    });
+    expect(ran).toHaveLength(1);
+  });
+}
+
 const FINISHED: FakeOrq = {
   pieces: [
     { stream: "stderr", text: "codex: leyendo el repo\n" },
@@ -171,7 +388,7 @@ test("a codex worker runs orq lanzar with the brief on stdin and answers with it
     "codex: Edit src/a.ts\n",
   ]);
   const answer =
-    "# Informe P1\n\nhecho\n\norq lanzar: terminado (código 0, 12 s de 1800 s, meta C:\\Temp\\run 1\\meta.json)";
+    "# Informe P1\n\nhecho\n\norq lanzar: terminado (orq 0, trabajador 0, 12 s de 1800 s, meta C:\\Temp\\run 1\\meta.json)";
   expect(texts(chunks, "text")).toEqual([answer]);
   expect(chunks.some((chunk) => chunk.kind === "tool")).toBe(false);
   expect(chunks.at(-1)).toEqual({
@@ -211,14 +428,24 @@ test(
   },
 );
 
-test("a failed worker with a meta can return its partial report", async ($, on) => {
+test("a quota failure reports the partial report, detail, reset and both exit codes", async ($, on) => {
   fakeEngine(on, {
     type: "orquestador:antigravity",
     prompt: JSON.stringify(HEADER),
     orq: {
       pieces: [
         { stream: "stderr", text: "aviso: trabajador interrumpido\n" },
-        { stream: "stdout", text: '{"estado":"fallido","timeout_s":null}' },
+        {
+          stream: "stdout",
+          text: JSON.stringify({
+            estado: "fallido",
+            causa_fallo: "cuota",
+            detalle_error: "Cuota\r\n\u202e agotada",
+            reset_cuota: "2026-12-13T20:00:00+00:00",
+            codigo_salida: 0,
+            timeout_s: null,
+          }),
+        },
       ],
       code: 1,
     },
@@ -228,18 +455,39 @@ test("a failed worker with a meta can return its partial report", async ($, on) 
   const { result } = await step($, AGENT_ID);
 
   expect(result.answer).toBe(
-    "Informe parcial.\n\norq lanzar: fallido (código 1, 12 s, meta C:\\Temp\\run 1\\meta.json)",
+    "Informe parcial.\n\ndetalle: Cuota agotada\norq lanzar: fallido · causa cuota · reset 2026-12-13T20:00:00+00:00 (orq 1, trabajador 0, 12 s, meta C:\\Temp\\run 1\\meta.json)",
   );
 });
 
-for (const { name, meta } of [
+test("a delivered report keeps its quota warning", async ($, on) => {
+  fakeEngine(on, {
+    type: "orquestador:antigravity",
+    prompt: JSON.stringify(HEADER),
+    orq: {
+      pieces: [
+        { stream: "stdout", text: '{"estado":"terminado","aviso":"cuota"}' },
+      ],
+    },
+    report: "Informe completo.",
+  });
+
+  const { result } = await step($, AGENT_ID);
+
+  expect(result.answer).toBe(
+    "Informe completo.\n\norq lanzar: terminado · aviso cuota (orq 0, trabajador -, 12 s, meta C:\\Temp\\run 1\\meta.json)",
+  );
+});
+
+for (const { name, meta, workerCode } of [
   {
     name: "without timeout_s",
     meta: '{"estado":"terminado","codigo_salida":0}',
+    workerCode: 0,
   },
   {
     name: "with a text timeout_s",
     meta: '{"estado":"terminado","timeout_s":"1800"}',
+    workerCode: "-",
   },
 ]) {
   test(`a valid meta ${name} keeps the fallback status line`, async ($, on) => {
@@ -253,7 +501,7 @@ for (const { name, meta } of [
     const { result } = await step($, AGENT_ID);
 
     expect(result.answer).toBe(
-      "Informe.\n\norq lanzar: terminado (código 0, 12 s, meta C:\\Temp\\run 1\\meta.json)",
+      `Informe.\n\norq lanzar: terminado (orq 0, trabajador ${workerCode}, 12 s, meta C:\\Temp\\run 1\\meta.json)`,
     );
   });
 }
@@ -264,6 +512,7 @@ test("exit code 2 returns diagnostics without reading an existing report", async
     prompt: JSON.stringify(HEADER),
     orq: {
       pieces: [
+        { stream: "stdout", text: '{"estado":"terminado","codigo_salida":0}' },
         {
           stream: "stderr",
           text: "error: unexpected argument '--progreso' found\n",
@@ -278,7 +527,7 @@ test("exit code 2 returns diagnostics without reading an existing report", async
 
   expect(reads).toEqual([]);
   expect(result.answer).toBe(
-    "error: unexpected argument '--progreso' found\n\norq lanzar: sin estado (código 2, 12 s, meta C:\\Temp\\run 1\\meta.json)",
+    "error: unexpected argument '--progreso' found\n\norq lanzar: sin estado (orq 2, trabajador -, 12 s, meta C:\\Temp\\run 1\\meta.json)",
   );
 });
 
@@ -317,8 +566,25 @@ test("a failure without meta streams progress and keeps only the last twenty dia
       "aviso: informe incompleto",
       "error: fallo",
       "",
-      "orq lanzar: sin estado (código 1, 12 s, meta C:\\Temp\\run 1\\meta.json)",
+      "orq lanzar: sin estado (orq 1, trabajador -, 12 s, meta C:\\Temp\\run 1\\meta.json)",
     ].join("\n"),
+  );
+});
+
+test("a prelaunch I/O failure without meta reports the inaccessible Windows path", async ($, on) => {
+  const diagnostic = `error: no se pudo acceder a ${HEADER.meta}: Acceso denegado.`;
+  const { reads } = fakeEngine(on, {
+    type: "orquestador:codex",
+    prompt: JSON.stringify(HEADER),
+    orq: { code: 1, pieces: [{ stream: "stderr", text: diagnostic + "\n" }] },
+    report: "Informe anterior.",
+  });
+
+  const { result } = await step($, AGENT_ID);
+
+  expect(reads).toEqual([]);
+  expect(result.answer).toBe(
+    `${diagnostic}\n\norq lanzar: sin estado (orq 1, trabajador -, 12 s, meta ${HEADER.meta})`,
   );
 });
 
@@ -334,7 +600,7 @@ test("orq that cannot start answers with the reason without reading a report", a
 
   expect(reads).toEqual([]);
   expect(result.answer).toEndWith(
-    "no se encuentra el programa (código -, 12 s, meta C:\\Temp\\run 1\\meta.json)",
+    "no se encuentra el programa (orq -, trabajador -, 12 s, meta C:\\Temp\\run 1\\meta.json)",
   );
   expect(result.answer).toStartWith("orq lanzar: no arrancó: ");
 });
