@@ -2,11 +2,13 @@
 
 Usa mecanismos expuestos por la versión instalada. La consulta puede ser una herramienta del entorno, un comando integrado o un cliente del protocolo oficial; no extraigas credenciales ni inventes endpoints privados. Esta referencia describe integración, no incluye un monitor residente ya instalado.
 
-`orq cuota --proveedor <id> --capacidad <scratch>/capacidad.json` ejecuta la ruta automática verificada del proveedor (Claude `/usage`, Codex app-server, API local de `kimi web`, Antigravity `agy -p /usage --output-format json`) y asigna cada medidor a los presupuestos de `proveedores.json`; los medidores sin presupuesto aparecen como aviso. Para lecturas manuales: `orq cuota --presupuesto <id> --restante <pct> --fuente "<panel>" [--hora <ISO>]`. Sin `--config`, cada lectura explícita actualiza también la última cuota que muestra el panel de proveedores de Orquestador Desktop; no sustituye a `capacidad.json` de la ejecución.
+`orq cuota --proveedor <id> --capacidad <scratch>/capacidad.json` ejecuta la ruta automática verificada del proveedor (Claude `/usage`, Codex app-server, API local de `kimi web`, Antigravity `agy -p /usage --output-format json`) y asigna cada medidor a los presupuestos de `proveedores.json`; los medidores sin presupuesto aparecen como aviso. Un proveedor deshabilitado no se consulta: sale con código 2 y lo dice. Para lecturas manuales: `orq cuota --presupuesto <id> --restante <pct> --fuente "<panel>" [--hora <ISO>]`. Sin `--config`, cada lectura explícita actualiza también la última cuota que muestra el panel de proveedores de Orquestador Desktop; no sustituye a `capacidad.json` de la ejecución.
 
 ## Reservas configurables
 
 Cada presupuesto define `reserva_cierre_pct` y `umbral_presion_pct` (valores iniciales: Claude 15 y 30, Codex 10 y 30, Kimi 10 y 30, Antigravity 10 y 30). El presupuesto que consume la sesión principal aplica además `reserva_orquestador_pct` de `politica.json` (15), tomando el mayor de ambos: la reserva protege a quien coordina, sea Claude, Codex, Kimi, Antigravity u otro. Son heurísticas de la skill, no límites del proveedor. Una lectura más antigua que `cuota_caducidad_min` (30 min) cuenta como desconocida.
+
+La cuota que queda bajo la reserva se pierde si la ventana se reinicia antes de usarla. Con `reserva_libre_antes_reset_min` en `politica.json` (120 en los valores iniciales), un presupuesto de proveedor en reserva que conserva cuota y cuyas ventanas en reserva se reinician todas dentro de ese plazo cuenta como presión: admite una sola tarea en vuelo y `limitaciones` dice `reserva liberada: reset en N min`. Necesita las ventanas con su `reset` que `orq cuota` deja en `capacidad.json`. La reserva del orquestador (`reserva_orquestador_pct`) nunca se libera. Para otra excepción, usa `--forzar` con motivo ([seleccion.md](seleccion.md#elección-del-orquestador)).
 
 ## Qué registrar
 

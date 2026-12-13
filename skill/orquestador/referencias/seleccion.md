@@ -41,7 +41,7 @@ Se informa: tareas, peso efectivo `n_eff`, media, cota inferior unilateral al 95
 
 ## Etapas
 
-1. **Filtros duros.** Modelo no baneado por el usuario en `historico.sqlite3` (`autorizaciones_modelos`); no descartado con `--excluir` (repetible o separado por comas) para esta tarea; no prohibido por `modelos_prohibidos` (decisión del usuario: nunca highspeed ni versiones antiguas); proveedor y modelo habilitados; adaptador verificado; integración usable desde el orquestador (`solo_desde`); rol admitido; escritura para implementar o integrar; `escritura_comandos` si es `integracion`, `requiere_build` o `requiere_escritura_comandos`; `red` si `requiere_red`; solo lectura `forzada` o `parcial` para revisar o explorar; esfuerzo resoluble sin rebaja; modelo no marcado `no_disponible`; cuota no agotada ni en reserva; perfil de presupuesto (`perfil: "breve"` solo acepta tareas `duracion: "corta"`, `revision`/`exploracion` o `implementacion` de complejidad ≤ 2, nunca `duracion: "larga"` ni pistas largas); concurrencia de presupuesto (`max_en_vuelo`, 1 para `breve`) y de proveedor libre. Con cuota en presión o desconocida, una sola tarea en vuelo en ese proveedor.
+1. **Filtros duros.** Modelo no baneado por el usuario en `historico.sqlite3` (`autorizaciones_modelos`); no descartado con `--excluir` (repetible o separado por comas) para esta tarea; no prohibido por `modelos_prohibidos` (decisión del usuario: nunca highspeed ni versiones antiguas); proveedor y modelo habilitados; adaptador verificado; integración usable desde el orquestador (`solo_desde`); rol admitido; escritura para implementar o integrar; `escritura_comandos` si es `integracion`, `requiere_build` o `requiere_escritura_comandos`; `red` si `requiere_red`; solo lectura `forzada` o `parcial` para revisar o explorar; esfuerzo resoluble sin rebaja; modelo no marcado `no_disponible`; cuota no agotada ni en reserva, salvo la [reserva liberada antes del reset](cuotas.md#reservas-configurables); perfil de presupuesto (`perfil: "breve"` solo acepta tareas `duracion: "corta"`, `revision`/`exploracion` o `implementacion` de complejidad ≤ 2, nunca `duracion: "larga"` ni pistas largas); concurrencia de presupuesto (`max_en_vuelo`, 1 para `breve`) y de proveedor libre. Con cuota en presión o desconocida, una sola tarea en vuelo en ese proveedor.
 2. **Clases de calidad** con `min_muestras` y `calidad_minima` de la criticidad:
    - 0, *demostrada*: `n_eff ≥ min_muestras` y `lcb ≥ calidad_minima`.
    - 2, *demostrada insuficiente*: `n_eff ≥ min_muestras` y media < `calidad_minima`. Se excluye aunque tenga mucha cuota.
@@ -50,6 +50,12 @@ Se informa: tareas, peso efectivo `n_eff`, media, cota inferior unilateral al 95
 4. **Desempate entre equivalentes**, en orden: independencia respecto a `--autores` (en revisión, preferir otro modelo y otro proveedor); estado de cuota (`normal` > `presión` > `desconocido`); garantía de solo lectura en revisión; fiabilidad si difiere más que el margen; etiqueta de confianza; consumo observado en el mismo presupuesto; gama más eficiente (estimación, no medida); holgura sobre la reserva; duración observada; orden de configuración.
 
 Una lectura de cuota abundante no puede rescatar a un modelo excluido en las etapas 1-2 ni a uno no equivalente en la 3.
+
+Las categorías y la subcategoría se comprueban contra la taxonomía de `politica.json` con o sin `--registrar`: una categoría desconocida sale con código 2. El motivo de la clase 1 muestra la magnitud que decide, el peso efectivo frente al mínimo: `sin evidencia suficiente (peso efectivo 3.2 < mínimo 5 para criticidad media; 28 tareas)`, o `evidencia no concluyente (cota inferior … < calidad mínima …)` cuando el peso basta pero la cota inferior no.
+
+### Elección del orquestador
+
+Cuando decidas lanzar otro modelo que el elegido por `orq` (cuota en presión con un equivalente en otro presupuesto, cuota que se pierde con el reset, una petición del usuario), no registres la asignación sin rastro: ejecuta `orq seleccionar ... --forzar <proveedor>/<modelo> --motivo "<por qué>" --registrar` y pasa su `seleccion_id` a `registrar asignacion`. Los filtros duros se mantienen (un modelo baneado, prohibido, deshabilitado o sin la escritura que el rol exige sale con código 2); la evidencia, la reserva y la concurrencia se ignoran, y las que habrían descartado el modelo quedan en `limitaciones`. El motivo es una sola línea sin secretos; si no lo es, `orq` lo rechaza con código 2 sin registrar nada. El motivo registrado dice qué habría elegido `orq`, para que el histórico distinga ambas decisiones.
 
 ### Primera prueba de un modelo y baneos
 
@@ -85,7 +91,7 @@ Comparar dos agentes sobre la misma tarea es una decisión explícita del orques
 | --- | --- | --- |
 | `infraestructura` (CLI caído, red, proceso colgado, Chrome huérfano) | No | Corregir entorno y reintentar el mismo modelo |
 | `permisos` (herramienta denegada, sandbox) | No | Corregir el entorno o usar una integración compatible con el rol |
-| `cuota` (rechazo o aviso de límite) | No | Otro presupuesto o esperar reset |
+| `cuota` (rechazo o aviso de límite) | No | Otro presupuesto o esperar reset (`reset_cuota` en `meta.json`) |
 | `integracion` (piezas incompatibles por contrato) | No | Revisar contratos y briefs |
 | `comprension` (malinterpretó el encargo) | Sí | Una vez más al mismo trabajador con contexto adicional |
 | `implementacion` (errores corregibles) | Sí | Una corrección acotada al mismo trabajador |
@@ -95,4 +101,4 @@ Tras `max_reintentos_mismo_modelo` correcciones penalizables se escala. Con `max
 
 ## Coste efectivo de delegación
 
-Solo se usa entre equivalentes. Métricas observadas: duración, delta de cuota medido en el mismo presupuesto antes y después (`observado: true`), correcciones y reintentos (ya penalizan la calidad). Estimaciones: gama como indicador de coste relativo dentro de un presupuesto. No se convierten porcentajes de cuota, tokens y dinero entre sí ni se comparan porcentajes de presupuestos distintos. El coste de preparar brief, supervisar, revisar e integrar justifica no delegar microtareas.
+Solo se usa entre equivalentes. Métricas observadas: duración, delta de cuota medido en el mismo presupuesto antes y después (`observado: true`), correcciones y reintentos (ya penalizan la calidad). Cuando la mediana del delta observado de un candidato alcanza su margen sobre la reserva, `seleccionar` lo avisa en `limitaciones` (`consumo típico X % ≥ margen Y % en <presupuesto>`): no lances varias pistas en paralelo sobre ese presupuesto. El aviso solo existe si registras `metricas.cuota` al cerrar ([historico.md](historico.md#cuándo-y-cómo-registrar)). Estimaciones: gama como indicador de coste relativo dentro de un presupuesto. No se convierten porcentajes de cuota, tokens y dinero entre sí ni se comparan porcentajes de presupuestos distintos. El coste de preparar brief, supervisar, revisar e integrar justifica no delegar microtareas.

@@ -88,7 +88,7 @@ orq seleccionar [--sin-sandbox-autorizado] --tarea <tarea.json> --capacidad <cap
 
 `orq seleccionar` decide por etapas, no por una suma ponderada: filtros duros, clase de calidad, equivalencia y desempate ([referencias/seleccion.md](referencias/seleccion.md#etapas)). Lo que decides tú es la descripción de la tarea: categorías, complejidad y criticidad honestas, porque fijan la evidencia exigida y el margen de equivalencia. Con histórico vacío o insuficiente, `orq` aplica una política conservadora por gama, y las `hipotesis` de configuración solo desempatan; decláralo así al explicar la elección.
 
-Lee la `explicacion` devuelta: tarea, seleccionado, motivo y confianza. Cópiala a `estado.md`. Si devuelve `accion: esperar_o_resolver_directamente`, secuencia, cambia de proveedor, espera al reset o resuélvelo tú; no lances igualmente. Antes de lanzar, aplica la confirmación por lanzamiento y, si `requiere_autorizacion_usuario: true`, también la autorización de primera prueba.
+Lee la `explicacion` devuelta: tarea, seleccionado, motivo y confianza. Cópiala a `estado.md`. Si devuelve `accion: esperar_o_resolver_directamente`, secuencia, cambia de proveedor, espera al reset o resuélvelo tú; no lances igualmente. Antes de lanzar, aplica la confirmación por lanzamiento y, si `requiere_autorizacion_usuario: true`, también la autorización de primera prueba. Si decides lanzar otro modelo que el elegido (por ejemplo, un equivalente de otro presupuesto con margen), regístralo con `--forzar <proveedor>/<modelo> --motivo "..."` ([referencias/seleccion.md](referencias/seleccion.md#elección-del-orquestador)).
 
 ### Confirmación por lanzamiento para Fable, Astra y Carbon
 
@@ -134,7 +134,7 @@ Valores iniciales por presupuesto en `proveedores.json` (heurísticas de esta sk
 | --- | --- |
 | Normal | Selección por calidad sin restricciones de cuota |
 | Presión | Entre equivalentes, mover trabajo a otro presupuesto con margen; tandas de uno en el presupuesto afectado |
-| Reserva / agotado / rechazado | No lanzar sobre ese presupuesto; transferir trabajo viable o guardar punto de reanudación con el reset |
+| Reserva / agotado / rechazado | No lanzar sobre ese presupuesto; transferir trabajo viable o guardar punto de reanudación con el reset. Excepción: la reserva liberada antes del reset ([referencias/cuotas.md](referencias/cuotas.md#reservas-configurables)) |
 | Desconocido u obsoleto | Refrescar o pedir lectura del panel; no tratarlo como libre ni como agotado; tandas de uno |
 
 Antes de esperar a un reset, busca otra vía con un presupuesto con margen. Elige un modelo equivalente o divide la tarea. Esperar horas es el último recurso.
@@ -171,7 +171,7 @@ Usa [plantillas/brief.md](plantillas/brief.md): bloque común más bloque de pis
 
 Con la elección del modelo confirmada cuando la sección 2 lo exija, registra la asignación con `orq registrar asignacion` y lanza con la herramienta nativa (`orq comando` devuelve sus parámetros) o con `orq lanzar --asignacion <id>`, que guarda el PID y cierra la asignación al terminar; la evaluación de calidad va aparte. Con la herramienta nativa, empieza la `description` por el ID de la tarea del plan entre corchetes y un espacio: `[P1-desktop-sesiones] Implementa la sesión`.
 
-Si eres Claude Code y la herramienta Agent lista los tipos `orquestador:codex`, `orquestador:antigravity` y `orquestador:kimi`, está cargado el plugin `orquestador`: lanza los trabajadores de Codex, Antigravity y Kimi como subagentes nativos con ese `subagent_type`, en lugar de ejecutar tú `orq lanzar`. El plugin lo ejecuta por ti sin gastar tokens de Claude; el formato del `prompt` está en [referencias/cli.md](referencias/cli.md#claude-code-plugin-orquestador). Sin el plugin, o con otro orquestador, usa `orq lanzar` como siempre. Los trabajadores Claude siguen con la herramienta Agent normal.
+Si eres Claude Code y la herramienta Agent lista los tipos `orquestador:codex`, `orquestador:antigravity` y `orquestador:kimi`, está cargado el plugin `orquestador`: lanza los trabajadores de Codex, Antigravity y Kimi como subagentes nativos con ese `subagent_type`, en lugar de ejecutar tú `orq lanzar`. El plugin lo ejecuta por ti sin gastar tokens de Claude; el formato del `prompt` está en [referencias/cli.md](referencias/cli.md#claude-code-plugin-orquestador). Sin el plugin, o con otro orquestador, usa `orq lanzar` como siempre. Los trabajadores Claude siguen con la herramienta Agent normal; con el plugin, su asignación se cierra sola al terminar si la `description` empieza por `[ID]`.
 
 Supervisa estado y progreso sin repetir el trabajo. No confundas un proceso arrancado con un agente terminado, ni un informe escrito con salida correcta. Registra ID/PID, salida final y código de retorno. Si un trabajador falla o queda limitado, recoge su estado parcial, confirma que terminó y luego reasigna los archivos, porque dos escritores sobre el mismo alcance se pisan.
 

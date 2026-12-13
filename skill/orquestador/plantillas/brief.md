@@ -42,7 +42,7 @@ Eres un trabajador de una ejecución coordinada por el orquestador <proveedor/mo
 
 El timeout del trabajador no va en el brief: se pasa a `orq lanzar` (`--timeout` o `timeouts_s` por rol), que lo impone en código, y el orquestador compara con él el tiempo transcurrido. El trabajador no tiene reloj, así que una cifra en el brief no le sirve para repartir su tiempo.
 
-Para exploración y revisión, asigna solo lectura del código. Si has elegido integrador, sustituye en su brief la regla de árbol compartido por una transferencia explícita de los archivos a un solo integrador y los comandos globales que debe ejecutar. Haz lo mismo con un trabajador único o en serie: sin pistas paralelas, ejecuta él los comandos globales. No copies prohibiciones incompatibles con el rol.
+Para exploración y revisión, asigna solo lectura del código. Si has elegido integrador, sustituye en su brief la regla de árbol compartido por una transferencia explícita de los archivos a un solo integrador y los comandos globales que debe ejecutar. Haz lo mismo con un trabajador único o en serie: sin pistas paralelas, ejecuta él los comandos globales. En ese brief limita el formateo con escritura a los archivos cambiados (`prettier --write <archivos>`, `cargo fmt -- <archivos>`) y deja el formato global solo como comprobación (`--check`): en Windows con `core.autocrlf=true`, `prettier --write .` o `npm run format` reescriben archivos ajenos al cambio. No copies prohibiciones incompatibles con el rol.
 
 ### Formato del informe final
 
