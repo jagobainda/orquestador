@@ -42,7 +42,7 @@ Each ADR records one non-obvious decision. Add the next number and a row here wh
 | [0036](0036-native-subagent-task-id.md) | Native subagent task ID | [0038](0038-providers-only-interface.md) |
 | [0037](0037-medium-criticality-exploration.md) | Medium criticality exploration |  |
 | [0038](0038-providers-only-interface.md) | Providers-only interface |  |
-| [0039](0039-workers-as-native-subagents.md) | Workers as native subagents |  |
+| [0039](0039-workers-as-native-subagents.md) | Workers as native subagents | [0047](0047-worker-token-usage.md) in part |
 | [0040](0040-launch-progress-from-owned-logs.md) | Launch progress from owned logs |  |
 | [0041](0041-flow-metrics-and-release-cutoff.md) | Flow metrics and release cutoff |  |
 | [0042](0042-worker-display-model-and-native-close.md) | Worker display model and native close |  |

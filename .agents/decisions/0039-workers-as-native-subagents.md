@@ -1,5 +1,7 @@
 # Workers as native subagents
 
+Partly superseded by [ADR 0047](0047-worker-token-usage.md): a worker answer now declares the provider's token usage instead of `usage: null`.
+
 ## Context
 
 The orchestrator launched Codex, Antigravity and Kimi workers with `orq lanzar` from a shell tool call. Claude Code showed them only as a running command: no Agent map row, no live progress, and the orchestrator spent tokens waiting for them. Claude Code plugins can define agent types and answer a subagent's `turn.step` from a hooks module without a model request.

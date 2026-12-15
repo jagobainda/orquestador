@@ -85,14 +85,10 @@ async function closeAbortedAssignment(
   if (header.asignacion === undefined) return;
   const raw = await $.fs.read(header.meta).catch(() => "");
   const meta = typeof raw === "string" ? readMeta(raw) : {};
-  if (
+  const closedByOrq =
     meta.assignmentId === header.asignacion &&
-    (meta.state === "terminado" ||
-      (meta.state !== undefined &&
-        meta.state !== "en_curso" &&
-        meta.cause !== undefined))
-  )
-    return;
+    !(meta.state === "cancelado" && meta.cause === undefined);
+  if (closedByOrq) return;
   const data = {
     asignacion_id: header.asignacion,
     estado: "cancelado",

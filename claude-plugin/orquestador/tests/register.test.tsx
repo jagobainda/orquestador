@@ -816,6 +816,16 @@ for (const { name, metaFile, shouldClose } of [
     metaFile: '{"estado":"terminado","asignacion_id":42}',
     shouldClose: false,
   },
+  {
+    name: "failed meta already closed without cause",
+    metaFile: '{"estado":"fallido","asignacion_id":42}',
+    shouldClose: false,
+  },
+  {
+    name: "meta of another assignment",
+    metaFile: '{"estado":"fallido","asignacion_id":7}',
+    shouldClose: true,
+  },
 ]) {
   test(`an aborted step with assignment handles ${name}`, async ($, on) => {
     const { ran, closed } = fakeEngine(on, {
