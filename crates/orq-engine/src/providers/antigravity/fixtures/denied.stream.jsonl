@@ -1,0 +1,2 @@
+{"event":"step_update","step_update":{"conversation_id":"44444444-4444-4444-8444-444444444444","step_index":1,"state":"ERROR","step_type":"tool","tool_name":"read_file","tool_info":{"name":"read_file","parameters":{"Path":"C:\\fixture\\skills\\always\\SKILL.md"},"error":{"type":"TOOL_ERROR","message":"The user denied permission to read the fixture"}}}}
+{"event":"result","result":{"conversation_id":"44444444-4444-4444-8444-444444444444","status":"SUCCESS","response":"","denied_actions":[{"action":"read_file","display_name":"ReadFile"}]}}

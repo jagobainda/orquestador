@@ -10,6 +10,7 @@ A worker can write its full report and then hit a provider quota limit before it
 - No adapter passes `salida` to a vendor CLI. Codex's final report comes from the last completed `agent_message` on its stdout, and `orq` writes `salida` only when it does not exist, as for Antigravity and Kimi.
 - `aviso` and `reset_cuota` are merged into the assignment's `metricas` by the automatic close, not stored in new columns, so the history schema stays at version 3.
 - The quota patterns live once in the provider layer and every adapter that classifies quota uses them over its own error source.
+- With no final response or explicit error, Antigravity derives a permission diagnostic from the denied actions and any matching tool targets, falling back to a stderr permission denial from `jetski:` when the action list is absent. This diagnostic keeps the permission classification even when a target contains a quota marker.
 - A launch that fails before the worker starts, or is rejected, closes a still `lanzado` assignment as `fallido`/`infraestructura`. The original error is what `orq` reports; a failure of that close is not reported over it.
 
 ## Consequences

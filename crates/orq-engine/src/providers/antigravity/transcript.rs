@@ -1,11 +1,14 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use orq_core::event::{
     EventBody, INPUT_SUMMARY_LIMIT, Message, ResultOutcome, ResultScope, Speaker, Status,
     StatusState, TEXT_LIMIT, ToolResult, ToolUse, TurnResult,
 };
 use orq_core::python::python_truth;
-use orq_core::secrets::bounded_text;
+use orq_core::secrets::{bounded_text, redact_secrets};
+use regex::Regex;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -18,6 +21,7 @@ use crate::store::open_immutable;
 
 const STDOUT_LIMIT: u64 = 64 << 20;
 const STDERR_ERROR: &str = "AGY_ERROR:";
+const HEADLESS_DENIAL: &str = "permiso denegado en modo headless: ";
 const SUCCESS: &str = "SUCCESS";
 const CORRELATION_LIMIT: usize = 4096;
 const UNREDACTED_TEXT_LIMIT: usize = 2 * TEXT_LIMIT;
@@ -29,6 +33,13 @@ const TOKEN_KEYS: [(&str, &str); 5] = [
     ("cache_leida", "cache_read_tokens"),
     ("total", "total_tokens"),
 ];
+
+static DENIED_PERMISSION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\b(permission (?:was )?denied|denied permission|permission\b.*\bauto-denied)\b",
+    )
+    .unwrap()
+});
 
 fn stdout_entries(run: &ObservedRun, io: &ProviderIo) -> Result<Vec<Value>, AdapterError> {
     Ok(json_lines(&String::from_utf8_lossy(
@@ -80,7 +91,8 @@ pub(super) fn session_metadata(
     io: &ProviderIo,
 ) -> Result<Option<SessionMetadata>, AdapterError> {
     let mut fields = Map::new();
-    for entry in stdout_entries(run, io)? {
+    let entries = stdout_entries(run, io)?;
+    for entry in &entries {
         match entry["event"].as_str() {
             Some("init") => {
                 let init = &entry["init"];
@@ -89,7 +101,7 @@ pub(super) fn session_metadata(
                 copy_truthy(&mut fields, "modo_permisos", &init["permission_mode"]);
                 copy_truthy(&mut fields, "agente", &init["agent"]);
             }
-            Some("result") => result_metadata(&mut fields, &entry),
+            Some("result") => result_metadata(&mut fields, entry),
             _ => {}
         }
     }
@@ -99,7 +111,72 @@ pub(super) fn session_metadata(
     {
         fields.insert("error".into(), error.into());
     }
+    if !fields.contains_key("error") && report_text(&entries).is_none() {
+        let error = match fields.get("acciones_denegadas") {
+            Some(denied) => denied
+                .as_array()
+                .and_then(|actions| denied_error(actions, &entries)),
+            None => last_stderr_line(run, io, |line| {
+                jetski_permission_denial(line).then(|| line.to_owned())
+            }),
+        };
+        if let Some(error) = error {
+            fields.insert("error".into(), redact_secrets(&error).into_owned().into());
+        }
+    }
     Ok((!fields.is_empty()).then_some(SessionMetadata(fields)))
+}
+
+fn denied_error(actions: &[Value], entries: &[Value]) -> Option<String> {
+    let mut targets = HashMap::new();
+    for entry in entries
+        .iter()
+        .filter(|entry| entry["event"] == "step_update")
+    {
+        let step = &entry["step_update"];
+        let info = &step["tool_info"];
+        let error = info["error"]["message"].as_str().or(info["error"].as_str());
+        if !error.is_some_and(|error| DENIED_PERMISSION.is_match(error)) {
+            continue;
+        }
+        if let Some(name) = info["name"].as_str().or(step["tool_name"].as_str()) {
+            let target = info["parameters"].as_object().and_then(|parameters| {
+                parameters
+                    .iter()
+                    .filter(|(key, _)| {
+                        key.eq_ignore_ascii_case("path") || key.eq_ignore_ascii_case("target")
+                    })
+                    .find_map(|(_, value)| value.as_str().filter(|value| !value.trim().is_empty()))
+            });
+            targets
+                .entry(name)
+                .and_modify(|previous| {
+                    if *previous != target {
+                        *previous = None;
+                    }
+                })
+                .or_insert(target);
+        }
+    }
+    let detail = actions
+        .iter()
+        .filter_map(|action| action["action"].as_str())
+        .filter(|action| !action.trim().is_empty())
+        .map(|action| match targets.remove(action).flatten() {
+            Some(target) => format!("{HEADLESS_DENIAL}{action} ({target})"),
+            None => format!("{HEADLESS_DENIAL}{action}"),
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    (!detail.is_empty()).then_some(detail)
+}
+
+fn jetski_permission_denial(line: &str) -> bool {
+    line.starts_with("jetski:") && DENIED_PERMISSION.is_match(line)
+}
+
+pub(super) fn is_headless_denial(error: &str) -> bool {
+    error.starts_with(HEADLESS_DENIAL) || jetski_permission_denial(error)
 }
 
 fn stderr_error(line: &str) -> Option<String> {
@@ -114,12 +191,15 @@ pub(super) fn final_report(
     run: &ObservedRun,
     io: &ProviderIo,
 ) -> Result<Option<String>, AdapterError> {
-    Ok(stdout_entries(run, io)?
+    Ok(report_text(&stdout_entries(run, io)?).map(str::to_owned))
+}
+
+fn report_text(entries: &[Value]) -> Option<&str> {
+    entries
         .iter()
         .filter(|entry| entry["event"] == "result")
         .filter_map(|entry| entry["result"]["response"].as_str())
         .rfind(|response| !response.trim().is_empty())
-        .map(str::to_owned))
 }
 
 pub(super) fn sources(run: &ObservedRun) -> Vec<TranscriptSource> {

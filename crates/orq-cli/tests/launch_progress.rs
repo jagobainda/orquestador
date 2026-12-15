@@ -399,6 +399,90 @@ fn stdin_brief_read_failure_does_not_acquire_the_data_lock() {
 
 const AGY_429: &str = "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 1h1m3s.";
 const PARTIAL: &str = "⏳ Checking scroll dimensions…";
+const AGY_DENIED_STREAM: &str =
+    include_str!("../../orq-engine/src/providers/antigravity/fixtures/denied.stream.jsonl");
+const AGY_DENIED_PATH: &str = r"C:\fixture\skills\always\SKILL.md";
+const AGY_JETSKI_DENIAL: &str = r#"jetski: no output produced — a tool required the "read_file" permission that headless mode cannot prompt for, so it was auto-denied. Add an allow-rule for the fixture."#;
+
+#[test]
+fn antigravity_read_only_denial_explains_the_missing_report() {
+    let orq = Orq::new();
+    let agy = &PROVIDERS[1];
+    orq.fake(agy, "jsonl", AGY_DENIED_STREAM);
+    orq.fake(agy, "stderr", &format!("{AGY_JETSKI_DENIAL}\n"));
+
+    let output = orq.launch(agy, &["--brief=-", "--solo-lectura"], "Pista");
+
+    assert_eq!(output.status.code(), Some(1));
+    let meta = meta(&output);
+    assert_eq!(meta["estado"], "fallido");
+    assert_eq!(meta["codigo_salida"], 0);
+    assert_eq!(meta["causa_fallo"], "permisos");
+    assert_eq!(meta["salida_existe"], false);
+    assert_eq!(
+        meta["detalle_error"],
+        format!("permiso denegado en modo headless: read_file ({AGY_DENIED_PATH})")
+    );
+    assert!(meta["argv"].as_array().unwrap().iter().any(|arg| {
+        arg.as_str()
+            .is_some_and(|arg| arg.ends_with("agy-revisor.json"))
+    }));
+    let saved: Value =
+        serde_json::from_slice(&fs::read(orq.path("antigravity.meta.json")).unwrap()).unwrap();
+    assert_eq!(saved, meta);
+}
+
+#[test]
+fn antigravity_can_explain_a_denial_from_stderr_alone() {
+    let orq = Orq::new();
+    let agy = &PROVIDERS[1];
+    orq.fake(agy, "jsonl", "");
+    orq.fake(
+        agy,
+        "stderr",
+        &format!("{AGY_JETSKI_DENIAL}\njetski: logging finished\n"),
+    );
+
+    let output = orq.launch(agy, &["--brief=-"], "Pista");
+
+    assert_eq!(output.status.code(), Some(1));
+    let meta = meta(&output);
+    assert_eq!(meta["estado"], "fallido");
+    assert_eq!(meta["codigo_salida"], 0);
+    assert_eq!(meta["causa_fallo"], "permisos");
+    assert_eq!(meta["detalle_error"], AGY_JETSKI_DENIAL);
+}
+
+#[test]
+fn antigravity_permission_detail_is_redacted_and_uses_the_existing_character_cut() {
+    let orq = Orq::new();
+    let agy = &PROVIDERS[1];
+    let secret = "sk-ABCDEFGHIJKLMNOP";
+    let long_path = format!(
+        "C:\\fixture\\429 {secret}\t \u{0085}\u{202e}{}",
+        "漢".repeat(300)
+    );
+    let escaped_path = serde_json::to_string(&long_path).unwrap();
+    orq.fake(
+        agy,
+        "jsonl",
+        &AGY_DENIED_STREAM.replace(
+            &serde_json::to_string(AGY_DENIED_PATH).unwrap(),
+            &escaped_path,
+        ),
+    );
+
+    let output = orq.launch(agy, &["--brief=-"], "Pista");
+
+    assert_eq!(output.status.code(), Some(1));
+    let meta = meta(&output);
+    assert_eq!(meta["causa_fallo"], "permisos");
+    let detail = meta["detalle_error"].as_str().unwrap();
+    let prefix = r"permiso denegado en modo headless: read_file (C:\fixture\429 [redactado] ";
+    let expected = format!("{prefix}{}…", "漢".repeat(300 - prefix.chars().count()));
+    assert_eq!(detail, expected);
+    assert!(!text(&output.stdout).contains(secret));
+}
 
 fn seconds_between(later: &Value, earlier: &Value) -> i64 {
     rusqlite::Connection::open_in_memory()

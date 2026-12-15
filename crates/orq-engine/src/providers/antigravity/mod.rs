@@ -333,16 +333,19 @@ fn classify(
             .unwrap_or(&Value::Null)
     };
     let error = error_text(metadata).unwrap_or_default();
+    let empty_report = report.is_none_or(str::is_empty);
+    let headless_denial = empty_report && transcript::is_headless_denial(&error);
     let failed = |cause: Option<&str>| {
         Some(WorkerOutcome {
             state: WorkerExit::Fallido,
             cause: cause.map(str::to_owned),
         })
     };
-    if is_quota_error(&error) {
+    if !headless_denial && is_quota_error(&error) {
         failed(Some(QUOTA_CAUSE))
-    } else if !error.is_empty() && PERMISSION_ERROR.is_match(&error)
-        || python_truth(field("acciones_denegadas")) && report.is_none_or(str::is_empty)
+    } else if headless_denial
+        || !error.is_empty() && PERMISSION_ERROR.is_match(&error)
+        || python_truth(field("acciones_denegadas")) && empty_report
     {
         failed(Some("permisos"))
     } else if field("estado_resultado") == "ERROR" && outcome.state == WorkerExit::Terminado {

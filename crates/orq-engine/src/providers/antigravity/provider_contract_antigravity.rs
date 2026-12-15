@@ -16,6 +16,7 @@ use crate::providers::{
 provider_contract!(Adapter);
 
 const STDOUT: &str = include_str!("fixtures/stdout.stream.jsonl");
+const DENIED_STDOUT: &str = include_str!("fixtures/denied.stream.jsonl");
 const CONVERSATION: &str = "44444444-4444-4444-8444-444444444444";
 const HOUR: &str = "2026-12-02T18:00:00+00:00";
 const USAGE_ARGS: [&str; 4] = ["-p", "/usage", "--output-format", "json"];
@@ -623,6 +624,67 @@ fn metadata_tolerates_partial_events_and_missing_logs() {
         Adapter.final_report(&run, &fake.io()),
         Err(AdapterError::Unavailable(_))
     ));
+}
+
+#[test]
+fn metadata_explains_denied_actions_on_an_empty_response() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = contract::observed_run(dir.path(), "antigravity-cli");
+    let fake = FakeIo::default();
+    write(&run.stdout, DENIED_STDOUT);
+    write(&run.stderr, "AGY_ERROR: cuota de un intento anterior\n");
+    let denied = json!([{"action": "read_file", "display_name": "ReadFile"}]);
+    let error = r"permiso denegado en modo headless: read_file (C:\fixture\skills\always\SKILL.md)";
+    contract::assert_metadata(
+        &Adapter,
+        &run,
+        &fake,
+        metadata(json!({
+            "sesion": CONVERSATION,
+            "estado_resultado": "SUCCESS",
+            "acciones_denegadas": denied,
+            "error": error
+        })),
+    );
+    contract::assert_final_report(&Adapter, &run, &fake, Ok(None));
+
+    let mut entries: Vec<Value> = DENIED_STDOUT
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    entries[1]["result"]["response"] = json!("Hallazgo sintético");
+    write(&run.stdout, &stream(&entries));
+    write(&run.stderr, "jetski: permission denied for a fixture file\n");
+    contract::assert_metadata(
+        &Adapter,
+        &run,
+        &fake,
+        metadata(json!({
+            "sesion": CONVERSATION,
+            "estado_resultado": "SUCCESS",
+            "acciones_denegadas": denied
+        })),
+    );
+
+    entries[1]["result"]["response"] = json!(" \t");
+    entries[1]["result"]
+        .as_object_mut()
+        .unwrap()
+        .remove("denied_actions");
+    let actions = json!([denied[0], {"action": "write_file"}]);
+    entries[1]["denied_actions"] = actions.clone();
+    write(&run.stdout, &stream(&entries));
+    contract::assert_metadata(
+        &Adapter,
+        &run,
+        &fake,
+        metadata(json!({
+            "sesion": CONVERSATION,
+            "estado_resultado": "SUCCESS",
+            "acciones_denegadas": actions,
+            "error": format!("{error}; permiso denegado en modo headless: write_file")
+        })),
+    );
 }
 
 fn classify_stream(events: &[Value], state: WorkerExit) -> Option<WorkerOutcome> {
