@@ -49,4 +49,5 @@ Each ADR records one non-obvious decision. Add the next number and a row here wh
 | [0043](0043-launch-outcome-and-quota-warning.md) | Launch outcome and quota warning |  |
 | [0044](0044-selection-overrides.md) | Selection overrides |  |
 | [0045](0045-launch-confirmation-families.md) | Launch confirmation families |  |
+| [0047](0047-worker-token-usage.md) | Worker token usage |  |
 | [0048](0048-reviewer-model-identity.md) | Reviewer model identity |  |

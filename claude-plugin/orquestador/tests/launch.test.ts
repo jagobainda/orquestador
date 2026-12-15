@@ -1,5 +1,12 @@
 import { describe, expect, test } from "claude-code/testing";
-import { launchArgv, parsePrompt, readMeta, rowLabel } from "../hooks/launch";
+import {
+  finalText,
+  launchArgv,
+  parsePrompt,
+  readMeta,
+  rowLabel,
+  turnUsage,
+} from "../hooks/launch";
 import type { Launch } from "../hooks/launch";
 
 const BASE = {
@@ -236,13 +243,114 @@ describe("readMeta", () => {
   test("ignores typed mismatches and invalid JSON", () => {
     expect(
       readMeta(
-        '{"estado":null,"causa_fallo":0,"aviso":[],"detalle_error":{},"reset_cuota":true,"codigo_salida":"0","timeout_s":"1800"}',
+        '{"estado":null,"causa_fallo":0,"aviso":[],"detalle_error":{},"reset_cuota":true,"codigo_salida":"0","timeout_s":"1800","asignacion_id":"42","metadatos":{"tokens":{"entrada":-1,"salida":1.5,"pensamiento":"2","cache_leida":null,"total":true}}}',
       ),
     ).toEqual({});
     expect(readMeta("[{}]")).toEqual({});
     expect(
-      readMeta('{"estado":" \\r\\n","causa_fallo":"","detalle_error":"\\u200e"}'),
+      readMeta(
+        '{"estado":" \\r\\n","causa_fallo":"","detalle_error":"\\u200e"}',
+      ),
     ).toEqual({});
     expect(readMeta('{"estado":')).toEqual({});
+  });
+
+  test("reads valid token counts and assignment id from meta", () => {
+    expect(
+      readMeta(
+        JSON.stringify({
+          estado: "terminado",
+          asignacion_id: 42,
+          metadatos: {
+            tokens: {
+              entrada: 98887,
+              salida: 6260,
+              pensamiento: 2025,
+              cache_leida: 919854,
+              total: 105147,
+            },
+          },
+        }),
+      ),
+    ).toEqual({
+      state: "terminado",
+      assignmentId: 42,
+      tokens: {
+        input: 98887,
+        output: 6260,
+        thinking: 2025,
+        cacheRead: 919854,
+        total: 105147,
+      },
+    });
+  });
+});
+
+describe("tokens formatting and usage", () => {
+  test("finalText formats full and partial tokens and omits the block when absent", () => {
+    const base = {
+      state: "terminado",
+      report: "",
+      diagnostics: [],
+      code: 0,
+      workerCode: 0,
+      timeout: 1800,
+      seconds: 12,
+      meta: BASE.meta,
+    };
+    expect(
+      finalText({
+        ...base,
+        tokens: {
+          input: 98887,
+          output: 6260,
+          thinking: 2025,
+          cacheRead: 919854,
+          total: 105147,
+        },
+      }),
+    ).toBe(
+      `orq lanzar: terminado · tokens 105147 (entrada 98887, caché 919854, salida 6260, pensamiento 2025) (orq 0, trabajador 0, 12 s de 1800 s, meta ${BASE.meta})`,
+    );
+    expect(
+      finalText({
+        ...base,
+        tokens: { input: 1000, output: 200 },
+      }),
+    ).toBe(
+      `orq lanzar: terminado · tokens 1200 (entrada 1000, salida 200) (orq 0, trabajador 0, 12 s de 1800 s, meta ${BASE.meta})`,
+    );
+    expect(finalText(base)).toBe(
+      `orq lanzar: terminado (orq 0, trabajador 0, 12 s de 1800 s, meta ${BASE.meta})`,
+    );
+  });
+
+  test("turnUsage maps token counts and returns null without usage counts", () => {
+    expect(
+      turnUsage("codex", "gpt-6.2-sol", {
+        input: 98887,
+        output: 6260,
+        thinking: 2025,
+        cacheRead: 919854,
+        total: 105147,
+      }),
+    ).toEqual({
+      input_tokens: 98887,
+      cache_read_input_tokens: 919854,
+      cache_creation_input_tokens: 0,
+      output_tokens: 6260,
+      model: "codex/gpt-6.2-sol",
+    });
+    expect(
+      turnUsage("kimi", "kimi-code/k3.1-pro", { input: 1000, output: 200 }),
+    ).toEqual({
+      input_tokens: 1000,
+      cache_read_input_tokens: 0,
+      cache_creation_input_tokens: 0,
+      output_tokens: 200,
+      model: "kimi/kimi-code/k3.1-pro",
+    });
+    expect(turnUsage("codex", "gpt-6.2-sol", undefined)).toBeNull();
+    expect(turnUsage("codex", "gpt-6.2-sol", { total: 500 })).toBeNull();
   });
 });

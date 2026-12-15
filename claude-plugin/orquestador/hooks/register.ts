@@ -5,20 +5,24 @@ import type {
   ProcessSpawnResult,
   Register,
   TurnStepResult,
+  TurnUsage,
 } from "claude-code";
 import {
   cancelArgv,
+  closeArgv,
   finalText,
   launchArgv,
   parsePrompt,
   readEquivalent,
   readMeta,
   rowLabel,
+  turnUsage,
 } from "./launch";
-import type { Launch } from "./launch";
+import type { Header, Launch } from "./launch";
 
 const AGENT_TYPE_PREFIX = "orquestador:";
 const DIAGNOSTIC_LINES = 20;
+const INFRASTRUCTURE_CAUSE = "infraestructura";
 const REPORT_STATES = {
   completed: "terminado",
   failed: "fallido",
@@ -46,6 +50,9 @@ const workerProvider = (type?: string) =>
     ? type.slice(AGENT_TYPE_PREFIX.length)
     : undefined;
 
+const elapsedTenths = (started: number, now: number) =>
+  Math.round(Math.max(0, now - started) / 100) / 10;
+
 async function closeNativeAssignment(
   $: EngineInterface,
   orq: string,
@@ -63,14 +70,38 @@ async function closeNativeAssignment(
     tarea_id: taskId,
     proveedor: "claude",
     estado: REPORT_STATES[status],
-    duracion_s:
-      Math.round(Math.max(0, (await $.clock.now()) - agent.startTime) / 100) /
-      10,
+    ...(status === "completed" ? {} : { causa_fallo: INFRASTRUCTURE_CAUSE }),
+    duracion_s: elapsedTenths(agent.startTime, await $.clock.now()),
   };
-  await $.process.run(
-    [orq, "registrar", "cierre", `--datos=${JSON.stringify(data)}`],
-    { cwd: agent.cwd },
-  );
+  await $.process.run(closeArgv(orq, data), { cwd: agent.cwd });
+}
+
+async function closeAbortedAssignment(
+  $: EngineInterface,
+  orq: string,
+  header: Header,
+  started: number,
+) {
+  if (header.asignacion === undefined) return;
+  const raw = await $.fs.read(header.meta).catch(() => "");
+  const meta = typeof raw === "string" ? readMeta(raw) : {};
+  if (
+    meta.assignmentId === header.asignacion &&
+    (meta.state === "terminado" ||
+      (meta.state !== undefined &&
+        meta.state !== "en_curso" &&
+        meta.cause !== undefined))
+  )
+    return;
+  const data = {
+    asignacion_id: header.asignacion,
+    estado: "cancelado",
+    causa_fallo: INFRASTRUCTURE_CAUSE,
+    duracion_s: elapsedTenths(started, await $.clock.now()),
+  };
+  await $.process
+    .run(closeArgv(orq, data), { cwd: header.repo })
+    .catch(() => undefined);
 }
 
 async function lastPrompt($: EngineInterface, agentId: string) {
@@ -85,12 +116,13 @@ async function* answerWith(
   step: { turnId: string; index: number },
   answer: string,
   index: number,
+  usage: TurnUsage | null = null,
 ) {
   yield { kind: "text", index, text: answer } satisfies Chunk<"turn.step">;
   yield {
     kind: "stop",
     stopReason: "end_turn",
-    usage: null,
+    usage,
   } satisfies Chunk<"turn.step">;
   const result: TurnStepResult = {
     turnId: step.turnId,
@@ -98,7 +130,7 @@ async function* answerWith(
     answer,
     toolUses: [],
     stopReason: "end_turn",
-    usage: null,
+    usage,
   };
   return result;
 }
@@ -155,10 +187,16 @@ async function* runWorker(
       await $.process
         .run(cancelArgv(orq, header), { cwd: header.repo })
         .catch(() => undefined);
+      await closeAbortedAssignment($, orq, header, started);
     }
   }
 
-  if (signal.aborted) return `orq lanzar: cancelado (meta ${header.meta})`;
+  if (signal.aborted) {
+    return {
+      answer: `orq lanzar: cancelado (meta ${header.meta})`,
+      usage: null,
+    };
+  }
 
   if (pending !== "") {
     rememberDiagnostic(pending);
@@ -172,15 +210,18 @@ async function* runWorker(
     meta.state === undefined
       ? ""
       : await $.fs.read(header.salida).catch(() => "");
-  return finalText({
-    ...meta,
-    report: typeof report === "string" ? report : "",
-    diagnostics,
-    code,
-    failure,
-    seconds,
-    meta: header.meta,
-  });
+  return {
+    answer: finalText({
+      ...meta,
+      report: typeof report === "string" ? report : "",
+      diagnostics,
+      code,
+      failure,
+      seconds,
+      meta: header.meta,
+    }),
+    usage: turnUsage(provider, header.modelo, meta.tokens),
+  };
 }
 
 export const register: Register = (on, options) => {
@@ -237,8 +278,14 @@ export const register: Register = (on, options) => {
       ...all,
       [agentId]: rowLabel(provider, launch.header),
     }));
-    const answer = yield* runWorker($, next.signal, orq, provider, launch);
-    return yield* answerWith(e, answer, 1);
+    const { answer, usage } = yield* runWorker(
+      $,
+      next.signal,
+      orq,
+      provider,
+      launch,
+    );
+    return yield* answerWith(e, answer, 1, usage);
   });
 
   on("ui.render", { component: "AgentRow" }, async ($, e, next) => {

@@ -20,9 +20,11 @@ type World = {
   prompt: string;
   description?: string;
   startTime?: number;
+  times?: number[];
   orq?: FakeOrq;
   run?: { stdout?: string; code?: number; cannotStart?: true };
   report?: string;
+  metaFile?: string;
 };
 
 const AGENT_ID = "a1";
@@ -62,7 +64,8 @@ function fakeEngine(on: On, world: World) {
   const ran: { argv: readonly string[]; cwd?: string }[] = [];
   const closed: string[] = [];
   const reads: string[] = [];
-  const times = [1_000, 13_400];
+  const times = [...(world.times ?? [1_000, 13_400])];
+  const lastTime = times.at(-1) ?? 13_400;
   on("agent.list", () => ({
     value: [agent(world.type, world.description, world.startTime)],
   }));
@@ -78,12 +81,14 @@ function fakeEngine(on: On, world: World) {
       { role: "user", text: world.prompt, toolUses: [] },
     ],
   }));
-  on("clock.now", () => ({ value: times.shift() ?? 13_400 }));
+  on("clock.now", () => ({ value: times.shift() ?? lastTime }));
   on("fs.read", (_, e) => {
     reads.push(e.path);
-    return e.path === HEADER.salida && world.report !== undefined
-      ? { value: world.report }
-      : { deny: "no existe" };
+    if (e.path === HEADER.salida && world.report !== undefined)
+      return { value: world.report };
+    if (e.path === HEADER.meta && world.metaFile !== undefined)
+      return { value: world.metaFile };
+    return { deny: "no existe" };
   });
   on("process.run", (_, e) => {
     ran.push({ argv: e.argv, cwd: e.init?.cwd });
@@ -246,10 +251,10 @@ for (const { name, type, prompt } of [
   });
 }
 
-for (const [status, state] of [
-  ["completed", "terminado"],
-  ["failed", "fallido"],
-  ["stopped", "cancelado"],
+for (const [status, state, cause] of [
+  ["completed", "terminado", undefined],
+  ["failed", "fallido", "infraestructura"],
+  ["stopped", "cancelado", "infraestructura"],
 ] as const) {
   test(
     `a ${status} native agent closes its assignment and keeps its report`,
@@ -262,13 +267,17 @@ for (const [status, state] of [
         text: "# Informe nativo\n\nResultado.",
         review: "none",
       });
+      const payload =
+        cause === undefined
+          ? `{"tarea_id":"P1","proveedor":"claude","estado":"${state}","duracion_s":0.8}`
+          : `{"tarea_id":"P1","proveedor":"claude","estado":"${state}","causa_fallo":"${cause}","duracion_s":0.8}`;
       expect(ran).toEqual([
         {
           argv: [
             "C:\\Program Files\\Orq\\orq.exe",
             "registrar",
             "cierre",
-            `--datos={"tarea_id":"P1","proveedor":"claude","estado":"${state}","duracion_s":0.8}`,
+            `--datos=${payload}`,
           ],
           cwd: HEADER.repo,
         },
@@ -706,3 +715,155 @@ test("a step closed while orq runs calls orq cancelar and closes the child", asy
   ]);
   expect(closed).toEqual(["lanzar"]);
 });
+
+test("tokens in meta appear in the status line and in stop usage", async ($, on) => {
+  fakeEngine(on, {
+    type: "orquestador:codex",
+    prompt: JSON.stringify({ ...HEADER, modelo: "gpt-6.2-sol" }),
+    orq: {
+      pieces: [
+        {
+          stream: "stdout",
+          text: JSON.stringify({
+            estado: "terminado",
+            codigo_salida: 0,
+            timeout_s: 1800,
+            metadatos: {
+              tokens: {
+                entrada: 98887,
+                salida: 6260,
+                pensamiento: 2025,
+                cache_leida: 919854,
+                total: 105147,
+              },
+            },
+          }),
+        },
+      ],
+    },
+    report: "# Revisión",
+  });
+
+  const { chunks, result } = await step($, AGENT_ID);
+
+  const expectedUsage = {
+    input_tokens: 98887,
+    cache_read_input_tokens: 919854,
+    cache_creation_input_tokens: 0,
+    output_tokens: 6260,
+    model: "codex/gpt-6.2-sol",
+  };
+  expect(result.answer).toBe(
+    "# Revisión\n\norq lanzar: terminado · tokens 105147 (entrada 98887, caché 919854, salida 6260, pensamiento 2025) (orq 0, trabajador 0, 12 s de 1800 s, meta C:\\Temp\\run 1\\meta.json)",
+  );
+  expect(chunks.at(-1)).toEqual({
+    kind: "stop",
+    stopReason: "end_turn",
+    usage: expectedUsage,
+  });
+  expect(result.usage).toEqual(expectedUsage);
+});
+
+test("heartbeat lines stream as thinking across more than 600 simulated seconds without leaking to answer", async ($, on) => {
+  const heartbeats = [120, 240, 360, 480, 600, 720].map(
+    (second) => `latido: ${second} s\n`,
+  );
+  fakeEngine(on, {
+    type: "orquestador:codex",
+    prompt: JSON.stringify(HEADER),
+    times: [1_000, 721_000],
+    orq: {
+      pieces: [
+        ...heartbeats.map((text) => ({ stream: "stderr" as const, text })),
+        {
+          stream: "stdout",
+          text: '{"estado":"terminado","codigo_salida":0,"timeout_s":1800}\n',
+        },
+      ],
+    },
+    report: "Documento largo.",
+  });
+
+  const { chunks, result } = await step($, AGENT_ID);
+
+  expect(texts(chunks, "thinking").slice(1)).toEqual(heartbeats);
+  expect(result.answer).toBe(
+    "Documento largo.\n\norq lanzar: terminado (orq 0, trabajador 0, 720 s de 1800 s, meta C:\\Temp\\run 1\\meta.json)",
+  );
+  expect(result.answer).not.toContain("latido:");
+});
+
+for (const { name, metaFile, shouldClose } of [
+  { name: "missing meta", metaFile: undefined, shouldClose: true },
+  {
+    name: "still running meta",
+    metaFile: '{"estado":"en_curso"}',
+    shouldClose: true,
+  },
+  {
+    name: "cancelled meta without cause",
+    metaFile: '{"estado":"cancelado","asignacion_id":42}',
+    shouldClose: true,
+  },
+  {
+    name: "cancelled meta already closed with cause",
+    metaFile:
+      '{"estado":"cancelado","causa_fallo":"infraestructura","asignacion_id":42}',
+    shouldClose: false,
+  },
+  {
+    name: "finished meta already closed",
+    metaFile: '{"estado":"terminado","asignacion_id":42}',
+    shouldClose: false,
+  },
+]) {
+  test(`an aborted step with assignment handles ${name}`, async ($, on) => {
+    const { ran, closed } = fakeEngine(on, {
+      type: "orquestador:codex",
+      prompt: JSON.stringify({ ...HEADER, asignacion: 42 }),
+      times: [1_000, 13_400],
+      metaFile,
+      orq: { pieces: [{ stream: "stderr", text: "latido: 120 s\n" }] },
+    });
+    const stream = $.turn.step({
+      turnId: "t1",
+      index: 0,
+      model: "haiku",
+      messageCount: 3,
+      agentId: AGENT_ID,
+    });
+
+    for (;;) {
+      const item = await stream.next();
+      if (
+        item.done ||
+        (item.value.kind === "thinking" &&
+          item.value.text.startsWith("latido:"))
+      )
+        break;
+    }
+    await stream.return(undefined as never);
+
+    const expected = [
+      {
+        argv: ["orq", "cancelar", "--meta=C:\\Temp\\run 1\\meta.json"],
+        cwd: "C:\\Repos\\mi repo",
+      },
+      ...(shouldClose
+        ? [
+            {
+              argv: [
+                "orq",
+                "registrar",
+                "cierre",
+                '--datos={"asignacion_id":42,"estado":"cancelado","causa_fallo":"infraestructura","duracion_s":12.4}',
+              ],
+              cwd: "C:\\Repos\\mi repo",
+            },
+          ]
+        : []),
+    ];
+    expect(ran).toEqual(expected);
+    expect(closed).toEqual(["lanzar"]);
+  });
+}
