@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use orq_core::config::{Provider, detect_new_versions};
+use orq_core::config::{Provider, detect_new_versions, prohibition};
 use serde_json::{Map, Value, json};
 
 use super::CommandError;
@@ -64,25 +64,51 @@ fn check_catalog(
     entry: &mut Map<String, Value>,
     capacity: &mut CapacityDocument,
 ) -> Result<(), CommandError> {
+    let mut catalog_warnings = Vec::new();
     for integration in &provider.integrations {
         let adapter = context.registry.find_or_generic(&integration.adaptador);
         let models = match adapter.catalog(integration, io) {
             Err(error) => {
                 entry.insert("catalogo".into(), format!("error: {error}").into());
+                catalog_warnings.clear();
                 continue;
             }
             Ok(None) => continue,
             Ok(Some(models)) => models,
         };
         let offered: HashSet<&str> = models.iter().map(|model| model.id.as_str()).collect();
+        catalog_warnings.clear();
         let states = capacity::object(capacity, "modelos")?;
         for model in &provider.models {
+            let id = &model.id;
             let state = if offered.contains(model.id.as_str()) {
                 "verificado"
             } else {
+                if model.enabled {
+                    catalog_warnings.push(json!({
+                        "tipo": "configurado_ausente",
+                        "modelo": id,
+                        "mensaje": format!("{id} está habilitado en proveedores.json, pero el catálogo de esta sesión no lo ofrece: la selección lo excluye como no disponible"),
+                    }));
+                }
                 "no_disponible"
             };
-            states.insert(format!("{}/{}", provider.id, model.id), state.into());
+            states.insert(format!("{}/{id}", provider.id), state.into());
+        }
+        for model in &models {
+            let id = &model.id;
+            if !provider
+                .models
+                .iter()
+                .any(|configured| &configured.id == id)
+                && prohibition(&context.policy, &provider.id, id).is_none_or(str::is_empty)
+            {
+                catalog_warnings.push(json!({
+                    "tipo": "catalogo_sin_configurar",
+                    "modelo": id,
+                    "mensaje": format!("{id} figura en el catálogo, pero no está en proveedores.json"),
+                }));
+            }
         }
         entry.insert("catalogo".into(), serde_json::to_value(&models)?);
         let notices = detect_new_versions(
@@ -101,6 +127,13 @@ fn check_catalog(
             }
         }
         entry.insert("versiones_nuevas".into(), serde_json::to_value(&notices)?);
+    }
+    if !catalog_warnings.is_empty() {
+        let notices = entry.shift_remove("versiones_nuevas");
+        entry.insert("avisos_catalogo".into(), json!(catalog_warnings));
+        if let Some(notices) = notices {
+            entry.insert("versiones_nuevas".into(), notices);
+        }
     }
     Ok(())
 }

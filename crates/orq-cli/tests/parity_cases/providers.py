@@ -52,6 +52,25 @@ def expected_command(suite, provider):
     return compare
 
 
+def catalog_notice(model, kind, message):
+    return {"tipo": kind, "modelo": model, "mensaje": f"{model} {message}"}
+
+
+def with_quota_notices(provider, *budgets):
+    def compare(py, rs):
+        raw = py["stdout"]
+        quota = json.loads(raw)
+        assert raw == pretty(quota) + "\n"
+        for budget, matcher in budgets:
+            observation = quota["presupuestos"][budget]
+            assert observation["restante_pct"] is None and observation["ventanas"] == []
+            quota["avisos"].append(
+                f"{provider}: el presupuesto {budget} no coincide con ningún medidor de esta lectura ({matcher}): "
+                "restante desconocido; el grupo puede no existir en el plan de la cuenta o el modelo puede haber cambiado de id")
+        py["stdout"] = pretty(quota) + "\n"
+    return compare
+
+
 def probes(suite):
     pair = Pair(suite, "protocols")
     pair.fake_path()
@@ -60,17 +79,35 @@ def probes(suite):
         limits = [{"kind": "five_hour", "percent": 19}, {"kind": "opus", "scope": "opus", "percent": 78}]
         (side.path / "claude-usage.jsonl").write_text(json.dumps({"message": {"usage_report": {
             "rate_limits": {"limits": limits, "extra_usage": {"is_enabled": True}}}}}), encoding="utf-8")
-    def suggestion_p001(py, rs):
+    def catalog_p037_048(py, rs):
         for key in ("stdout", "file:probe.json"):
             if key in py:
                 assert "orq.py validar" in py[key]
                 for command_name in ("validar", "modelo banear"):
                     py[key] = py[key].replace("orq.py " + command_name, "orq " + command_name)
+        raw = py["stdout"]
+        check = json.loads(raw)
+        assert raw == pretty(check) + "\n"
+        absent = ("está habilitado en proveedores.json, pero el catálogo de esta sesión no lo ofrece: "
+                  "la selección lo excluye como no disponible")
+        missing_antigravity = ("gemini-4-argon", "gemini-4-hydrogen", "gemini-3.8-flash",
+                               "claude-opus-5-5", "claude-sonnet-5-5")
+        codex = check["codex"]
+        versions = codex.pop("versiones_nuevas")
+        codex["avisos_catalogo"] = [catalog_notice("gpt-6-luna", "configurado_ausente", absent),
+                                   catalog_notice("gpt-6.2-sol", "catalogo_sin_configurar",
+                                                  "figura en el catálogo, pero no está en proveedores.json")]
+        codex["versiones_nuevas"] = versions
+        check["antigravity"]["avisos_catalogo"] = [catalog_notice(model, "configurado_ausente", absent)
+                                                   for model in missing_antigravity]
+        py["stdout"] = pretty(check) + "\n"
     pair.run("P-037-048-204-catalog", ["comprobar", "--catalogo", "--orquestador", "codex",
-             "--capacidad", "{dir}/probe.json"], transform=suggestion_p001, expected_code=0)
+             "--capacidad", "{dir}/probe.json"], transform=catalog_p037_048, expected_code=0)
+    antigravity_notices = with_quota_notices("antigravity", ("antigravity-argon", "gemini-4-argon"),
+                                           ("antigravity-3p", "claude-and-gpt-models"))
     for provider in ("claude", "codex", "kimi", "antigravity"):
         pair.run("P-062-079-quota-" + provider, ["cuota", "--proveedor", provider, "--capacidad", "{dir}/quota.json"],
-                 expected_code=0)
+                 transform=antigravity_notices if provider == "antigravity" else None, expected_code=0)
         if provider != "claude":
             pair.run("P-081-082-catalog-" + provider, ["modelos", "--proveedor", provider], expected_code=0)
         args = command(provider) + ["--brief-ref", os.path.join("{dir}", "brief"), "--add-dir", "{dir}"]
@@ -83,7 +120,7 @@ def probes(suite):
         (side.path / "claude-usage.jsonl").write_bytes(b"{}\n")
     pair.run("P-038-disabled", ["comprobar"], expected_code=0)
     pair.run("P-065-077-unknown-claude", ["cuota", "--proveedor", "claude", "--capacidad", "{dir}/quota.json"],
-             expected_code=0)
+             transform=with_quota_notices("claude", ("claude-suscripcion", "None")), expected_code=0)
     empty = Pair(suite, "no-catalog")
     empty.run("P-084-missing-catalog", ["modelos", "--proveedor", "codex"], expected_code=2)
     empty.run("P-040-043-catalog-errors", ["comprobar", "--catalogo"], expected_code=0)

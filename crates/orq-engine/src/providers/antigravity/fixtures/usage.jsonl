@@ -1,0 +1,1 @@
+{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.62}]},{"name":"Claude and GPT models","buckets":[{"window":"weekly","remaining_fraction":0.9}]}]}}}

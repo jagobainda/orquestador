@@ -658,6 +658,161 @@ fn test_codex_por_limit_id() {
     );
 }
 
+fn antigravity_with_fake() -> Orq {
+    let orq = Orq::installed();
+    let status = Command::new(env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+        .args(["--edition", "2024", "-o"])
+        .arg(
+            orq.path("bin")
+                .join(format!("agy{}", env::consts::EXE_SUFFIX)),
+        )
+        .arg(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../orq-engine/src/providers/antigravity/fixtures/fake_diagnostics.rs"),
+        )
+        .status()
+        .unwrap();
+    assert!(status.success());
+    orq
+}
+
+#[test]
+fn check_reports_catalog_differences_in_order() {
+    let orq = antigravity_with_fake();
+    let base = include_str!("../../orq-engine/src/providers/antigravity/fixtures/models.tsv");
+    orq.respond(
+        "agy-models.tsv",
+        &format!("{base}gemini-4-carbon-high\tGemini 4 Carbon (High)\ngemini-3.7-flash\tGemini 3.7 Flash\n"),
+    );
+    let capacity = orq.capacity();
+    let check = orq.json(&["comprobar", "--catalogo", "--capacidad", &capacity]);
+    let antigravity = check["antigravity"].as_object().unwrap();
+    assert_eq!(antigravity["antigravity-cli"]["ok"], true);
+    assert_eq!(
+        antigravity["avisos_catalogo"],
+        json!([
+            {"tipo": "configurado_ausente", "modelo": "gemini-4-argon", "mensaje": "gemini-4-argon está habilitado en proveedores.json, pero el catálogo de esta sesión no lo ofrece: la selección lo excluye como no disponible"},
+            {"tipo": "configurado_ausente", "modelo": "gemini-3.8-flash", "mensaje": "gemini-3.8-flash está habilitado en proveedores.json, pero el catálogo de esta sesión no lo ofrece: la selección lo excluye como no disponible"},
+            {"tipo": "catalogo_sin_configurar", "modelo": "gemini-4-carbon", "mensaje": "gemini-4-carbon figura en el catálogo, pero no está en proveedores.json"}
+        ])
+    );
+    let keys: Vec<_> = antigravity.keys().map(String::as_str).collect();
+    assert_eq!(keys, ["antigravity-cli", "catalogo", "avisos_catalogo"]);
+    for model in ["gemini-3.7-flash", "gemini-pro-orchestrator-neon"] {
+        assert!(
+            antigravity["catalogo"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["id"] == model)
+        );
+    }
+    let saved: Value = serde_json::from_slice(&fs::read(capacity).unwrap()).unwrap();
+    for model in ["gemini-4-argon", "gemini-3.8-flash"] {
+        assert_eq!(
+            saved["modelos"][format!("antigravity/{model}")],
+            "no_disponible"
+        );
+    }
+    println!("comprobar {}", antigravity["avisos_catalogo"]);
+
+    let no_flag = orq.json(&["comprobar"]);
+    assert!(no_flag["antigravity"].get("avisos_catalogo").is_none());
+    assert!(check["claude"].get("avisos_catalogo").is_none());
+
+    orq.respond(
+        "agy-models.tsv",
+        &format!("{base}gemini-4-argon-high\tGemini 4 Argon (High)\ngemini-3.8-flash-high\tGemini 3.8 Flash (High)\n"),
+    );
+    let equal = orq.json(&["comprobar", "--catalogo"]);
+    assert!(equal["antigravity"]["catalogo"].is_array());
+    assert!(equal["antigravity"].get("avisos_catalogo").is_none());
+
+    fs::remove_file(orq.path("respuestas/agy-models.tsv")).unwrap();
+    let failed = orq.json(&["comprobar", "--catalogo"]);
+    assert!(
+        failed["antigravity"]["catalogo"]
+            .as_str()
+            .unwrap()
+            .contains("agy models falló")
+    );
+    assert!(failed["antigravity"].get("avisos_catalogo").is_none());
+}
+
+#[test]
+fn quota_reports_missing_antigravity_meter_only_for_current_automatic_reading() {
+    let orq = antigravity_with_fake();
+    let body = include_str!("../../orq-engine/src/providers/antigravity/fixtures/usage.jsonl");
+    orq.respond("agy-usage.jsonl", body);
+    let capacity = orq.capacity();
+    let args = [
+        "cuota",
+        "--proveedor",
+        "antigravity",
+        "--capacidad",
+        &capacity,
+    ];
+    let missing = orq.json(&args);
+    let argon = &missing["presupuestos"]["antigravity-argon"];
+    assert_eq!(argon.get("restante_pct"), Some(&Value::Null));
+    assert_eq!(argon["ventanas"], json!([]));
+    assert_eq!(
+        missing["presupuestos"]["antigravity-gemini"]["restante_pct"],
+        62.0
+    );
+    assert_eq!(
+        missing["presupuestos"]["antigravity-3p"]["restante_pct"],
+        90.0
+    );
+    assert_eq!(
+        missing["avisos"],
+        json!([
+            "antigravity: el presupuesto antigravity-argon no coincide con ningún medidor de esta lectura (gemini-4-argon): restante desconocido; el grupo puede no existir en el plan de la cuenta o el modelo puede haber cambiado de id"
+        ])
+    );
+    println!(
+        "cuota {}",
+        json!({"presupuestos": {"antigravity-argon": argon}, "avisos": missing["avisos"]})
+    );
+    for path in [orq.path("capacidad.json"), orq.root().join("capacity.json")] {
+        let saved: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(&saved["presupuestos"]["antigravity-argon"], argon);
+        assert!(
+            saved
+                .get("avisos")
+                .is_none_or(|warnings| warnings == &json!([]))
+        );
+    }
+
+    let manual = orq.json(&[
+        "cuota",
+        "--proveedor",
+        "antigravity",
+        "--presupuesto",
+        "antigravity-argon",
+        "--restante",
+        "42",
+        "--capacidad",
+        &capacity,
+    ]);
+    assert_eq!(manual["lectura"]["restante_pct"], 42.0);
+    assert_eq!(manual["avisos"], json!([]));
+
+    let mut usage: Value = serde_json::from_str(body).unwrap();
+    usage["command"]["data"]["groups"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "name": "Gemini 4 Argon", "buckets": [{"window": "weekly", "remaining_fraction": 0.85}]
+        }));
+    orq.respond("agy-usage.jsonl", &usage.to_string());
+    let recovered = orq.json(&args);
+    let argon = &recovered["presupuestos"]["antigravity-argon"];
+    assert_eq!(argon["restante_pct"], 85.0);
+    assert_eq!(argon["ventanas"][0]["id"], "gemini-4-argon:weekly");
+    assert_eq!(recovered["avisos"], json!([]));
+}
+
 #[test]
 fn test_claude_usage_report() {
     let orq = Orq::installed();

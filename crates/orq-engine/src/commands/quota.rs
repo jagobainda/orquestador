@@ -26,6 +26,7 @@ struct Reading {
     observation: Value,
     observations: Vec<(String, Value)>,
     warnings: Option<Vec<String>>,
+    missing_meter_warnings: Vec<Value>,
 }
 
 pub fn quota(
@@ -58,6 +59,14 @@ pub fn quota(
     }
     if context.uses_default_config() {
         update_cache(context, &reading.observations)?;
+    }
+    if !reading.missing_meter_warnings.is_empty() {
+        let warnings = capacity::list(&mut capacity, "avisos")?;
+        for warning in reading.missing_meter_warnings {
+            if !warnings.contains(&warning) {
+                warnings.push(warning);
+            }
+        }
     }
     Ok(json!({
         "lectura": reading.observation,
@@ -98,6 +107,7 @@ fn manual(
         observations: vec![(budget.to_owned(), observation.clone())],
         observation,
         warnings: None,
+        missing_meter_warnings: Vec::new(),
     })
 }
 
@@ -158,6 +168,7 @@ fn assign(context: &CommandContext, snapshot: &QuotaSnapshot) -> Result<Reading,
         .map_err(|error| CommandError::Invalid(error.to_string()))?;
     let mut used = vec![false; snapshot.meters.len()];
     let mut observations = Vec::new();
+    let mut missing_meter_warnings = Vec::new();
     for id in document["presupuestos"]
         .as_object()
         .into_iter()
@@ -180,6 +191,13 @@ fn assign(context: &CommandContext, snapshot: &QuotaSnapshot) -> Result<Reading,
                     .collect()
             })
             .unwrap_or_default();
+        if let Some(key) = key.filter(|_| matched.is_empty()) {
+            let provider = &snapshot.provider;
+            let matcher = python_text(&budget.meter[key]);
+            missing_meter_warnings.push(format!(
+                "{provider}: el presupuesto {id} no coincide con ningún medidor de esta lectura ({matcher}): restante desconocido; el grupo puede no existir en el plan de la cuenta o el modelo puede haber cambiado de id"
+            ).into());
+        }
         let mut remaining: Option<&Value> = None;
         for &index in &matched {
             used[index] = true;
@@ -235,6 +253,7 @@ fn assign(context: &CommandContext, snapshot: &QuotaSnapshot) -> Result<Reading,
         observation: serde_json::to_value(snapshot)?,
         observations,
         warnings: Some(warnings),
+        missing_meter_warnings,
     })
 }
 
