@@ -10,7 +10,7 @@ Add the optional `familias_confirmacion_lanzamiento` field to `politica.json` as
 
 Exclude models from listed families from controlled exploration. If no other eligible candidate can be explored, selection skips exploration and returns the best equivalent.
 
-Whenever the final chosen model belongs to a listed family—whether selected by quality, conservative tier, retry or `--forzar`, and regardless of prior first-use authorization—emit `requiere_confirmacion_lanzamiento: true` immediately after `autorizacion_pendiente` and append `Confirmación: <proveedor>/<modelo> pertenece a la familia <familia>, que requiere confirmación del usuario en cada lanzamiento.` to `explicacion`. Omit the key for all other families.
+Whenever the final chosen model belongs to a listed family—whether selected by quality, conservative tier, retry or `--forzar`, and regardless of prior first-use authorization—emit `requiere_confirmacion_lanzamiento: true` immediately after `autorizacion_pendiente` and append `Confirmación: <proveedor>/<modelo> pertenece a la familia <familia>, que requiere confirmación del usuario en cada lanzamiento.` to `explicacion` before any `Aviso:` line. Omit the key for all other families.
 
 ## Consequences
 

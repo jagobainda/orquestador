@@ -30,6 +30,27 @@ fn main() {
         print!("{}", response("claude-usage.jsonl").unwrap_or_default());
         return;
     }
+    if name == "agy" {
+        let file = match args.as_slice() {
+            [models] if models == "models" => Some("agy-models.tsv"),
+            [prompt, usage, output, json]
+                if prompt == "-p"
+                    && usage == "/usage"
+                    && output == "--output-format"
+                    && json == "json" =>
+            {
+                Some("agy-usage.jsonl")
+            }
+            _ => None,
+        };
+        if let Some(file) = file {
+            let Some(body) = response(file) else {
+                process::exit(1);
+            };
+            println!("{body}");
+            return;
+        }
+    }
     work(&args);
 }
 

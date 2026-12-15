@@ -687,6 +687,39 @@ fn metadata_explains_denied_actions_on_an_empty_response() {
     );
 }
 
+#[test]
+fn metadata_falls_back_to_jetski_stderr_when_denied_actions_names_no_action() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = contract::observed_run(dir.path(), "antigravity-cli");
+    let fake = FakeIo::default();
+    let denied = json!([{"display_name": "ReadFile"}]);
+    let jetski = r#"jetski: no output produced — a tool required the "read_file" permission that headless mode cannot prompt for, so it was auto-denied."#;
+    write(
+        &run.stdout,
+        &stream(&[json!({
+            "event": "result",
+            "result": {
+                "conversation_id": CONVERSATION,
+                "status": "SUCCESS",
+                "response": "",
+                "denied_actions": denied
+            }
+        })]),
+    );
+    write(&run.stderr, &format!("{jetski}\njetski: session finished\n"));
+    contract::assert_metadata(
+        &Adapter,
+        &run,
+        &fake,
+        metadata(json!({
+            "sesion": CONVERSATION,
+            "estado_resultado": "SUCCESS",
+            "acciones_denegadas": denied,
+            "error": jetski
+        })),
+    );
+}
+
 fn classify_stream(events: &[Value], state: WorkerExit) -> Option<WorkerOutcome> {
     let dir = tempfile::tempdir().unwrap();
     let run = contract::observed_run(dir.path(), "antigravity-cli");

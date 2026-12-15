@@ -1776,3 +1776,24 @@ fn launch_confirmation_flag_and_explanation_apply_for_forced_and_quality_selecti
             .ends_with(&format!("\n{expected_line}"))
     );
 }
+
+#[test]
+fn launch_confirmation_precedes_warnings_in_explanation() {
+    let mut fixture = Fixture::new();
+    fixture.policy.launch_confirmation_families = Some(vec!["gpt-sol".into()]);
+    let result = fixture
+        .select(&implementation(), &capacity(14, 80), Default::default())
+        .with_warnings(vec!["asignación huérfana".into()]);
+    assert_chosen(&result, SOL);
+    assert!(result.requires_launch_confirmation);
+    let confirmation = "Confirmación: codex/gpt-6.1-sol pertenece a la familia gpt-sol, que requiere confirmación del usuario en cada lanzamiento.";
+    let warning = "Aviso: asignación huérfana";
+    let confirmation_pos = result.explanation.find(confirmation).unwrap();
+    let warning_pos = result.explanation.find(warning).unwrap();
+    assert!(confirmation_pos < warning_pos, "{}", result.explanation);
+    assert!(
+        result
+            .explanation
+            .ends_with(&format!("\n{confirmation}\n{warning}"))
+    );
+}

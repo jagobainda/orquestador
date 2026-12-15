@@ -193,10 +193,16 @@ fn assign(context: &CommandContext, snapshot: &QuotaSnapshot) -> Result<Reading,
             .unwrap_or_default();
         if let Some(key) = key.filter(|_| matched.is_empty()) {
             let provider = &snapshot.provider;
-            let matcher = python_text(&budget.meter[key]);
-            missing_meter_warnings.push(format!(
-                "{provider}: el presupuesto {id} no coincide con ningún medidor de esta lectura ({matcher}): restante desconocido; el grupo puede no existir en el plan de la cuenta o el modelo puede haber cambiado de id"
-            ).into());
+            let matcher = match &budget.meter[key] {
+                Value::String(text) => text.clone(),
+                other => other.to_string(),
+            };
+            missing_meter_warnings.push(
+                format!(
+                    "{provider}: el presupuesto {id} no coincide con ningún medidor de esta lectura ({key} {matcher}): restante desconocido; el grupo puede no existir en el plan de la cuenta o el modelo puede haber cambiado de id"
+                )
+                .into(),
+            );
         }
         let mut remaining: Option<&Value> = None;
         for &index in &matched {

@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-const FAKE_NAMES: [&str; 3] = ["codex", "claude", "kimi"];
+const FAKE_NAMES: [&str; 4] = ["codex", "claude", "kimi", "agy"];
 const RESPONSES_ENV: &str = "ORQ_A13_RESPUESTAS";
 
 #[derive(Deserialize)]
@@ -658,28 +658,10 @@ fn test_codex_por_limit_id() {
     );
 }
 
-fn antigravity_with_fake() -> Orq {
-    let orq = Orq::installed();
-    let status = Command::new(env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
-        .args(["--edition", "2024", "-o"])
-        .arg(
-            orq.path("bin")
-                .join(format!("agy{}", env::consts::EXE_SUFFIX)),
-        )
-        .arg(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../orq-engine/src/providers/antigravity/fixtures/fake_diagnostics.rs"),
-        )
-        .status()
-        .unwrap();
-    assert!(status.success());
-    orq
-}
-
 #[test]
 fn check_reports_catalog_differences_in_order() {
-    let orq = antigravity_with_fake();
-    let base = include_str!("../../orq-engine/src/providers/antigravity/fixtures/models.tsv");
+    let orq = Orq::installed();
+    let base = include_str!("commands/agy-models.tsv");
     orq.respond(
         "agy-models.tsv",
         &format!("{base}gemini-4-carbon-high\tGemini 4 Carbon (High)\ngemini-3.7-flash\tGemini 3.7 Flash\n"),
@@ -741,8 +723,8 @@ fn check_reports_catalog_differences_in_order() {
 
 #[test]
 fn quota_reports_missing_antigravity_meter_only_for_current_automatic_reading() {
-    let orq = antigravity_with_fake();
-    let body = include_str!("../../orq-engine/src/providers/antigravity/fixtures/usage.jsonl");
+    let orq = Orq::installed();
+    let body = include_str!("commands/agy-usage.jsonl");
     orq.respond("agy-usage.jsonl", body);
     let capacity = orq.capacity();
     let args = [
@@ -767,7 +749,7 @@ fn quota_reports_missing_antigravity_meter_only_for_current_automatic_reading() 
     assert_eq!(
         missing["avisos"],
         json!([
-            "antigravity: el presupuesto antigravity-argon no coincide con ningún medidor de esta lectura (gemini-4-argon): restante desconocido; el grupo puede no existir en el plan de la cuenta o el modelo puede haber cambiado de id"
+            "antigravity: el presupuesto antigravity-argon no coincide con ningún medidor de esta lectura (limit_id gemini-4-argon): restante desconocido; el grupo puede no existir en el plan de la cuenta o el modelo puede haber cambiado de id"
         ])
     );
     println!(
@@ -838,6 +820,28 @@ fn test_claude_usage_report() {
             .unwrap()
             .iter()
             .any(|warning| { warning.as_str().unwrap().contains("opus") })
+    );
+}
+
+#[test]
+fn quota_reports_null_scope_for_missing_claude_meter() {
+    let orq = Orq::installed();
+    let report = json!({"type": "assistant", "usage_report": {
+        "session": {"total_cost_usd": 0},
+        "rate_limits": {"limits": [
+            {"kind": "weekly_model", "group": "weekly", "percent": 20, "resets_at": null, "scope": "opus",
+             "severity": "normal", "is_active": false}]}}});
+    orq.respond("claude-usage.jsonl", &format!("{report}\n"));
+    let quota = orq.json(&["cuota", "--proveedor", "claude"]);
+    let budget = &quota["presupuestos"]["claude-suscripcion"];
+    assert_eq!(budget.get("restante_pct"), Some(&Value::Null));
+    assert_eq!(budget["ventanas"], json!([]));
+    assert!(
+        quota["avisos"].as_array().unwrap().contains(&json!(
+            "claude: el presupuesto claude-suscripcion no coincide con ningún medidor de esta lectura (scope null): restante desconocido; el grupo puede no existir en el plan de la cuenta o el modelo puede haber cambiado de id"
+        )),
+        "{}",
+        quota["avisos"]
     );
 }
 

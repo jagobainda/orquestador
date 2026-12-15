@@ -112,14 +112,15 @@ pub(super) fn session_metadata(
         fields.insert("error".into(), error.into());
     }
     if !fields.contains_key("error") && report_text(&entries).is_none() {
-        let error = match fields.get("acciones_denegadas") {
-            Some(denied) => denied
-                .as_array()
-                .and_then(|actions| denied_error(actions, &entries)),
-            None => last_stderr_line(run, io, |line| {
-                jetski_permission_denial(line).then(|| line.to_owned())
-            }),
-        };
+        let error = fields
+            .get("acciones_denegadas")
+            .and_then(Value::as_array)
+            .and_then(|actions| denied_error(actions, &entries))
+            .or_else(|| {
+                last_stderr_line(run, io, |line| {
+                    jetski_permission_denial(line).then(|| line.to_owned())
+                })
+            });
         if let Some(error) = error {
             fields.insert("error".into(), redact_secrets(&error).into_owned().into());
         }

@@ -103,8 +103,8 @@ def probes(suite):
         py["stdout"] = pretty(check) + "\n"
     pair.run("P-037-048-204-catalog", ["comprobar", "--catalogo", "--orquestador", "codex",
              "--capacidad", "{dir}/probe.json"], transform=catalog_p037_048, expected_code=0)
-    antigravity_notices = with_quota_notices("antigravity", ("antigravity-argon", "gemini-4-argon"),
-                                           ("antigravity-3p", "claude-and-gpt-models"))
+    antigravity_notices = with_quota_notices("antigravity", ("antigravity-argon", "limit_id gemini-4-argon"),
+                                           ("antigravity-3p", "limit_id claude-and-gpt-models"))
     for provider in ("claude", "codex", "kimi", "antigravity"):
         pair.run("P-062-079-quota-" + provider, ["cuota", "--proveedor", provider, "--capacidad", "{dir}/quota.json"],
                  transform=antigravity_notices if provider == "antigravity" else None, expected_code=0)
@@ -120,7 +120,7 @@ def probes(suite):
         (side.path / "claude-usage.jsonl").write_bytes(b"{}\n")
     pair.run("P-038-disabled", ["comprobar"], expected_code=0)
     pair.run("P-065-077-unknown-claude", ["cuota", "--proveedor", "claude", "--capacidad", "{dir}/quota.json"],
-             transform=with_quota_notices("claude", ("claude-suscripcion", "None")), expected_code=0)
+             transform=with_quota_notices("claude", ("claude-suscripcion", "scope null")), expected_code=0)
     empty = Pair(suite, "no-catalog")
     empty.run("P-084-missing-catalog", ["modelos", "--proveedor", "codex"], expected_code=2)
     empty.run("P-040-043-catalog-errors", ["comprobar", "--catalogo"], expected_code=0)
