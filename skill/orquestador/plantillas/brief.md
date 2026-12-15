@@ -2,7 +2,7 @@
 
 Completar los marcadores con valores reales. Guardar el bloque común una vez y un archivo separado por pista; concatenarlos con una separación de líneas. No enviar esta explicación como encargo. Antes de quitar una regla del bloque común, comprueba en las notas de evaluación del histórico que su fallo ya no aparece con ningún proveedor.
 
-Da en el bloque de pista una sola ruta absoluta por skill obligatoria (`always`, más `checklist` y `security-audit` cuando correspondan), la del proveedor del trabajador, sin alternativas. Para Antigravity o Kimi en solo lectura (revisión o exploración), incluye en `add_dir` el directorio de cada ruta. Antigravity ya añade `~/.claude/skills`. Declara explícitamente los directorios que falten, como `~/.agents/skills`.
+Da en el bloque de pista una sola ruta absoluta por skill obligatoria (`always`, más `checklist` y `security-audit` cuando correspondan), la del proveedor del trabajador, sin alternativas. Antigravity y Kimi ya añaden `~/.claude/skills` y `~/.agents/skills`; en solo lectura (revisión o exploración), incluye en `add_dir` solo los directorios de skills que queden fuera de esas raíces.
 
 ## Bloque común
 

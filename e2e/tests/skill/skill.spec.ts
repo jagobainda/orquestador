@@ -155,16 +155,13 @@ test("worker briefs resolve one accessible path per required skill", () => {
     expect.soft(markdown, file).toContain("la del proveedor del trabajador");
     expect
       .soft(markdown, file)
-      .toMatch(
-        /Antigravity o Kimi en solo lectura \(revisión o exploración\)[^.\n]+`add_dir` el directorio de cada ruta/,
+      .toContain(
+        "Antigravity y Kimi ya añaden `~/.claude/skills` y `~/.agents/skills`",
       );
     expect
       .soft(markdown, file)
-      .toContain("Antigravity ya añade `~/.claude/skills`");
-    expect
-      .soft(markdown, file)
       .toMatch(
-        /Declara explícitamente los directorios que falten[^.\n]+`~\/\.agents\/skills`/,
+        /en solo lectura \(revisión o exploración\), incluye en `add_dir`[^.\n]+fuera de esas raíces/,
       );
   }
 
