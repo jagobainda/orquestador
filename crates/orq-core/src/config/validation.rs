@@ -479,18 +479,35 @@ fn model_errors(
         errors.push(format!("{path}: un modelo habilitado necesita gama"));
     }
     let efforts = field(model, "esfuerzos");
-    let efforts = if efforts.is_null()
-        || efforts
-            .as_array()
-            .is_some_and(|efforts| efforts.iter().all(|effort| includes(effort_order, effort)))
-    {
-        efforts
-    } else {
-        errors.push(format!(
-            "{path}.esfuerzos: lista null o subconjunto de orden_esfuerzos {}",
-            python_list_repr(effort_order)
-        ));
-        &Value::Null
+    let efforts = match efforts {
+        Value::Array(values)
+            if values
+                .iter()
+                .all(|value| value.as_str().is_some_and(|effort| EFFORT.is_match(effort))) =>
+        {
+            let missing: Vec<_> = values
+                .iter()
+                .filter(|effort| !includes(effort_order, effort))
+                .cloned()
+                .collect();
+            if missing.is_empty() {
+                efforts
+            } else {
+                errors.push(format!(
+                    "{path}.esfuerzos: faltan en orden_esfuerzos los esfuerzos {}. Quita esos valores de esfuerzos o añádelos a orden_esfuerzos",
+                    python_list_repr(&missing)
+                ));
+                &Value::Null
+            }
+        }
+        Value::Null => efforts,
+        _ => {
+            errors.push(format!(
+                "{path}.esfuerzos: lista null o subconjunto de orden_esfuerzos {}",
+                python_list_repr(effort_order)
+            ));
+            &Value::Null
+        }
     };
     let effort = field(model, "esfuerzo");
     let allows_effort = |effort| {

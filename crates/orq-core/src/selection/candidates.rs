@@ -2,7 +2,9 @@ use std::cmp::Ordering;
 
 use chrono::{DateTime, Utc};
 
-use crate::config::{Config, Integration, Model, Policy, Provider, TIERS, resolve_effort};
+use crate::config::{
+    Config, Integration, Model, Policy, Provider, TIERS, resolve_effort, same_model,
+};
 use crate::provider::ProviderDescriptor;
 use crate::rounding::round_half_even;
 
@@ -57,6 +59,13 @@ pub(super) enum EvidenceClass {
     BelowMinimum = 2,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Independence {
+    Independent,
+    SameProvider,
+    SameModel,
+}
+
 #[derive(Clone)]
 pub(super) struct Candidate<'a> {
     pub provider: &'a Provider,
@@ -73,6 +82,7 @@ pub(super) struct Candidate<'a> {
     pub quota: Option<QuotaAssessment>,
     pub unsandboxed: bool,
     pub brief_budget: Option<(&'a str, String)>,
+    independence: Independence,
 }
 
 impl<'a> Candidate<'a> {
@@ -98,6 +108,7 @@ impl<'a> Candidate<'a> {
             quota: None,
             unsandboxed: false,
             brief_budget: None,
+            independence: Independence::Independent,
         }
     }
 
@@ -141,6 +152,7 @@ pub(super) struct Eligibility<'a> {
     pub capacity: &'a Capacity,
     pub descriptors: &'a [ProviderDescriptor],
     pub state: &'a ModelState,
+    pub authors: &'a [String],
     pub exclusions: &'a [String],
     pub now: DateTime<Utc>,
 }
@@ -171,6 +183,12 @@ impl<'a> Eligibility<'a> {
         }
         if self.exclusions.contains(&candidate.reference) {
             return Ok(Some("descartado por el usuario para esta tarea".into()));
+        }
+        if role == "revision" {
+            candidate.independence = self.independence(candidate);
+            if candidate.independence == Independence::SameModel {
+                return Ok(Some("mismo modelo que un autor de la tarea".into()));
+            }
         }
         if let Some(reason) = nonempty_prohibition(self.policy, provider, model) {
             return Ok(Some(format!("prohibido: {reason}")));
@@ -276,6 +294,24 @@ impl<'a> Eligibility<'a> {
                 .push(format!("reserva ignorada: {reason}"));
         }
         Ok(self.concurrency_exclusion(candidate, state, forced))
+    }
+
+    fn independence(&self, candidate: &Candidate<'_>) -> Independence {
+        if self
+            .authors
+            .iter()
+            .any(|author| same_model(self.config, author, &candidate.reference))
+        {
+            Independence::SameModel
+        } else if self
+            .authors
+            .iter()
+            .any(|author| author.split('/').next() == Some(candidate.provider.id.as_str()))
+        {
+            Independence::SameProvider
+        } else {
+            Independence::Independent
+        }
     }
 
     fn concurrency_exclusion(
@@ -412,24 +448,9 @@ pub(super) fn compare(
     left: &Candidate<'_>,
     right: &Candidate<'_>,
     role: &str,
-    authors: &[String],
     margin: f64,
     minimum: f64,
 ) -> Ordering {
-    let independence = |candidate: &Candidate<'_>| {
-        if role != "revision" {
-            0
-        } else if authors.contains(&candidate.reference) {
-            2
-        } else if authors
-            .iter()
-            .any(|author| author.split('/').next() == Some(candidate.provider.id.as_str()))
-        {
-            1
-        } else {
-            0
-        }
-    };
     let read_only = |candidate: &Candidate<'_>| {
         candidate
             .integration
@@ -437,8 +458,8 @@ pub(super) fn compare(
             .map(|integration| read_only_rank(&integration.solo_lectura))
     };
     let quota_state = |candidate: &Candidate<'_>| candidate.quota.as_ref().map(|quota| quota.state);
-    independence(left)
-        .cmp(&independence(right))
+    left.independence
+        .cmp(&right.independence)
         .then_with(|| quota_state(left).cmp(&quota_state(right)))
         .then_with(|| read_only(left).cmp(&read_only(right)))
         .then_with(|| {

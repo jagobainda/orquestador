@@ -140,6 +140,33 @@ pub fn find_model<'a>(
         .ok_or_else(|| LookupError(format!("modelo desconocido en {provider}: {id_or_alias}")))
 }
 
+pub fn same_model(config: &Config, left: &str, right: &str) -> bool {
+    let (Some((left_provider, left_id)), Some((right_provider, right_id))) =
+        (left.split_once('/'), right.split_once('/'))
+    else {
+        return false;
+    };
+    if left_id == right_id {
+        return true;
+    }
+
+    let family_version = |provider, id| {
+        let model = find_provider(config, provider)
+            .ok()?
+            .models
+            .iter()
+            .find(|model| model.id == id)?;
+        let family = model.family.as_str().filter(|family| !family.is_empty())?;
+        let version = model
+            .version
+            .as_str()
+            .filter(|version| !version.is_empty())?;
+        Some((family, version))
+    };
+    family_version(left_provider, left_id)
+        .is_some_and(|identity| family_version(right_provider, right_id) == Some(identity))
+}
+
 pub fn validate_task_taxonomy<'a>(
     taxonomy: &BTreeMap<String, Vec<Value>>,
     categories: &'a Value,

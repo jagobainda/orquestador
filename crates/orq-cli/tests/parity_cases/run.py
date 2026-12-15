@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from harness import HERE, TESTS, Pair, Suite, read_json
-from differences import global_cases, record_cases
+from differences import global_cases, record_cases, review_author_exclusion
 from deadlines import deadline
 from edge_cases import (config_edges, configuration_overrides, default_routes, existing_database, lifecycle,
                         selection_edges, selection_overrides, windows_shim)
@@ -39,7 +39,9 @@ def imported(suite, group):
         name = group + "/" + case["nombre"]
         if "antes" in case:
             pair.run(name + "/setup", case["antes"], expected_code=0)
-        pair.run(name, case["args"], case.get("stdin", ""), expected_code=codes[case["nombre"]])
+        transform = review_author_exclusion if name == "selection/seleccionar_revision_independiente" else None
+        pair.run(name, case["args"], case.get("stdin", ""), transform=transform,
+                 expected_code=codes[case["nombre"]])
 
 
 def main():

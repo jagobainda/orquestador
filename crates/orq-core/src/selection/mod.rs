@@ -162,6 +162,7 @@ pub fn select_with_override(
         capacity,
         descriptors,
         state,
+        authors: options.authors,
         exclusions: options.excluded,
         now,
     };
@@ -355,7 +356,6 @@ fn rank_candidates(
             left,
             right,
             &task.role,
-            options.authors,
             thresholds.margin,
             thresholds.minimum,
         )

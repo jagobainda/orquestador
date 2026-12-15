@@ -204,6 +204,22 @@ def config_edges(suite):
     pair.run("P-034-invalid-json", ["validar"], transform=diagnostic("JSON no válido", "JSON no válido"),
              expected_code=2)
 
+    pair = Pair(suite, "unlisted-effort", "selection")
+    for side in pair.sides:
+        path = side.path / "providers.json"
+        config = read_json(path)
+        config["proveedores"][0]["modelos"][0]["esfuerzos"].append("persistent")
+        path.write_text(pretty(config), encoding="utf-8")
+    def unlisted_effort(py, rs):
+        prefix = "  - proveedores[sim].modelos[a].esfuerzos:"
+        old = f"{prefix} lista null o subconjunto de orden_esfuerzos ['bajo', 'alto']"
+        new = (f"{prefix} faltan en orden_esfuerzos los esfuerzos ['persistent']. "
+               "Quita esos valores de esfuerzos o añádelos a orden_esfuerzos")
+        assert old in py["stderr"].splitlines()
+        assert new in rs["stderr"].splitlines()
+        py["stderr"] = py["stderr"].replace(old, new, 1)
+    pair.run("P-034-unlisted-model-effort", ["validar"], transform=unlisted_effort, expected_code=2)
+
 
 def default_routes(suite):
     pair = Pair(suite, "default-routes")

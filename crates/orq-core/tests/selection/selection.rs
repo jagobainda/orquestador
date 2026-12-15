@@ -1,7 +1,9 @@
 use chrono::{DateTime, TimeDelta, Utc};
 use serde_json::{Number, json};
 
-use orq_core::config::{Config, Model, Policy, ValidationRegistry, find_model, validate_providers};
+use orq_core::config::{
+    Config, Model, Policy, ValidationRegistry, find_model, same_model, validate_providers,
+};
 use orq_core::provider::{IntegrationDescriptor, IntegrationKind, ProviderDescriptor};
 use orq_core::selection::*;
 
@@ -1037,6 +1039,91 @@ fn test_revision_independiente_y_solo_lectura() {
 }
 
 #[test]
+fn review_excludes_every_route_to_an_author_model() {
+    let mut fixture = Fixture::new();
+    fixture.model_mut(NEON).family = json!("claude-opus");
+    fixture.model_mut(NEON).version = json!("5.5");
+    let review = Task {
+        role: "revision".into(),
+        ..task("revision", 2, "alta")
+    };
+    let mut readings = capacity(95, 95);
+    antigravity(&mut readings, 95, 95, 95);
+
+    let result = fixture.select(
+        &review,
+        &readings,
+        SelectionOptions {
+            authors: &[OPUS.into()],
+            ..Default::default()
+        },
+    );
+
+    for reference in [OPUS, THIRD_PARTY_OPUS, NEON] {
+        assert_eq!(
+            candidate(&result, reference).excluded.as_deref(),
+            Some("mismo modelo que un autor de la tarea")
+        );
+    }
+    let selected = chosen(&result).unwrap();
+    assert!(!same_model(&fixture.config, OPUS, &selected));
+}
+
+#[test]
+fn implementation_keeps_author_models_and_excludes_only_the_requested_reference() {
+    let fixture = Fixture::new();
+    let implementation = task("implementacion", 2, "media");
+    let mut readings = capacity(95, 95);
+    antigravity(&mut readings, 95, 95, 95);
+    let options = SelectionOptions {
+        authors: &[OPUS.into()],
+        ..Default::default()
+    };
+
+    let result = fixture.select(&implementation, &readings, options);
+    assert!(candidate(&result, THIRD_PARTY_OPUS).excluded.is_none());
+
+    let result = fixture.select(
+        &implementation,
+        &readings,
+        SelectionOptions {
+            excluded: &[THIRD_PARTY_OPUS.into()],
+            ..options
+        },
+    );
+    assert!(candidate(&result, OPUS).excluded.is_none());
+    assert_excluded(
+        &result,
+        THIRD_PARTY_OPUS,
+        "descartado por el usuario para esta tarea",
+    );
+}
+
+#[test]
+fn model_identity_preserves_slashes_and_requires_both_metadata_fields() {
+    let mut fixture = Fixture::new();
+    assert!(same_model(
+        &fixture.config,
+        KIMI,
+        "other/kimi-code/k3.1-pro"
+    ));
+    assert!(!same_model(&fixture.config, KIMI, "other/k3.1-pro"));
+    assert!(!same_model(
+        &fixture.config,
+        KIMI,
+        "other/unrelated/k3.1-pro"
+    ));
+
+    for reference in [OPUS, NEON] {
+        let model = fixture.model_mut(reference);
+        model.family = json!("claude-opus");
+        model.version = json!("");
+    }
+    assert!(!same_model(&fixture.config, OPUS, NEON));
+    assert!(same_model(&fixture.config, OPUS, THIRD_PARTY_OPUS));
+}
+
+#[test]
 fn test_exploracion_limitada_al_bajo_riesgo() {
     let fixture = Fixture::new();
     let mut task = Task {
@@ -1141,7 +1228,9 @@ fn test_revision_prefiere_otro_proveedor_con_cuota_conocida() {
     observe(&mut readings, "kimi-suscripcion", 5);
     antigravity(&mut readings, 5, 5, 5);
     let result = fixture.select(&review, &readings, options);
-    assert!(authors.contains(&chosen(&result).unwrap()));
+    assert!(result.chosen.is_none());
+    assert_excluded(&result, OPUS, "mismo modelo que un autor de la tarea");
+    assert_excluded(&result, SOL, "mismo modelo que un autor de la tarea");
 }
 
 #[test]

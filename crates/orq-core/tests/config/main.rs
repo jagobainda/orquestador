@@ -259,6 +259,25 @@ fn test_esfuerzo_no_admitido() {
 }
 
 #[test]
+fn unlisted_model_effort_names_the_effort_and_both_fixes() {
+    let (mut providers, _) = raw();
+    let codex = entry(&mut providers["proveedores"], "codex");
+    let model = entry(&mut codex["modelos"], "gpt-6-luna");
+    model["esfuerzos"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("persistent"));
+    model["esfuerzo"] = Value::Null;
+
+    assert_eq!(
+        validate_providers(&providers, &registry()),
+        [
+            "proveedores[codex].modelos[gpt-6-luna].esfuerzos: faltan en orden_esfuerzos los esfuerzos ['persistent']. Quita esos valores de esfuerzos o añádelos a orden_esfuerzos"
+        ]
+    );
+}
+
+#[test]
 fn test_presupuesto_inexistente_o_ajeno() {
     let (mut providers, _) = raw();
     let claude = entry(&mut providers["proveedores"], "claude");

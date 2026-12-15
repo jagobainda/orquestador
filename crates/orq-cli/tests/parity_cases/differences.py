@@ -10,6 +10,19 @@ def absent_history_p017(py, rs):
     assert json.loads(py.pop("file:history.sqlite3"))["user_version"] == [[3]]
 
 
+def review_author_exclusion(py, _rs):
+    selection = json.loads(py["stdout"])
+    candidates = selection["candidatos"]
+    author = next(candidate for candidate in candidates if candidate["ref"] == "sim/a")
+    assert author["excluido"] is None and author["clase"] == 1 and author["cuota"] == "normal"
+    candidates.remove(author)
+    candidates.append({"ref": "sim/a", "excluido": "mismo modelo que un autor de la tarea"})
+    for field in ("motivo", "explicacion"):
+        assert "misma gama que sim/c, sim/a:" in selection[field]
+        selection[field] = selection[field].replace("misma gama que sim/c, sim/a:", "misma gama que sim/c:")
+    py["stdout"] = pretty(selection) + "\n"
+
+
 def diagnostic(py_phrase, rust_phrase, channel="stderr"):
     def compare(py, rs):
         assert py_phrase in py[channel], py
