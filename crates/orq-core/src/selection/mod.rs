@@ -244,7 +244,7 @@ pub fn select_with_override(
     let index = candidate.order;
     candidates[index] = candidate;
     Ok(build_result(
-        task,
+        &input,
         "delegar",
         Some((&candidates[index], false)),
         &candidates,
@@ -274,7 +274,7 @@ fn rank_candidates(
     } = *input;
     if action == "detener" {
         return Ok(build_result(
-            task,
+            input,
             action,
             None,
             &[],
@@ -305,7 +305,7 @@ fn rank_candidates(
                 "no penaliza la capacidad del modelo"
             };
             return Ok(build_result(
-                task,
+                input,
                 action,
                 Some((&candidates[index], false)),
                 candidates,
@@ -343,7 +343,7 @@ fn rank_candidates(
         .collect();
     if eligible.is_empty() {
         return Ok(build_result(
-            task, "esperar_o_resolver_directamente", None, candidates, thresholds.minimum,
+            input, "esperar_o_resolver_directamente", None, candidates, thresholds.minimum,
             "ningún candidato cumple capacidades, calidad mínima y cuota; secuenciar, esperar reset o resolver directamente".into(),
             state,
         ));
@@ -373,7 +373,7 @@ fn rank_candidates(
         action,
     )?;
     Ok(build_result(
-        task,
+        input,
         action,
         Some((chosen, exploration.is_some())),
         candidates,
@@ -488,6 +488,7 @@ fn exploration_candidate<'a>(
                     .quota
                     .as_ref()
                     .is_some_and(|quota| quota.state == QuotaState::Normal)
+                && !policy.requires_launch_confirmation(&candidate.model.family)
                 && !equivalents
                     .iter()
                     .any(|equivalent| candidate.order == equivalent.order)

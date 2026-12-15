@@ -12,8 +12,8 @@ use crate::python::{python_repr, python_string_repr, python_text, python_truth};
 use prohibition::first_prohibition;
 pub use prohibition::prohibition;
 pub use types::{
-    Budget, ClaudeTier, Config, EscalationPolicy, ExplorationPolicy, Integration, Model, Object,
-    Policy, Prohibition, Provider, SelectionPolicy,
+    Budget, ClaudeTier, Config, DEFAULT_LAUNCH_CONFIRMATION_FAMILIES, EscalationPolicy,
+    ExplorationPolicy, Integration, Model, Object, Policy, Prohibition, Provider, SelectionPolicy,
 };
 pub use validation::{
     CRITICALITIES, MODEL, ROLES, TIERS, ValidationRegistry, validate_policy,

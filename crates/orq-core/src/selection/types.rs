@@ -357,6 +357,11 @@ pub struct SelectionResult {
     pub requires_user_authorization: bool,
     #[serde(rename = "autorizacion_pendiente")]
     pub pending_authorization: Option<PendingAuthorization>,
+    #[serde(
+        rename = "requiere_confirmacion_lanzamiento",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub requires_launch_confirmation: bool,
     #[serde(rename = "motivo")]
     pub reason: String,
     #[serde(rename = "limitaciones")]

@@ -1591,3 +1591,188 @@ fn evidence_motive_distinguishes_low_weight_from_low_lower_bound() {
         result.reason
     );
 }
+
+#[test]
+fn exploration_skips_launch_confirmation_families_and_keeps_other_families() {
+    const SOL_62: &str = "codex/gpt-6.2-sol";
+    const ASTRA_63: &str = "codex/gpt-6.3-astra";
+    let mut fixture = Fixture::new();
+    fixture.policy.exploration.criticalities = Some(json!(["baja", "media"]));
+    let codex = fixture
+        .config
+        .providers
+        .iter_mut()
+        .find(|provider| provider.id == "codex")
+        .unwrap();
+    codex.models[0].id = "gpt-6.2-sol".into();
+    codex.models[0].version = json!("6.2");
+    codex.models.push(
+        serde_json::from_value(json!({
+            "id": "gpt-6.3-astra",
+            "familia": "gpt-astra",
+            "version": "6.3",
+            "gama": "premium",
+            "habilitado": true,
+            "esfuerzos": ["low", "medium", "high", "xhigh", "max", "ultra"],
+            "esfuerzo": "high",
+            "presupuestos": ["codex-suscripcion"]
+        }))
+        .unwrap(),
+    );
+    for provider in &mut fixture.config.providers {
+        if provider.id != "codex" {
+            provider.enabled = false;
+        }
+    }
+    fixture.seed(
+        SOL_62,
+        8,
+        Seed {
+            category: "testing",
+            complexity: 3,
+            quality: 0.92,
+            ..Seed::default()
+        },
+    );
+    let testing_task = Task {
+        verifiable: true,
+        reversible: true,
+        ..task("testing", 3, "media")
+    };
+    let readings = capacity(80, 80);
+    let options = SelectionOptions {
+        prior_explorations: Some(&[false; 5]),
+        ..Default::default()
+    };
+
+    let result = fixture.select(&testing_task, &readings, options);
+    assert_chosen(&result, SOL_62);
+    assert!(!result.exploration);
+    assert!(!result.requires_launch_confirmation);
+    let serialized = serde_json::to_value(&result).unwrap();
+    assert!(
+        serialized
+            .get("requiere_confirmacion_lanzamiento")
+            .is_none()
+    );
+    assert!(!result.explanation.contains("Confirmación:"));
+
+    fixture.policy.launch_confirmation_families = Some(Vec::new());
+    let explored_without_guard = fixture.select(&testing_task, &readings, options);
+    assert_chosen(&explored_without_guard, ASTRA_63);
+    assert!(explored_without_guard.exploration);
+
+    fixture.policy.launch_confirmation_families = None;
+    fixture
+        .config
+        .providers
+        .iter_mut()
+        .find(|provider| provider.id == "antigravity")
+        .unwrap()
+        .enabled = true;
+    let mut readings_with_neon = readings;
+    antigravity(&mut readings_with_neon, 80, 10, 10);
+    let explored = fixture.select(&testing_task, &readings_with_neon, options);
+    assert_chosen(&explored, NEON);
+    assert!(explored.exploration);
+    assert!(!explored.requires_launch_confirmation);
+}
+
+#[test]
+fn launch_confirmation_flag_and_explanation_apply_for_forced_and_quality_selections() {
+    const SOL_62: &str = "codex/gpt-6.2-sol";
+    const ASTRA_63: &str = "codex/gpt-6.3-astra";
+    let mut fixture = Fixture::new();
+    let codex = fixture
+        .config
+        .providers
+        .iter_mut()
+        .find(|provider| provider.id == "codex")
+        .unwrap();
+    codex.models[0].id = "gpt-6.2-sol".into();
+    codex.models[0].version = json!("6.2");
+    codex.models.push(
+        serde_json::from_value(json!({
+            "id": "gpt-6.3-astra",
+            "familia": "gpt-astra",
+            "version": "6.3",
+            "gama": "premium",
+            "habilitado": true,
+            "esfuerzos": ["low", "medium", "high", "xhigh", "max", "ultra"],
+            "esfuerzo": "high",
+            "presupuestos": ["codex-suscripcion"]
+        }))
+        .unwrap(),
+    );
+    for provider in &mut fixture.config.providers {
+        if provider.id != "codex" {
+            provider.enabled = false;
+        }
+    }
+    let testing_task = task("testing", 3, "media");
+    let readings = capacity(80, 80);
+    let expected_line = "Confirmación: codex/gpt-6.3-astra pertenece a la familia gpt-astra, que requiere confirmación del usuario en cada lanzamiento.";
+
+    let mut state = ModelState::default();
+    state.authorized.insert(key(ASTRA_63, "6.3"));
+    let forced = fixture.select_forced(
+        &testing_task,
+        &readings,
+        SelectionOptions {
+            model_state: Some(&state),
+            ..Default::default()
+        },
+        Some(ForcedChoice {
+            reference: ASTRA_63,
+            reason: "usuario pidió Astra",
+        }),
+    );
+    assert_chosen(&forced, ASTRA_63);
+    assert!(!forced.requires_user_authorization);
+    assert!(forced.requires_launch_confirmation);
+    assert!(forced.explanation.ends_with(&format!("\n{expected_line}")));
+    let raw = serde_json::to_string(&forced).unwrap();
+    let pending_pos = raw.find("\"autorizacion_pendiente\"").unwrap();
+    let confirm_pos = raw
+        .find("\"requiere_confirmacion_lanzamiento\":true")
+        .unwrap();
+    let reason_pos = raw.find("\"motivo\"").unwrap();
+    assert!(pending_pos < confirm_pos && confirm_pos < reason_pos);
+
+    fixture.seed(
+        SOL_62,
+        8,
+        Seed {
+            category: "testing",
+            complexity: 3,
+            quality: 0.78,
+            ..Seed::default()
+        },
+    );
+    fixture.seed(
+        ASTRA_63,
+        8,
+        Seed {
+            category: "testing",
+            complexity: 3,
+            quality: 0.98,
+            ..Seed::default()
+        },
+    );
+    let by_quality = fixture.select(
+        &testing_task,
+        &readings,
+        SelectionOptions {
+            model_state: Some(&state),
+            ..Default::default()
+        },
+    );
+    assert_chosen(&by_quality, ASTRA_63);
+    assert!(!by_quality.exploration);
+    assert!(by_quality.requires_launch_confirmation);
+    assert!(
+        by_quality
+            .explanation
+            .ends_with(&format!("\n{expected_line}"))
+    );
+}

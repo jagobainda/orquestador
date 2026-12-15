@@ -159,6 +159,9 @@ pub struct Model {
     pub extra: Object,
 }
 
+pub const DEFAULT_LAUNCH_CONFIRMATION_FAMILIES: [&str; 3] =
+    ["claude-fable", "gpt-astra", "gemini-carbon"];
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Policy {
     #[serde(rename = "version_esquema")]
@@ -171,6 +174,12 @@ pub struct Policy {
         skip_serializing_if = "Option::is_none"
     )]
     pub prohibited_models: Option<Vec<Prohibition>>,
+    #[serde(
+        rename = "familias_confirmacion_lanzamiento",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub launch_confirmation_families: Option<Vec<String>>,
     #[serde(rename = "reserva_orquestador_pct")]
     pub orchestrator_reserve_pct: Number,
     #[serde(
@@ -189,6 +198,18 @@ pub struct Policy {
     pub escalation: EscalationPolicy,
     #[serde(flatten)]
     pub extra: Object,
+}
+
+impl Policy {
+    pub fn requires_launch_confirmation(&self, family: &Value) -> bool {
+        let Some(family) = family.as_str() else {
+            return false;
+        };
+        match &self.launch_confirmation_families {
+            Some(families) => families.iter().any(|item| item == family),
+            None => DEFAULT_LAUNCH_CONFIRMATION_FAMILIES.contains(&family),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

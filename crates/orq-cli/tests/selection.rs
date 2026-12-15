@@ -1050,3 +1050,71 @@ fn forced_selection_lists_bypassed_limits_when_no_model_would_be_chosen() {
             .all(|note| !note.as_str().unwrap().starts_with("evidencia ignorada:"))
     );
 }
+
+#[test]
+fn cli_select_marks_launch_confirmation_family_and_validates_policy_field() {
+    let orq = Orq::new();
+    let config_path = orq.dir.path().join("proveedores.json");
+    let policy_path = orq.dir.path().join("politica.json");
+    let mut config: Value = serde_json::from_str(&read_fixture("proveedores.json")).unwrap();
+    config["proveedores"][0]["modelos"][1]["familia"] = json!("gpt-astra");
+    fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+    fs::write(&policy_path, orq_engine::store::config::DEFAULT_POLICY).unwrap();
+
+    let task = task("T1", "implementacion", "testing", "media").to_string();
+    let capacity = orq.capacity();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_orq"))
+            .env("ORQ_DATA_DIR", orq.dir.path().join("datos"))
+            .arg("--config")
+            .arg(&config_path)
+            .arg("--politica")
+            .arg(&policy_path)
+            .arg("--db")
+            .arg(orq.db())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+
+    let output = run(&[
+        "seleccionar",
+        "--tarea",
+        &task,
+        "--capacidad",
+        &capacity,
+        "--forzar",
+        "sim/b",
+        "--motivo",
+        "confirmación explícita",
+    ]);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    let pending_pos = stdout.find("\"autorizacion_pendiente\"").unwrap();
+    let confirm_pos = stdout
+        .find("\"requiere_confirmacion_lanzamiento\": true")
+        .unwrap();
+    let reason_pos = stdout.find("\"motivo\"").unwrap();
+    assert!(pending_pos < confirm_pos && confirm_pos < reason_pos);
+    let selection: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(selection["requiere_confirmacion_lanzamiento"], true);
+    assert!(
+        selection["explicacion"]
+            .as_str()
+            .unwrap()
+            .ends_with(
+                "\nConfirmación: sim/b pertenece a la familia gpt-astra, que requiere confirmación del usuario en cada lanzamiento."
+            )
+    );
+
+    let mut invalid_policy: Value =
+        serde_json::from_str(orq_engine::store::config::DEFAULT_POLICY).unwrap();
+    invalid_policy["familias_confirmacion_lanzamiento"] = json!([""]);
+    fs::write(&policy_path, serde_json::to_vec(&invalid_policy).unwrap()).unwrap();
+    let rejected = run(&["validar"]);
+    assert_eq!(rejected.status.code(), Some(2));
+    assert!(
+        text(&rejected.stderr)
+            .contains("familias_confirmacion_lanzamiento: lista de cadenas no vacías")
+    );
+}

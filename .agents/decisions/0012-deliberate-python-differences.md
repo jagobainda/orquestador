@@ -29,6 +29,7 @@ The P-001–205 matrix is the compatibility baseline. Several observed defects w
 | P-031–036, P-184–189 | Validate the optional `equivalente_claude` tier and expose it through `modelo equivalente` ([ADR 0044](0044-selection-overrides.md)). |
 | P-031–036, P-139 | Validate the optional reserve release interval and apply it to provider budgets before reset ([ADR 0044](0044-selection-overrides.md)). |
 | P-132–152 | Support manual selection with `--forzar` and retain its motive with the automatic alternative ([ADR 0044](0044-selection-overrides.md)). |
+| P-031–036, P-132–152, P-201 | Validate the optional `familias_confirmacion_lanzamiento` list (defaulting to `["claude-fable", "gpt-astra", "gemini-carbon"]` when absent), exclude listed families from controlled exploration while keeping the exploration fraction rule for other families, and emit `requiere_confirmacion_lanzamiento: true` with the `Confirmación:` explanation line whenever a listed family is chosen ([ADR 0045](0045-launch-confirmation-families.md)). |
 | P-139 | Report median observed consumption against headroom above the active reserve. |
 | P-054–058 | Automatic `cuota` exits 2 without probing a disabled provider. Manual budget readings are still accepted. |
 | P-133, P-156 | Validate selection categories and subcategory even without registration, with the same code and diagnostics as task registration. |

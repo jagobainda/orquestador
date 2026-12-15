@@ -4,7 +4,7 @@ use crate::python::python_text;
 
 use super::{
     AuthorizationOption, CandidateOutput, Confidence, ModelState, PendingAuthorization,
-    SelectedModel, SelectionResult, Task, candidates::Candidate, float_text,
+    SelectedModel, SelectionInput, SelectionResult, Task, candidates::Candidate, float_text,
 };
 
 const AUTHORIZATION_OPTIONS: [AuthorizationOption; 3] = [
@@ -23,7 +23,7 @@ const AUTHORIZATION_OPTIONS: [AuthorizationOption; 3] = [
 ];
 
 pub(super) fn build_result(
-    task: &Task,
+    input: &SelectionInput<'_>,
     action: &str,
     choice: Option<(&Candidate<'_>, bool)>,
     candidates: &[Candidate<'_>],
@@ -31,6 +31,7 @@ pub(super) fn build_result(
     reason: String,
     state: &ModelState,
 ) -> SelectionResult {
+    let task = input.task;
     let task_id = task.id.as_ref().map_or("None".into(), python_text);
     let mut result = SelectionResult {
         task: task.id.clone(),
@@ -40,6 +41,7 @@ pub(super) fn build_result(
         confidence: None,
         requires_user_authorization: false,
         pending_authorization: None,
+        requires_launch_confirmation: false,
         explanation: format!("Tarea: {task_id}.\nSin selección: {reason}."),
         reason,
         limitations: Vec::new(),
@@ -102,6 +104,17 @@ pub(super) fn build_result(
         result.explanation.push_str(
             "\nAutorización requerida: modelo no registrado aún en la BD interna; preguntar al usuario con AskUserQuestion/ask_question (o equivalente) antes de lanzar, ofreciendo autorizar, banear permanentemente o descartar solo esta vez.",
         );
+    }
+    if let Some(family) = candidate.model.family.as_str().filter(|_| {
+        input
+            .policy
+            .requires_launch_confirmation(&candidate.model.family)
+    }) {
+        result.requires_launch_confirmation = true;
+        result.explanation.push_str(&format!(
+            "\nConfirmación: {} pertenece a la familia {family}, que requiere confirmación del usuario en cada lanzamiento.",
+            candidate.reference
+        ));
     }
     result.exploration = exploration;
     result.confidence = Some(confidence);

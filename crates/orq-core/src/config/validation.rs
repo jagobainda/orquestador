@@ -579,7 +579,11 @@ pub fn validate_policy(policy: &Value) -> Vec<String> {
             "taxonomia",
             "version_esquema",
         ],
-        &["modelos_prohibidos", "reserva_libre_antes_reset_min"],
+        &[
+            "familias_confirmacion_lanzamiento",
+            "modelos_prohibidos",
+            "reserva_libre_antes_reset_min",
+        ],
         &mut errors,
     );
     if !python_equal(field(policy, "version_esquema"), &json!(1)) {
@@ -601,6 +605,20 @@ pub fn validate_policy(policy: &Value) -> Vec<String> {
             "modelos_prohibidos: lista de {patron: 'proveedor/modelo' con comodines, motivo}"
                 .into(),
         );
+    }
+    if policy
+        .get("familias_confirmacion_lanzamiento")
+        .is_some_and(|families| {
+            !families.as_array().is_some_and(|families| {
+                families.iter().all(|family| {
+                    family
+                        .as_str()
+                        .is_some_and(|family| !family.trim().is_empty())
+                })
+            })
+        })
+    {
+        errors.push("familias_confirmacion_lanzamiento: lista de cadenas no vacías".into());
     }
     if !field(policy, "taxonomia")
         .as_object()

@@ -112,6 +112,47 @@ def selection_overrides(suite):
     pair.run("P-139-typical-consumption", args + ["--detalle"], pretty(dict(task, complejidad=3)),
              transform=observed_consumption, expected_code=0)
 
+    pair = Pair(suite, "launch-confirmation", "selection")
+    explore_task = {"id": "T", "rol": "implementacion", "complejidad": 1, "criticidad": "baja",
+                    "categorias": ["documentacion"], "verificable": True, "reversible": True}
+    register(pair, "confirm-run", "ejecucion", {"id": "E", "orquestador_proveedor": "sim",
+                                                "orquestador_modelo": "a"}, expected_code=0)
+    for side in pair.sides:
+        config = read_json(side.path / "providers.json")
+        config["proveedores"][0]["modelos"][2]["gama"] = "ligero"
+        config["proveedores"][0]["modelos"][2]["familia"] = "gpt-astra"
+        (side.path / "providers.json").write_text(pretty(config), encoding="utf-8")
+    for i in range(4):
+        pair.run(f"P-201-confirm-seed-{i}", args + ["--ejecucion", "E", "--registrar"],
+                 pretty(dict(explore_task, id=f"T{i}")), expected_code=0)
+    def skip_confirmation_exploration(py, rs):
+        left, right = (json.loads(result["stdout"]) for result in (py, rs))
+        assert left["exploracion"] is True and left["elegido"]["modelo"] == "c"
+        assert right["exploracion"] is False and right["elegido"]["modelo"] == "a"
+        assert "requiere_confirmacion_lanzamiento" not in right
+        py["stdout"] = rs["stdout"]
+        py["file:history.sqlite3"] = rs["file:history.sqlite3"]
+    pair.run("P-201-confirm-skip-exploration", args + ["--ejecucion", "E", "--registrar"],
+             pretty(dict(explore_task, id="T4")), transform=skip_confirmation_exploration, expected_code=0)
+    def mark_launch_confirmation(py, rs):
+        left, right = (json.loads(result["stdout"]) for result in (py, rs))
+        assert "requiere_confirmacion_lanzamiento" not in left
+        assert right["requiere_confirmacion_lanzamiento"] is True
+        keys = list(right.keys())
+        assert keys.index("requiere_confirmacion_lanzamiento") == keys.index("autorizacion_pendiente") + 1
+        line = ("\nConfirmación: sim/c pertenece a la familia gpt-astra, "
+                "que requiere confirmación del usuario en cada lanzamiento.")
+        assert right["explicacion"].endswith(line)
+        patched = {}
+        for key, value in left.items():
+            patched[key] = value
+            if key == "autorizacion_pendiente":
+                patched["requiere_confirmacion_lanzamiento"] = True
+        patched["explicacion"] += line
+        py["stdout"] = pretty(patched) + "\n"
+    pair.run("P-132-confirm-flag", args + ["--excluir", "sim/a,sim/b"], pretty(explore_task),
+             transform=mark_launch_confirmation, expected_code=0)
+
 
 def configuration_overrides(suite):
     pair = Pair(suite, "model-equivalent", "selection")

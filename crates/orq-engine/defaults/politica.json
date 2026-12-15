@@ -26,6 +26,7 @@
     { "patron": "antigravity/gemini-3.1-pro*", "motivo": "decisión del usuario: versión antigua de Gemini Pro" },
     { "patron": "antigravity/claude-*-4-6*", "motivo": "decisión del usuario: versión antigua de Claude" }
   ],
+  "familias_confirmacion_lanzamiento": ["claude-fable", "gpt-astra", "gemini-carbon"],
   "reserva_orquestador_pct": 15,
   "reserva_libre_antes_reset_min": 120,
   "cuota_caducidad_min": 30,

@@ -48,3 +48,4 @@ Each ADR records one non-obvious decision. Add the next number and a row here wh
 | [0042](0042-worker-display-model-and-native-close.md) | Worker display model and native close |  |
 | [0043](0043-launch-outcome-and-quota-warning.md) | Launch outcome and quota warning |  |
 | [0044](0044-selection-overrides.md) | Selection overrides |  |
+| [0045](0045-launch-confirmation-families.md) | Launch confirmation families |  |
