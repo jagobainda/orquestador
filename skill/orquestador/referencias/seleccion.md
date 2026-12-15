@@ -67,7 +67,7 @@ Si el candidato elegido no aparece aún en `historico.sqlite3` (ni en `autorizac
 
 Para autorizar en lote al principio de una ejecución con histórico vacío, `orq modelo pendientes --capacidad <capacidad.json> [--criticidad baja|media|alta|critica]` devuelve todos los candidatos plausibles aún sin autorizar ni banear.
 
-Fable, Astra y Carbon quedan fuera de esa consulta al usuario en lote. El orquestador aplica la [confirmación por lanzamiento](../SKILL.md#confirmación-por-lanzamiento-para-fable-astra-y-carbon) en cada uso, aunque `requiere_autorizacion_usuario` sea `false`.
+Las familias de `familias_confirmacion_lanzamiento` en `politica.json` quedan fuera de esa consulta al usuario en lote. Si falta el campo, se aplican los valores por defecto `claude-fable`, `gpt-astra`, `gemini-carbon`. Cuando la `familia` del `elegido` está en la lista, `orq seleccionar` devuelve `requiere_confirmacion_lanzamiento: true` y lo indica en `explicacion`, también con `--forzar` o si el modelo ya está autorizado. El orquestador pide [confirmación por lanzamiento](../SKILL.md#confirmación-por-lanzamiento-para-fable-astra-y-carbon) en cada uso.
 
 ### Arranque sin histórico
 
@@ -81,7 +81,7 @@ Sin muestras, todos son clase 1: se elige la gama más alta disponible y se dese
 
 ## Exploración controlada
 
-Solo si está habilitada, la tarea es de una criticidad listada en `exploracion.criticidades` (por defecto baja y media), es verificable y reversible, no viene de un fallo y la fracción de exploraciones de la ejecución no supera `fraccion_max` contando esta. Se elige el candidato de clase 1 con menos evidencia, cuota normal y fuera del conjunto equivalente. `--sin-exploracion` la desactiva; nunca es obligatoria.
+Solo si está habilitada, la tarea es de una criticidad listada en `exploracion.criticidades` (por defecto baja y media), es verificable y reversible, no viene de un fallo y la fracción de exploraciones de la ejecución no supera `fraccion_max` contando esta. La exploración excluye las familias de `familias_confirmacion_lanzamiento` y elige el candidato de clase 1 con menos evidencia, cuota normal y fuera del conjunto equivalente. Si no queda ningún candidato para explorar, se devuelve el mejor equivalente. `--sin-exploracion` la desactiva; nunca es obligatoria.
 
 Comparar dos agentes sobre la misma tarea es una decisión explícita del orquestador, no automática: solo con cuota holgada, en worktrees o copias aisladas, sin que ambos escriban los mismos archivos, y registrando cada ejecución como asignación propia. Lo integrado es la versión elegida tras revisarlas.
 

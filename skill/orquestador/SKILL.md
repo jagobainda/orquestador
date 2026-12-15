@@ -51,7 +51,7 @@ Condicionales, cada uno con su criterio. Anota en `estado.md` si aplicas cada un
 ## 1. Preparación mínima
 
 1. Crea un scratchpad de ejecución con identificador único, fuera de los entregables y respetando la ubicación temporal del entorno, y guarda en él, literal, el encargo recibido como `<scratch>/encargo.md`. Es el alcance original que recibirá el revisor final, y evita que el resumen que tú hagas del encargo sustituya al original. En el scratchpad van también `estado.md`, `capacidad.json`, briefs, informes, logs y evidencias. No introduzcas este material en un commit del producto.
-2. Identifica objetivo, alcance y criterios de aceptación. Carga `always`, instrucciones del repositorio y skills de proyecto aplicables; pasa sus rutas reales a todos los trabajadores.
+2. Identifica objetivo, alcance y criterios de aceptación. Carga `always`, las instrucciones del repositorio y las skills de proyecto aplicables. Da en el brief una sola ruta absoluta por skill obligatoria (`always`, más `checklist` y `security-audit` cuando correspondan), la del proveedor del trabajador, sin alternativas. Para Antigravity o Kimi en solo lectura (revisión o exploración), incluye en `add_dir` el directorio de cada ruta. Antigravity ya añade `~/.claude/skills`. Declara explícitamente los directorios que falten, como `~/.agents/skills`.
 3. Registra el estado inicial de Git, incluidos cambios staged, unstaged y archivos nuevos, para reconocer trabajo previo. No descartes cambios del usuario.
 4. Identifica tu proveedor, modelo y versión efectivos cuando el entorno lo exponga (metadatos de sesión, `init`, configuración). Una skill no cambia por sí sola el modelo de la sesión principal.
 5. Carga configuración, capacidad, cuotas e histórico (no hace falta otro agente para esto):
@@ -92,7 +92,9 @@ Lee la `explicacion` devuelta: tarea, seleccionado, motivo y confianza. Cópiala
 
 ### Confirmación por lanzamiento para Fable, Astra y Carbon
 
-**Antes de cada lanzamiento de un subagente con Fable, Astra o Carbon, pide confirmación explícita al usuario y espera su respuesta.** Aplica la regla por familia aunque cambie la versión o el alias, tanto con herramientas nativas como por CLI y en cualquier fase, incluidos reintentos en sesiones nuevas y escalados. Una autorización registrada, una aprobación anterior o la selección de `orq` no sustituyen esta confirmación.
+`familias_confirmacion_lanzamiento` de `politica.json` contiene las familias que requieren confirmación (por defecto `claude-fable`, `gpt-astra`, `gemini-carbon`). La exploración controlada excluye esas familias. Si el elegido pertenece a una, `orq seleccionar` indica `requiere_confirmacion_lanzamiento: true`.
+
+**Antes de cada lanzamiento de un subagente de una de esas familias, pide confirmación explícita al usuario y espera su respuesta.** Aplica la regla por familia aunque cambie la versión o el alias, tanto con herramientas nativas como por CLI y en cualquier fase, incluidos reintentos en sesiones nuevas y escalados. Una autorización registrada, una aprobación anterior o la selección de `orq` no sustituyen esta confirmación.
 
 Usa la herramienta de preguntas del entorno (o pregunta en texto si no existe). Indica la tarea, el modelo exacto y el esfuerzo, y explica qué ventaja concreta esperas del modelo tope de gama frente al inferior en esa tarea. Si no hay evidencia suficiente, presenta esa ventaja como una estimación. Ofrece tres opciones:
 
@@ -116,7 +118,7 @@ Cuando `orq seleccionar` devuelva `"requiere_autorizacion_usuario": true` (es de
 
 Solo se levanta un baneo si el usuario lo solicita explícitamente (`orq modelo desbanear --proveedor <p> --modelo <m>`).
 
-Para evitar preguntas repetidas al empezar con histórico vacío, ejecuta `orq modelo pendientes --capacidad <capacidad.json>` al inicio de la ejecución y agrupa la autorización o el baneo de los candidatos pendientes. Para Fable, Astra y Carbon, plantea la primera prueba al confirmar un lanzamiento concreto, no en esa consulta inicial.
+Para evitar preguntas repetidas al empezar con histórico vacío, ejecuta `orq modelo pendientes --capacidad <capacidad.json>` al inicio de la ejecución y agrupa la autorización o el baneo de los candidatos pendientes. Para las familias que requieren confirmación por lanzamiento, plantea la primera prueba al confirmar un lanzamiento concreto, no en esa consulta inicial.
 
 ### Modelos prohibidos
 
@@ -214,7 +216,9 @@ Revisa el diff contra `<scratch>/encargo.md` y el estado inicial, recorta añadi
 
 Actualiza el histórico cuando conozcas los resultados relevantes, no cuando un trabajador declare haber terminado ([referencias/historico.md](referencias/historico.md)): `orq registrar cierre` con estado, causa, duración y métricas observadas, y `orq registrar evaluacion` por fuente (`objetiva` para pruebas/build, `revision` para hallazgos verificados, `orquestador` para tu valoración). Las correcciones o el feedback posterior del usuario se registran con `fuente: usuario`, que prevalece sobre una valoración positiva tuya.
 
-Confirma que no quedan escritores, previews temporales ni procesos propios abiertos, y elimina los worktrees que creaste (`git worktree remove`) cuando estén fusionados. Conserva informes y evidencias útiles en el scratchpad, cierra la ejecución en el histórico (`orq registrar fin-ejecucion`) y actualiza el punto de reanudación. No hagas commit/push salvo petición del usuario.
+Confirma que no quedan escritores, previews temporales ni procesos propios abiertos, y elimina los worktrees que creaste (`git worktree remove`) cuando estén fusionados. Cada trabajador guarda sus cachés y salidas escribibles de build (`CARGO_TARGET_DIR`, `node_modules` temporales, salidas generadas) en `<scratch>/cache/<ID-tarea>/`, las declara en su informe y no las borra. El orquestador las borra al cerrar, después de confirmar que los procesos del trabajador terminaron, y anota en `estado.md` las que no pueda borrar.
+
+Conserva informes y evidencias útiles en el scratchpad, cierra la ejecución en el histórico (`orq registrar fin-ejecucion`) y actualiza el punto de reanudación. No hagas commit/push salvo petición del usuario.
 
 Entrega un resumen breve con:
 

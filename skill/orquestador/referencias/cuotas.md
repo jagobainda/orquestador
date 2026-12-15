@@ -4,6 +4,8 @@ Usa mecanismos expuestos por la versión instalada. La consulta puede ser una he
 
 `orq cuota --proveedor <id> --capacidad <scratch>/capacidad.json` ejecuta la ruta automática verificada del proveedor (Claude `/usage`, Codex app-server, API local de `kimi web`, Antigravity `agy -p /usage --output-format json`) y asigna cada medidor a los presupuestos de `proveedores.json`; los medidores sin presupuesto aparecen como aviso. Un proveedor deshabilitado no se consulta: sale con código 2 y lo dice. Para lecturas manuales: `orq cuota --presupuesto <id> --restante <pct> --fuente "<panel>" [--hora <ISO>]`. Sin `--config`, cada lectura explícita actualiza también la última cuota que muestra el panel de proveedores de Orquestador Desktop; no sustituye a `capacidad.json` de la ejecución.
 
+Si una lectura automática no da ventanas para un presupuesto que se empareja por `limit_id` o `scope`, ese presupuesto queda con `restante_pct: null` y `ventanas: []`. El array `avisos` indica el presupuesto, el criterio de emparejamiento y que el restante es desconocido. Si el medidor aparece en la siguiente lectura, el aviso desaparece. No trates esa cuota como libre ni como agotada. Comprueba el plan de la cuenta y el catálogo, incluidos los `avisos_catalogo` de [la comprobación de capacidad](cli.md#comprobaciones-de-capacidad), y pide autorización al usuario antes de dar de alta un modelo.
+
 ## Reservas configurables
 
 Cada presupuesto define `reserva_cierre_pct` y `umbral_presion_pct` (valores iniciales: Claude 15 y 30, Codex 10 y 30, Kimi 10 y 30, Antigravity 10 y 30). El presupuesto que consume la sesión principal aplica además `reserva_orquestador_pct` de `politica.json` (15), tomando el mayor de ambos: la reserva protege a quien coordina, sea Claude, Codex, Kimi, Antigravity u otro. Son heurísticas de la skill, no límites del proveedor. Una lectura más antigua que `cuota_caducidad_min` (30 min) cuenta como desconocida.
@@ -123,6 +125,8 @@ Cada grupo expone `name`, `description` y `buckets[]`, y cada bucket trae `id`, 
 - `Gemini Models` → `limit_id: "gemini-models"` → presupuesto `antigravity-gemini` (`gemini-4-neon`, `gemini-4-hydrogen`, `gemini-3.8-flash`, `gemini-pro-orchestrator-neon`; ventanas de 5 h y semanal).
 - `Gemini 4 Argon` → `limit_id: "gemini-4-argon"` → presupuesto `antigravity-argon` (ventana semanal separada en planes Google AI Pro; en Google AI Ultra Argon comparte el grupo `Gemini Models`, así que en Ultra conviene apuntar `gemini-4-argon` a `["antigravity-gemini"]`).
 - `Claude and GPT models` → `limit_id: "claude-and-gpt-models"` → presupuesto `antigravity-3p` (`claude-opus-5-5`, `claude-sonnet-5-5`, `gpt-oss-120b`; ventanas de 5 h y semanal).
+
+En la sesión observada con `agy` 1.5.31, `/usage` no devolvió el grupo de Argon, de modo que `antigravity-argon` quedó sin ventanas. Consulta el [desajuste de catálogo observado](cli.md#comprobaciones-de-capacidad) antes de atribuir la ausencia al plan o a un cambio de ID.
 
 Cualquier grupo nuevo no declarado aparece como aviso. Los créditos extra de pago (`AI credits` / `useG1Credits` / `/credits`) tienen un presupuesto separado de la cuota incluida. Los perfiles `agy-sin-sandbox.json`, `agy-trabajador.json` y `agy-revisor.json` que aplica `orq lanzar` fijan `useG1Credits: false`. Si la consulta falla, devuelve `status != "SUCCESS"` o devuelve una respuesta sin grupos, la cuota queda desconocida.
 

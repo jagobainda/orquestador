@@ -138,6 +138,67 @@ test("the skill is Markdown only and every cited orq command matches the CLI hel
   }
 });
 
+test("worker briefs resolve one accessible path per required skill", () => {
+  const briefPath = "plantillas/brief.md";
+  for (const file of ["SKILL.md", briefPath, "referencias/cli.md"]) {
+    const markdown = readFileSync(join(skillDir, file), "utf8");
+    expect
+      .soft(markdown, file)
+      .toMatch(
+        /una sola ruta absoluta por skill obligatoria [^.\n]+sin alternativas/,
+      );
+    expect
+      .soft(markdown, file)
+      .toContain(
+        "`always`, más `checklist` y `security-audit` cuando correspondan",
+      );
+    expect.soft(markdown, file).toContain("la del proveedor del trabajador");
+    expect
+      .soft(markdown, file)
+      .toMatch(
+        /Antigravity o Kimi en solo lectura \(revisión o exploración\)[^.\n]+`add_dir` el directorio de cada ruta/,
+      );
+    expect
+      .soft(markdown, file)
+      .toContain("Antigravity ya añade `~/.claude/skills`");
+    expect
+      .soft(markdown, file)
+      .toMatch(
+        /Declara explícitamente los directorios que falten[^.\n]+`~\/\.agents\/skills`/,
+      );
+  }
+
+  const brief = readFileSync(join(skillDir, briefPath), "utf8");
+  expect(brief).not.toMatch(/en Codex u otros entornos/i);
+  for (const skill of ["always", "checklist", "security-audit"]) {
+    const paths = brief.match(new RegExp(`${skill}[/\\\\]SKILL\\.md`, "gi"));
+    expect.soft(paths ?? [], skill).toHaveLength(1);
+    expect.soft(brief, skill).toContain(`<ruta absoluta de ${skill}/SKILL.md`);
+  }
+});
+
+test("workers report their build caches for the orchestrator to clean up", () => {
+  for (const file of ["SKILL.md", "plantillas/brief.md"]) {
+    const markdown = readFileSync(join(skillDir, file), "utf8");
+    expect
+      .soft(markdown, file)
+      .toMatch(
+        /cachés y salidas escribibles de build [^.\n]+`<scratch>\/cache\/<ID-tarea>\/`/,
+      );
+    expect
+      .soft(markdown, file)
+      .toMatch(/(?:declara|Declara)[^.\n]+informe y no las borr(?:a|es)/);
+    expect
+      .soft(markdown, file)
+      .toMatch(
+        /El orquestador las borra al cerrar, después de confirmar que [^.\n]+procesos[^.\n]+terminaron/,
+      );
+    expect
+      .soft(markdown, file)
+      .toContain("anota en `estado.md` las que no pueda borrar");
+  }
+});
+
 test("a simulated orchestrator follows the skill sequence and migrates an older skill copy", () => {
   const sandbox = createSandbox();
   const target = createSandbox();
