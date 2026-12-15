@@ -3,8 +3,6 @@ pub mod transcript;
 #[cfg(test)]
 mod provider_contract_antigravity;
 
-use std::collections::HashSet;
-use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -22,8 +20,8 @@ use super::{
     AdapterError, Availability, CatalogModel, CommandRequest, LaunchRequest, LaunchSpec,
     ObservedEvent, ObservedRun, ProbeRequest, ProcessSpec, ProviderAdapter, ProviderIo,
     ProviderResource, QUOTA_CAUSE, QuotaSnapshot, SessionMetadata, StdinKind, TranscriptContext,
-    TranscriptRecord, TranscriptSource, WorkerExit, WorkerOutcome, decode_trimmed, error_text,
-    executable, is_quota_error, json_lines, probe_version, utf8,
+    TranscriptRecord, TranscriptSource, WorkerExit, WorkerOutcome, append_add_dirs, decode_trimmed,
+    error_text, executable, is_quota_error, json_lines, probe_version, skill_dirs, utf8,
 };
 
 pub struct Adapter;
@@ -88,29 +86,11 @@ fn resource(request: &LaunchRequest, (file, bytes): (&str, &'static [u8])) -> Pr
     }
 }
 
-fn dedup_key(path: &Path) -> String {
-    let normalized: PathBuf = path.components().collect();
-    let text = normalized.to_string_lossy();
-    if cfg!(windows) {
-        text.to_lowercase()
-    } else {
-        text.into_owned()
-    }
-}
-
 fn process_spec(
     integration: &Integration,
     request: &LaunchRequest,
     io: &ProviderIo,
 ) -> Result<ProcessSpec, AdapterError> {
-    let skills = io
-        .environment
-        .home()
-        .ok_or_else(|| {
-            AdapterError::Unavailable("no se puede determinar el directorio personal".into())
-        })?
-        .join(".claude")
-        .join("skills");
     let mut args = [
         "--input-format",
         "stream-json",
@@ -138,17 +118,12 @@ fn process_spec(
         args.extend(["--settings".into(), utf8(&settings.path)?]);
     }
     args.push("--disable-slash-commands".into());
-    let mut seen = HashSet::new();
-    for dir in request
-        .scratch
-        .iter()
-        .chain([&skills])
-        .chain(&request.extra_dirs)
-    {
-        if !dir.as_os_str().is_empty() && seen.insert(dedup_key(dir)) {
-            args.extend(["--add-dir".into(), utf8(dir)?]);
-        }
-    }
+    append_add_dirs(
+        &mut args,
+        request.scratch.as_ref(),
+        &skill_dirs(io),
+        &request.extra_dirs,
+    )?;
     Ok(ProcessSpec {
         executable: executable(integration)?,
         args,

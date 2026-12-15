@@ -26,7 +26,9 @@ pub fn record(context: &CommandContext, kind: &str, mut data: Row) -> Result<Val
             history.record_close(&data, &context.escalation_causes())?;
             ok
         }
-        "evaluacion" => json!({"evaluacion_id": history.record_evaluation(&data)?}),
+        "evaluacion" => json!({
+            "evaluacion_id": history.record_evaluation_with_config(&data, Some(&context.config))?
+        }),
         other => {
             return Err(CommandError::Invalid(format!(
                 "tipo de registro desconocido: {other}"

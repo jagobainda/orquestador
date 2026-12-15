@@ -110,6 +110,7 @@ fn launch_execs_json_with_effort_sandbox_and_directories_but_never_the_report() 
             effort[1],
             "-s",
             "workspace-write",
+            "--skip-git-repo-check",
             "-C",
             &project,
             "--add-dir",
@@ -119,7 +120,16 @@ fn launch_execs_json_with_effort_sandbox_and_directories_but_never_the_report() 
     );
     assert_args(
         &contract::launch_request(true),
-        &[effort[0], effort[1], "-s", "read-only", "-C", &project, "-"],
+        &[
+            effort[0],
+            effort[1],
+            "-s",
+            "read-only",
+            "--skip-git-repo-check",
+            "-C",
+            &project,
+            "-",
+        ],
     );
     let unsandboxed = LaunchRequest {
         unsandboxed_authorized: true,
@@ -132,6 +142,7 @@ fn launch_execs_json_with_effort_sandbox_and_directories_but_never_the_report() 
             effort[0],
             effort[1],
             "--dangerously-bypass-approvals-and-sandbox",
+            "--skip-git-repo-check",
             "-C",
             &project,
             "--add-dir",
@@ -149,7 +160,17 @@ fn launch_execs_json_with_effort_sandbox_and_directories_but_never_the_report() 
         extra_dirs: extra.to_vec(),
         ..contract::launch_request(true)
     };
-    assert_args(&review, &["-s", "read-only", "-C", &project, "-"]);
+    assert_args(
+        &review,
+        &[
+            "-s",
+            "read-only",
+            "--skip-git-repo-check",
+            "-C",
+            &project,
+            "-",
+        ],
+    );
     let without_report = LaunchRequest {
         effort: None,
         scratch: None,
@@ -158,7 +179,29 @@ fn launch_execs_json_with_effort_sandbox_and_directories_but_never_the_report() 
     };
     assert_args(
         &without_report,
-        &["-s", "workspace-write", "-C", &project, "-"],
+        &[
+            "-s",
+            "workspace-write",
+            "--skip-git-repo-check",
+            "-C",
+            &project,
+            "-",
+        ],
+    );
+    let repo_dir = tempfile::tempdir().unwrap();
+    let nested = repo_dir.path().join("packages").join("app");
+    std::fs::create_dir_all(repo_dir.path().join(".git")).unwrap();
+    std::fs::create_dir_all(&nested).unwrap();
+    let in_repo = LaunchRequest {
+        effort: None,
+        scratch: None,
+        project: nested.clone(),
+        ..write.clone()
+    };
+    let nested_text = text(&nested);
+    assert_args(
+        &in_repo,
+        &["-s", "workspace-write", "-C", &nested_text, "-"],
     );
     let mut undeclared = cli();
     undeclared.ejecutable = None;
@@ -462,7 +505,13 @@ fn metadata_records_the_first_verified_thread_from_stdout() {
         &run,
         &FakeIo::default(),
         Ok(Some(SessionMetadata(
-            json!({"sesion": THREAD}).as_object().unwrap().clone(),
+            json!({
+                "sesion": THREAD,
+                "tokens": {"entrada": 1200, "salida": 40, "cache_leida": 0, "total": 1240}
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
         ))),
     );
     write(
@@ -476,12 +525,66 @@ fn metadata_records_the_first_verified_thread_from_stdout() {
         &run,
         &FakeIo::default(),
         Ok(Some(SessionMetadata(
-            json!({"sesion": THREAD, "error": "You've hit your usage limit. Try again at 10:35 PM."})
+            json!({
+                "sesion": THREAD,
+                "tokens": {"entrada": 1200, "salida": 40, "cache_leida": 0, "total": 1240},
+                "error": "You've hit your usage limit. Try again at 10:35 PM."
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+        ))),
+    );
+    write(
+        &run.stdout,
+        concat!(
+            "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":1000,\"cached_input_tokens\":400,\"output_tokens\":50,\"reasoning_output_tokens\":10}}\n",
+            "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":500,\"cached_input_tokens\":200,\"output_tokens\":30,\"reasoning_output_tokens\":5}}\n",
+        ),
+    );
+    let summed = Adapter
+        .metadata(&run, &FakeIo::default().io())
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::to_string(&summed.0["tokens"]).unwrap(),
+        r#"{"entrada":900,"salida":80,"pensamiento":15,"cache_leida":600,"total":980}"#
+    );
+    write(
+        &run.stdout,
+        "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":1018741,\"cached_input_tokens\":919854,\"cache_write_input_tokens\":0,\"output_tokens\":6260,\"reasoning_output_tokens\":2025}}\n",
+    );
+    let rev = Adapter
+        .metadata(&run, &FakeIo::default().io())
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::to_string(&rev.0["tokens"]).unwrap(),
+        r#"{"entrada":98887,"salida":6260,"pensamiento":2025,"cache_leida":919854,"total":105147}"#
+    );
+    write(
+        &run.stdout,
+        concat!(
+            "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":\"100\",\"cached_input_tokens\":-1,\"output_tokens\":null,\"reasoning_output_tokens\":false}}\n",
+            "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":10,\"cached_input_tokens\":50}}\n",
+        ),
+    );
+    contract::assert_metadata(
+        &Adapter,
+        &run,
+        &FakeIo::default(),
+        Ok(Some(SessionMetadata(
+            json!({"tokens": {"cache_leida": 50}})
                 .as_object()
                 .unwrap()
                 .clone(),
         ))),
     );
+    write(
+        &run.stdout,
+        "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":\"100\",\"cached_input_tokens\":-1,\"output_tokens\":null}}\n",
+    );
+    contract::assert_metadata(&Adapter, &run, &FakeIo::default(), Ok(None));
     write(
         &run.stdout,
         "{\"type\":\"error\",\"message\":\"429 Too Many Requests; retrying\"}\n{\"type\":\"turn.completed\"}\n",

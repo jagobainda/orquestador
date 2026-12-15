@@ -479,9 +479,15 @@ fn test_cancelacion_por_archivo() {
     assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
     let meta: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(meta["estado"], "cancelado");
+    assert_eq!(meta["causa_fallo"], "infraestructura");
     assert!(!flow.path("meta.cancelar").exists());
     assert_tree_is_gone(&flow, &meta);
     assert_eq!(flow.last_assignment_state(), "cancelado");
+    let row = flow.assignment_row(&assignment);
+    assert_eq!(
+        (&row[0], &row[1]),
+        (&json!("cancelado"), &json!("infraestructura"))
+    );
 }
 
 #[test]

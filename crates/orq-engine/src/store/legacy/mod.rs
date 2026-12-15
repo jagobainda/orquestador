@@ -18,6 +18,7 @@ use super::quiescent::{copy_quiescent, is_sharing_conflict, with_suffix};
 
 pub use query::{ModelKey, ModelStates, RegisteredModel};
 pub use record::ModelDecision;
+pub(crate) use record::normalized_tokens;
 
 pub type Row = Map<String, Value>;
 

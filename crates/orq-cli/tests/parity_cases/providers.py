@@ -22,6 +22,37 @@ def command(provider, action="comando"):
             "--repo", "{dir}"]
 
 
+def projected_skill_dirs():
+    home = Path.home()
+    return [str(home / root / "skills") for root in (".claude", ".agents")
+            if (home / root / "skills").is_dir()]
+
+
+def projected_add_dirs(argv, drop=()):
+    kept = []
+    extra = []
+    skip = False
+    drop_keys = {os.path.normcase(os.path.normpath(item)) for item in drop}
+    for index, token in enumerate(argv):
+        if skip:
+            skip = False
+            continue
+        if token == "--add-dir" and index + 1 < len(argv):
+            directory = argv[index + 1]
+            if os.path.normcase(os.path.normpath(directory)) not in drop_keys:
+                extra.append(directory)
+            skip = True
+        else:
+            kept.append(token)
+    seen = set()
+    for directory in [*projected_skill_dirs(), *extra]:
+        key = os.path.normcase(os.path.normpath(directory))
+        if key not in seen:
+            seen.add(key)
+            kept.extend(["--add-dir", directory])
+    argv[:] = kept
+
+
 def projected_argv(suite, provider, argv):
     if provider == "codex":
         assert argv[1] == "exec"
@@ -29,6 +60,7 @@ def projected_argv(suite, provider, argv):
         if "-o" in argv:
             output = argv.index("-o")
             del argv[output:output + 2]
+        argv.insert(argv.index("-C"), "--skip-git-repo-check")
     elif provider == "claude":
         k = argv.index("--output-format") + 1
         assert argv[k] == "json"
@@ -38,6 +70,8 @@ def projected_argv(suite, provider, argv):
         original = Path(argv[k])
         assert original.parent == suite.script.parents[1] / "plantillas"
         argv[k] = str(Path("{dir}") / "data/resources" / suite.version / provider / original.name)
+        drop = (str(Path.home() / ".claude" / "skills"),) if provider == "antigravity" else ()
+        projected_add_dirs(argv, drop=drop)
     elif provider == "sim":
         assert argv[:2] == [sys.executable, str(suite.script.parent / "tests/trabajador_simulado.py")]
         argv[:2] = [str(suite.bin_dir / ("simulado" + SUFFIX))]
@@ -119,8 +153,19 @@ def probes(suite):
         (side.path / "providers.json").write_text(pretty(config), encoding="utf-8")
         (side.path / "claude-usage.jsonl").write_bytes(b"{}\n")
     pair.run("P-038-disabled", ["comprobar"], expected_code=0)
+    def unknown_claude_quota(py, rs):
+        stale = "claude: medidor opus (scope/limit opus) sin presupuesto en proveedores.json: 22 % restante"
+        for key in ("stdout", "file:quota.json"):
+            payload = json.loads(py[key])
+            assert stale in payload["avisos"]
+            payload["avisos"] = [warning for warning in payload["avisos"] if warning != stale]
+            if key == "stdout":
+                py[key] = pretty(payload) + "\n"
+            else:
+                py[key] = pretty(payload).replace("\n", os.linesep)
+        with_quota_notices("claude", ("claude-suscripcion", "scope null"))(py, rs)
     pair.run("P-065-077-unknown-claude", ["cuota", "--proveedor", "claude", "--capacidad", "{dir}/quota.json"],
-             transform=with_quota_notices("claude", ("claude-suscripcion", "scope null")), expected_code=0)
+             transform=unknown_claude_quota, expected_code=0)
     empty = Pair(suite, "no-catalog")
     empty.run("P-084-missing-catalog", ["modelos", "--proveedor", "codex"], expected_code=2)
     empty.run("P-040-043-catalog-errors", ["comprobar", "--catalogo"], expected_code=0)
@@ -242,6 +287,12 @@ def launch(suite, provider, variant="success"):
                     items = list(doc.items())
                     items.insert(list(doc).index("causa_fallo") + 1, ("detalle_error", doc["metadatos"]["error"]))
                     doc = dict(items)
+                if provider == "kimi" and variant == "success":
+                    assert doc["metadatos"]["tokens"] == {"entrada": 12, "salida": 5}
+                    doc["metadatos"]["tokens"] = {"entrada": 12, "salida": 5, "cache_leida": 0, "total": 17}
+                if variant == "cancel":
+                    assert "causa_fallo" not in doc
+                    doc["causa_fallo"] = "infraestructura"
                 if provider == "sim":
                     text_mode_report(obj)
             if obj is rs and provider == "codex" and "file:out.md" in obj:

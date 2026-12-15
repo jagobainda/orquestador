@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 use chrono::{DateTime, TimeDelta};
 
 use orq_core::config::{CRITICALITIES, Integration, Policy};
-use orq_core::event::{Event, EventBody, Message, Speaker};
+use orq_core::event::{EventBody, Message, Speaker};
 use orq_core::projection::WorkerRole;
 use orq_core::provider::{
     IntegrationDescriptor, IntegrationKind, ProviderDescriptor, ProviderFeature,
@@ -555,7 +555,7 @@ fn file_cancellation_stops_worker_and_removes_marker() {
     );
     assert_eq!(outcome.meta["estado"], "cancelado");
     assert_eq!(outcome.meta["codigo_salida"], 1);
-    assert!(!outcome.meta.contains_key("causa_fallo"));
+    assert_eq!(outcome.meta["causa_fallo"], "infraestructura");
     assert!(!case.scratch.join("meta.cancelar").exists());
 }
 
@@ -961,13 +961,11 @@ fn progress_streams_each_transcript_event_once_while_the_worker_runs() {
     let integration = integration("prueba-cli");
     let brief = "TEXTO=uno\nTEXTO=dos ñ\nTEXTO=uno\nDORMIR=2";
     let received = Mutex::new(Vec::new());
-    let sink = |event: &Event| {
-        if let EventBody::Message(message) = &event.body {
-            received
-                .lock()
-                .unwrap()
-                .push((message.text.clone(), Instant::now()));
-        }
+    let sink = |line: &str| {
+        received
+            .lock()
+            .unwrap()
+            .push((line.to_owned(), Instant::now()));
     };
     let mut worker = case.worker(&integration, brief);
     worker.progress = Some(&sink);
@@ -975,16 +973,16 @@ fn progress_streams_each_transcript_event_once_while_the_worker_runs() {
     let finished = Instant::now();
     let received = received.into_inner().unwrap();
     let texts: Vec<&str> = received.iter().map(|(text, _)| text.as_str()).collect();
-    assert_eq!(texts, ["uno", "dos ñ"]);
+    assert_eq!(texts, ["asistente: uno", "asistente: dos ñ"]);
     assert!(finished.duration_since(received[0].1) >= Duration::from_secs(1));
     assert_eq!(stable(&outcome.meta), stable(&case.run(brief).meta));
 
     let received = Mutex::new(Vec::new());
-    let sink = |event: &Event| received.lock().unwrap().push(event.id.clone());
+    let sink = |line: &str| received.lock().unwrap().push(line.to_owned());
     let mut worker = case.worker(&integration, "TEXTO=al salir");
     worker.progress = Some(&sink);
     assert!(launch(worker).unwrap().completed());
-    assert_eq!(received.into_inner().unwrap().len(), 1);
+    assert_eq!(received.into_inner().unwrap(), ["asistente: al salir"]);
 }
 
 fn closed_row(history: &Path, assignment: i64) -> (String, Option<String>, Option<String>) {

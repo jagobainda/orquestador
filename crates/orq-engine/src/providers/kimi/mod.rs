@@ -16,7 +16,8 @@ use super::{
     AdapterError, Availability, CatalogModel, LaunchRequest, LaunchSpec, ObservedEvent,
     ObservedRun, ProbeRequest, ProcessSpec, ProviderAdapter, ProviderIo, ProviderResource,
     QuotaSnapshot, SessionMetadata, StdinKind, TranscriptContext, TranscriptRecord,
-    TranscriptSource, WorkerOutcome, executable, probe_version, quota_failure, utf8,
+    TranscriptSource, WorkerOutcome, append_add_dirs, executable, probe_version, quota_failure,
+    skill_dirs, utf8,
 };
 
 pub struct Adapter;
@@ -57,6 +58,7 @@ static DESCRIPTOR: ProviderDescriptor = ProviderDescriptor {
 fn process_spec(
     integration: &Integration,
     request: &LaunchRequest,
+    io: &ProviderIo,
 ) -> Result<ProcessSpec, AdapterError> {
     let brief = request
         .brief_ref
@@ -86,11 +88,12 @@ fn process_spec(
         "--agent-file".into(),
         utf8(&profile.path)?,
     ];
-    for dir in request.scratch.iter().chain(&request.extra_dirs) {
-        if !dir.as_os_str().is_empty() {
-            args.extend(["--add-dir".into(), utf8(dir)?]);
-        }
-    }
+    append_add_dirs(
+        &mut args,
+        request.scratch.as_ref(),
+        &skill_dirs(io),
+        &request.extra_dirs,
+    )?;
     let mut env = vec![("KIMI_DISABLE_CRON".to_string(), "1".to_string())];
     if let Some(effort) = request.effort.as_ref().filter(|effort| !effort.is_empty()) {
         env.push(("KIMI_MODEL_THINKING_EFFORT".into(), effort.clone()));
@@ -217,9 +220,9 @@ impl ProviderAdapter for Adapter {
         &self,
         integration: &Integration,
         request: &LaunchRequest,
-        _io: &ProviderIo,
+        io: &ProviderIo,
     ) -> Result<LaunchSpec, AdapterError> {
-        process_spec(integration, request).map(LaunchSpec::Process)
+        process_spec(integration, request, io).map(LaunchSpec::Process)
     }
 
     fn input(&self, launch: &LaunchSpec, _brief: &str) -> Result<Vec<u8>, AdapterError> {

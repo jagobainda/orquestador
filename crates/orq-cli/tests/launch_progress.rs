@@ -27,10 +27,13 @@ fn main() {
     if let Ok(stderr) = fs::read(dir.join(format!("{name}.stderr"))) {
         io::stderr().write_all(&stderr).unwrap();
     }
+    if let Ok(seconds) = fs::read_to_string(dir.join(format!("{name}.dormir"))) {
+        std::thread::sleep(std::time::Duration::from_secs(seconds.trim().parse().unwrap()));
+    }
     let transcript = fs::read(dir.join(format!("{name}.jsonl"))).unwrap();
     io::stdout().write_all(&transcript).unwrap();
     if let Ok(code) = fs::read_to_string(dir.join(format!("{name}.codigo"))) {
-        std::process::exit(code.trim().parse().unwrap());
+        std::process::exit(code.trim().parse::<i32>().unwrap());
     }
 }
 "#;
@@ -769,4 +772,115 @@ fn an_untouched_report_from_before_the_launch_is_not_a_delivery() {
     assert_eq!(meta["causa_fallo"], "cuota");
     assert!(meta.get("aviso").is_none());
     assert_eq!(fs::read_to_string(orq.report(agy)).unwrap(), previous);
+}
+
+#[test]
+fn codex_launch_persists_tokens_in_meta_and_history() {
+    let orq = Orq::new();
+    let codex = &PROVIDERS[0];
+    orq.fake(
+        codex,
+        "jsonl",
+        &format!(
+            "{}\n{}\n{}\n",
+            json!({"type": "thread.started", "thread_id": "33333333-3333-4333-8333-333333333333"}),
+            json!({"type": "item.completed", "item": {"id": "final", "type": "agent_message", "text": "Informe listo."}}),
+            json!({"type": "turn.completed", "usage": {"input_tokens": 1018741, "cached_input_tokens": 919854, "cache_write_input_tokens": 0, "output_tokens": 6260, "reasoning_output_tokens": 2025}})
+        ),
+    );
+    let assignment = orq.assignment(codex, "codex-cli");
+
+    let output = orq.launch(codex, &["--brief=-", "--asignacion", &assignment], "Pista");
+
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let meta = meta(&output);
+    let expected = json!({
+        "entrada": 98887,
+        "salida": 6260,
+        "pensamiento": 2025,
+        "cache_leida": 919854,
+        "total": 105147
+    });
+    assert_eq!(meta["metadatos"]["tokens"], expected);
+    assert_eq!(
+        orq.closed(&assignment),
+        ("terminado".into(), None, Some(json!({"tokens": expected})))
+    );
+}
+
+#[test]
+fn progreso_emits_heartbeat_lines_while_silent_worker_runs() {
+    let orq = Orq::new();
+    let codex = &PROVIDERS[0];
+    orq.fake(codex, "dormir", "3");
+    orq.fake(codex, "jsonl", "");
+    let path = |name: &str| orq.path(name).display().to_string();
+    let run = |extra: &[&str]| {
+        let mut command = orq.command();
+        command
+            .env("ORQ_LATIDO_S", "1")
+            .args([
+                "lanzar".into(),
+                "--sin-sandbox-autorizado".into(),
+                format!("--orquestador={}", codex.orchestrator),
+                format!("--proveedor={}", codex.id),
+                format!("--modelo={}", codex.model),
+                "--rol=implementacion".into(),
+                format!("--repo={}", path("repo")),
+                format!("--meta={}", path("latido.meta.json")),
+                format!("--salida={}", orq.report(codex).display()),
+                "--brief=-".into(),
+            ])
+            .args(extra);
+        let mut child = command.spawn().unwrap();
+        child.stdin.take().unwrap().write_all(b"Pista").unwrap();
+        child.wait_with_output().unwrap()
+    };
+
+    let with_progress = run(&["--progreso"]);
+    assert_eq!(with_progress.status.code(), Some(0));
+    let meta_with = meta(&with_progress);
+    assert!(!orq_engine::supervisor::process::pid_is_alive(
+        meta_with["pid"].as_u64().unwrap() as u32
+    ));
+    let stderr = text(&with_progress.stderr);
+    let lines: Vec<&str> = stderr.lines().collect();
+    assert!(lines.len() >= 2, "{stderr}");
+    for line in &lines {
+        let seconds = line
+            .strip_prefix("latido: ")
+            .and_then(|rest| rest.strip_suffix(" s"))
+            .and_then(|value| value.parse::<u64>().ok());
+        assert!(seconds.is_some_and(|value| value >= 1), "{line}");
+        for forbidden in ["asistente: ", "herramienta: ", "aviso: ", "error: "] {
+            assert!(!line.starts_with(forbidden), "{line}");
+        }
+    }
+
+    let without_progress = run(&[]);
+    assert_eq!(without_progress.status.code(), Some(0));
+    assert_eq!(text(&without_progress.stderr), "");
+}
+
+#[test]
+fn external_termination_without_classification_sets_infrastructure_cause() {
+    let orq = Orq::new();
+    let codex = &PROVIDERS[0];
+    orq.fake(codex, "jsonl", "");
+    orq.fake(codex, "codigo", "-1");
+    let assignment = orq.assignment(codex, "codex-cli");
+
+    let output = orq.launch(codex, &["--brief=-", "--asignacion", &assignment], "Pista");
+
+    assert_eq!(output.status.code(), Some(1));
+    let meta = meta(&output);
+    assert_eq!(meta["estado"], "fallido");
+    assert_eq!(meta["causa_fallo"], "infraestructura");
+    if cfg!(windows) {
+        assert_eq!(meta["codigo_salida"], 4294967295u64);
+    }
+    assert_eq!(
+        orq.closed(&assignment),
+        ("fallido".into(), Some("infraestructura".into()), None)
+    );
 }

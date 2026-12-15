@@ -28,7 +28,7 @@ use crate::providers::{
     SessionMetadata, WorkerExit, WorkerOutcome, error_text, quota_reset,
 };
 use crate::store::config::ConfigStoreError;
-use crate::store::legacy::{History, HistoryError};
+use crate::store::legacy::{History, HistoryError, normalized_tokens};
 use crate::store::paths::DataRoot;
 use crate::store::portable;
 
@@ -341,7 +341,8 @@ impl Worker<'_> {
                 let (adapter, io, provider, request) =
                     (self.adapter, self.io, self.provider, self.request);
                 scope.spawn(move || {
-                    Progress::new(adapter, io, &run, provider, request, sink).follow(&stopped);
+                    Progress::new(adapter, io, &run, provider, request, started, sink)
+                        .follow(&stopped);
                 });
             }
             let exit = process.wait_until(deadline, || Ok(marker.exists()));
@@ -371,10 +372,15 @@ impl Worker<'_> {
         }
         remove_marker(&marker)?;
         write_meta(self.meta_path, &self.meta)?;
-        self.conclude(state, finished)
+        self.conclude(state, exit_code, finished)
     }
 
-    fn conclude(&mut self, state: WorkerExit, finished: DateTime<Utc>) -> Result<(), LaunchError> {
+    fn conclude(
+        &mut self,
+        state: WorkerExit,
+        exit_code: Option<i64>,
+        finished: DateTime<Utc>,
+    ) -> Result<(), LaunchError> {
         let mut outcome = WorkerOutcome { state, cause: None };
         let run = self.observed_run(Some(outcome.clone()));
         let metadata = self
@@ -404,7 +410,15 @@ impl Worker<'_> {
         {
             outcome = classified;
         }
-        if outcome.state == WorkerExit::Timeout && outcome.cause.is_none() {
+        if matches!(outcome.state, WorkerExit::Timeout | WorkerExit::Cancelado)
+            && outcome.cause.is_none()
+        {
+            outcome.cause = Some(INFRASTRUCTURE_CAUSE.into());
+        }
+        if outcome.state == WorkerExit::Fallido
+            && outcome.cause.is_none()
+            && is_external_termination(exit_code)
+        {
             outcome.cause = Some(INFRASTRUCTURE_CAUSE.into());
         }
         let mut warning = None;
@@ -487,7 +501,13 @@ impl Worker<'_> {
                 .get(key)
                 .map(|value| (key.to_owned(), value.clone()))
         });
-        let closure = outcome.chain(merged).collect();
+        let tokens = self
+            .meta
+            .get("metadatos")
+            .and_then(|metadata| metadata.get("tokens"))
+            .and_then(|tokens| normalized_tokens(tokens).ok())
+            .map(|tokens| ("tokens".to_owned(), tokens));
+        let closure = outcome.chain(merged).chain(tokens).collect();
         if self.record(|history, assignment| {
             history.close_assignment(&id.into(), &closure, assignment.causes)
         })? {
@@ -524,6 +544,10 @@ fn rejected(path: &Path) -> impl Fn(io::Error) -> LaunchError + '_ {
         }
         _ => access(path)(error),
     }
+}
+
+fn is_external_termination(exit_code: Option<i64>) -> bool {
+    matches!(exit_code, Some(code) if code < 0 || code == 0xFFFF_FFFF || code == 0xC000_013A)
 }
 
 #[cfg(windows)]

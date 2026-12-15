@@ -25,7 +25,7 @@ pub struct QuotaRequest<'a> {
 struct Reading {
     observation: Value,
     observations: Vec<(String, Value)>,
-    warnings: Option<Vec<String>>,
+    warnings: Option<(String, Vec<String>)>,
     missing_meter_warnings: Vec<Value>,
 }
 
@@ -41,11 +41,17 @@ pub fn quota(
     };
     let budgets = capacity::object(&mut capacity, "presupuestos")?;
     budgets.extend(reading.observations.iter().cloned());
-    if let Some(warnings) = &reading.warnings {
+    if let Some((provider, warnings)) = &reading.warnings {
+        let prefix = format!("{provider}: medidor ");
         let known = capacity::list(&mut capacity, "avisos")?;
         let mut merged: Vec<Value> = Vec::new();
         for warning in known
             .drain(..)
+            .filter(|warning| {
+                warning
+                    .as_str()
+                    .is_none_or(|text| !text.starts_with(&prefix))
+            })
             .chain(warnings.iter().map(|text| text.as_str().into()))
         {
             if !merged.contains(&warning) {
@@ -258,7 +264,7 @@ fn assign(context: &CommandContext, snapshot: &QuotaSnapshot) -> Result<Reading,
     Ok(Reading {
         observation: serde_json::to_value(snapshot)?,
         observations,
-        warnings: Some(warnings),
+        warnings: Some((snapshot.provider.clone(), warnings)),
         missing_meter_warnings,
     })
 }

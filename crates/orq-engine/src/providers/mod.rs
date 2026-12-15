@@ -42,6 +42,7 @@ pub const QUOTA_CAUSE: &str = "cuota";
 const VERSION_TIMEOUT: Duration = Duration::from_secs(20);
 const VERSION_DETAIL_CHARS: usize = 300;
 const STDERR_LIMIT: u64 = 64 << 20;
+const SKILL_ROOTS: [&str; 2] = [".claude", ".agents"];
 
 static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9-]{1,31}$").unwrap());
 static COLOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^#[0-9A-Fa-f]{6}$").unwrap());
@@ -347,6 +348,82 @@ fn utf8(path: &Path) -> Result<String, AdapterError> {
         .ok_or_else(|| AdapterError::InvalidRequest("ruta no UTF-8".into()))
 }
 
+fn dedup_key(path: &Path) -> String {
+    let normalized: PathBuf = path.components().collect();
+    let text = normalized.to_string_lossy();
+    if cfg!(windows) {
+        text.to_lowercase()
+    } else {
+        text.into_owned()
+    }
+}
+
+fn skill_dirs(io: &ProviderIo) -> Vec<PathBuf> {
+    let Some(home) = io.environment.home() else {
+        return Vec::new();
+    };
+    SKILL_ROOTS
+        .iter()
+        .map(|root| home.join(root).join("skills"))
+        .filter(|dir| dir.is_dir())
+        .collect()
+}
+
+fn append_add_dirs(
+    args: &mut Vec<String>,
+    scratch: Option<&PathBuf>,
+    skill_dirs: &[PathBuf],
+    extra_dirs: &[PathBuf],
+) -> Result<(), AdapterError> {
+    let mut seen = HashSet::new();
+    for dir in scratch.into_iter().chain(skill_dirs).chain(extra_dirs) {
+        if !dir.as_os_str().is_empty() && seen.insert(dedup_key(dir)) {
+            args.extend(["--add-dir".into(), utf8(dir)?]);
+        }
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct TokenCounts {
+    input: Option<u64>,
+    output: Option<u64>,
+    thinking: Option<u64>,
+    cache_read: Option<u64>,
+}
+
+impl TokenCounts {
+    fn add(slot: &mut Option<u64>, value: Option<u64>) {
+        if let Some(value) = value {
+            *slot = Some(slot.unwrap_or(0).saturating_add(value));
+        }
+    }
+
+    fn into_map(self) -> Option<Map<String, Value>> {
+        let mut map = Map::new();
+        if let Some(value) = self.input {
+            map.insert("entrada".into(), value.into());
+        }
+        if let Some(value) = self.output {
+            map.insert("salida".into(), value.into());
+        }
+        if let Some(value) = self.thinking {
+            map.insert("pensamiento".into(), value.into());
+        }
+        if let Some(value) = self.cache_read {
+            map.insert("cache_leida".into(), value.into());
+        }
+        if self.input.is_some() || self.output.is_some() {
+            let total = self
+                .input
+                .unwrap_or(0)
+                .saturating_add(self.output.unwrap_or(0));
+            map.insert("total".into(), total.into());
+        }
+        (!map.is_empty()).then_some(map)
+    }
+}
+
 fn json_lines(text: &str) -> impl DoubleEndedIterator<Item = Value> + '_ {
     text.lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
@@ -615,7 +692,14 @@ impl Environment for SystemEnvironment {
     }
 
     fn home(&self) -> Option<PathBuf> {
-        dirs::home_dir()
+        #[cfg(windows)]
+        let configured = std::env::var_os("USERPROFILE");
+        #[cfg(not(windows))]
+        let configured = std::env::var_os("HOME");
+        configured
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .or_else(dirs::home_dir)
     }
 
     fn now(&self) -> DateTime<Utc> {

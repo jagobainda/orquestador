@@ -11,8 +11,8 @@ use uuid::Uuid;
 
 use crate::providers::{
     AdapterError, ObservedEvent, ObservedRun, ProviderIo, RecordPayload, SessionMetadata,
-    TranscriptContext, TranscriptLocation, TranscriptRecord, TranscriptSource, content_text,
-    json_lines, summary,
+    TokenCounts, TranscriptContext, TranscriptLocation, TranscriptRecord, TranscriptSource,
+    content_text, json_lines, summary,
 };
 
 const STDOUT_LIMIT: u64 = 64 << 20;
@@ -52,6 +52,34 @@ fn run_error(entries: &[Value]) -> Option<String> {
         .filter(|error| !error.trim().is_empty())
 }
 
+fn usage_tokens(entries: &[Value]) -> Option<Map<String, Value>> {
+    let mut counts = TokenCounts::default();
+    for entry in entries
+        .iter()
+        .filter(|entry| entry["type"] == "turn.completed")
+    {
+        let Some(usage) = entry["usage"].as_object() else {
+            continue;
+        };
+        let cached = usage.get("cached_input_tokens").and_then(Value::as_u64);
+        let input = usage
+            .get("input_tokens")
+            .and_then(Value::as_u64)
+            .and_then(|total| total.checked_sub(cached.unwrap_or(0)));
+        TokenCounts::add(&mut counts.input, input);
+        TokenCounts::add(
+            &mut counts.output,
+            usage.get("output_tokens").and_then(Value::as_u64),
+        );
+        TokenCounts::add(
+            &mut counts.thinking,
+            usage.get("reasoning_output_tokens").and_then(Value::as_u64),
+        );
+        TokenCounts::add(&mut counts.cache_read, cached);
+    }
+    counts.into_map()
+}
+
 pub(super) fn session_metadata(
     run: &ObservedRun,
     io: &ProviderIo,
@@ -60,6 +88,9 @@ pub(super) fn session_metadata(
     let mut fields = Map::new();
     if let Some(thread) = entries.iter().find_map(thread_started) {
         fields.insert("sesion".into(), json!(thread));
+    }
+    if let Some(tokens) = usage_tokens(&entries) {
+        fields.insert("tokens".into(), tokens.into());
     }
     if let Some(error) = run_error(&entries) {
         fields.insert("error".into(), error.into());

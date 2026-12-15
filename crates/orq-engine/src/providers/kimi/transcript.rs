@@ -11,15 +11,15 @@ use serde_json::{Map, Value, json};
 
 use crate::providers::{
     AdapterError, ObservedEvent, ObservedRun, ProviderIo, RecordPayload, SessionMetadata,
-    TranscriptContext, TranscriptLocation, TranscriptRecord, TranscriptSource, WorkerExit,
-    content_text, is_quota_error, json_lines, last_stderr_line, summary,
+    TokenCounts, TranscriptContext, TranscriptLocation, TranscriptRecord, TranscriptSource,
+    WorkerExit, content_text, is_quota_error, json_lines, last_stderr_line, summary,
 };
 
 const STDOUT_LIMIT: u64 = 64 << 20;
 const WIRE_LIMIT: u64 = 64 << 20;
 const STATE_LIMIT: u64 = 1 << 20;
 const SESSION_ID_CHARS: usize = 128;
-const INPUT_KEYS: [&str; 3] = ["inputOther", "inputCacheRead", "inputCacheCreation"];
+const UNCACHED_INPUT_KEYS: [&str; 2] = ["inputOther", "inputCacheCreation"];
 
 fn stdout_entries(run: &ObservedRun, io: &ProviderIo) -> Result<Vec<Value>, AdapterError> {
     Ok(json_lines(&String::from_utf8_lossy(
@@ -63,7 +63,7 @@ fn wires(session: &str, io: &ProviderIo) -> Result<Vec<PathBuf>, AdapterError> {
 }
 
 fn wire_metadata(fields: &mut Map<String, Value>, wire: &[u8]) {
-    let (mut input, mut output) = (0, 0);
+    let mut counts = TokenCounts::default();
     for entry in json_lines(&String::from_utf8_lossy(wire)) {
         match entry["type"].as_str() {
             Some("profile.bind") => {
@@ -85,21 +85,33 @@ fn wire_metadata(fields: &mut Map<String, Value>, wire: &[u8]) {
                 fields.insert("modo_permisos".into(), entry["mode"].clone());
             }
             Some("usage.record") => {
-                let usage = &entry["usage"];
-                input += INPUT_KEYS
-                    .iter()
-                    .filter_map(|key| usage[key].as_i64())
-                    .sum::<i64>();
-                output += usage["output"].as_i64().unwrap_or_default();
+                let Some(usage) = entry["usage"].as_object() else {
+                    continue;
+                };
+                let mut input = None;
+                for key in UNCACHED_INPUT_KEYS {
+                    TokenCounts::add(&mut input, usage.get(key).and_then(Value::as_u64));
+                }
+                TokenCounts::add(&mut counts.input, input);
+                TokenCounts::add(
+                    &mut counts.output,
+                    usage.get("output").and_then(Value::as_u64),
+                );
+                TokenCounts::add(
+                    &mut counts.cache_read,
+                    usage.get("inputCacheRead").and_then(Value::as_u64),
+                );
             }
             _ => {}
         }
     }
-    fields.insert("tokens".into(), json!({"entrada": input, "salida": output}));
-    fields.insert(
-        "nota_tokens".into(),
-        json!("tokens de ejecución, no porcentaje de cuota"),
-    );
+    if let Some(tokens) = counts.into_map() {
+        fields.insert("tokens".into(), tokens.into());
+        fields.insert(
+            "nota_tokens".into(),
+            json!("tokens de ejecución, no porcentaje de cuota"),
+        );
+    }
 }
 
 pub(super) fn session_metadata(

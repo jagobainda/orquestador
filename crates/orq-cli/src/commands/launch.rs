@@ -2,11 +2,10 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use clap::ValueEnum;
-use orq_core::event::{Event, EventBody, Message, Speaker};
 use orq_engine::commands::context::CommandContext;
 use orq_engine::commands::launch::{self, LaunchOptions, WorkerOptions};
 use orq_engine::providers::{Brief, ProviderIo};
-use orq_engine::supervisor::worker::{ProgressSink, one_line};
+use orq_engine::supervisor::worker::ProgressSink;
 
 use crate::args::{Cli, LaunchArgs, LaunchWorkerArgs};
 use crate::context::{load_context, read_stdin};
@@ -14,8 +13,6 @@ use crate::error::CliError;
 use crate::output::print_json;
 
 const STDIN_BRIEF: &str = "-";
-const TEXT_CHARS: usize = 1000;
-const TOOL_CHARS: usize = 200;
 
 pub(super) fn command(
     context: &CommandContext,
@@ -34,10 +31,10 @@ pub(super) fn launch(cli: &Cli, io: &ProviderIo, args: &LaunchWorkerArgs) -> Res
     let briefs = briefs(&args.briefs)?;
     let context = load_context(cli)?;
     let role = role(&args.launch);
-    let progress = |event: &Event| {
-        if let Some(line) = progress_line(event) {
-            let _ = writeln!(io::stderr().lock(), "{line}");
-        }
+    let progress = |line: &str| {
+        let mut stderr = io::stderr().lock();
+        let _ = writeln!(stderr, "{line}");
+        let _ = stderr.flush();
     };
     let outcome = launch::launch(
         &context,
@@ -78,28 +75,6 @@ fn briefs(paths: &[PathBuf]) -> Result<Vec<Brief>, CliError> {
             }
         })
         .collect()
-}
-
-fn progress_line(event: &Event) -> Option<String> {
-    match &event.body {
-        EventBody::Message(Message {
-            speaker: Speaker::Assistant,
-            text,
-            provisional: false,
-        }) => Some(format!("asistente: {}", one_line(text, TEXT_CHARS))),
-        EventBody::ToolUse(tool) => {
-            let name = one_line(&tool.name, TOOL_CHARS);
-            let input = tool
-                .console
-                .as_ref()
-                .map_or(&tool.input_summary, |console| &console.command);
-            Some(match one_line(input, TOOL_CHARS) {
-                summary if summary.is_empty() => format!("herramienta: {name}"),
-                summary => format!("herramienta: {name}: {summary}"),
-            })
-        }
-        _ => None,
-    }
 }
 
 fn role(args: &LaunchArgs) -> clap::builder::PossibleValue {

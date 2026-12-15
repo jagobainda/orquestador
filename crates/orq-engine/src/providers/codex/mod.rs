@@ -4,6 +4,8 @@ pub mod transcript;
 #[cfg(test)]
 mod provider_contract_codex;
 
+use std::path::Path;
+
 use chrono::{DateTime, SecondsFormat};
 use orq_core::config::Integration;
 use orq_core::provider::{
@@ -55,6 +57,11 @@ static DESCRIPTOR: ProviderDescriptor = ProviderDescriptor {
     }],
 };
 
+fn in_git_repo(dir: &Path) -> bool {
+    dir.ancestors()
+        .any(|ancestor| ancestor.join(".git").exists())
+}
+
 fn process_spec(
     integration: &Integration,
     request: &LaunchRequest,
@@ -78,6 +85,9 @@ fn process_spec(
         args.push("--dangerously-bypass-approvals-and-sandbox".into());
     } else {
         args.extend(["-s".into(), "workspace-write".into()]);
+    }
+    if !in_git_repo(&request.project) {
+        args.push("--skip-git-repo-check".into());
     }
     args.extend(["-C".into(), utf8(&request.project)?]);
     if !request.read_only {

@@ -950,3 +950,327 @@ fn errores_de_argumentos_en_castellano() {
     assert_eq!(help.status.code(), Some(0));
     assert!(help.stderr.is_empty());
 }
+
+fn add_dirs(command: &Value) -> Vec<String> {
+    command["argv"]
+        .as_array()
+        .unwrap()
+        .windows(2)
+        .filter(|pair| pair[0] == "--add-dir")
+        .map(|pair| pair[1].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn comando_solo_lectura_anade_raices_de_skills_solo_si_existen() {
+    let orq = Orq::installed();
+    let home = orq.path("fake-home");
+    let scratch = orq.path("scratch");
+    let extra = orq.path("extra");
+    let brief = orq.write("kimi.brief.md", "encargo");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&scratch).unwrap();
+    fs::create_dir_all(&extra).unwrap();
+    let run_with_home = |args: &[&str]| {
+        let mut command = orq.command(args);
+        command.env("USERPROFILE", &home).env("HOME", &home);
+        parse(&output(command, None))
+    };
+    let repo = orq.text_path("d");
+    let scratch_text = scratch.display().to_string();
+    let extra_text = extra.display().to_string();
+    let agy_args = [
+        "comando",
+        "--proveedor",
+        "antigravity",
+        "--modelo",
+        "gemini-4-neon",
+        "--rol",
+        "revision",
+        "--repo",
+        &repo,
+        "--scratch",
+        &scratch_text,
+        "--add-dir",
+        &extra_text,
+        "--solo-lectura",
+    ];
+    let kimi_args = [
+        "comando",
+        "--proveedor",
+        "kimi",
+        "--modelo",
+        "kimi-code/k3.1-pro",
+        "--rol",
+        "revision",
+        "--repo",
+        &repo,
+        "--scratch",
+        &scratch_text,
+        "--brief-ref",
+        &brief,
+        "--add-dir",
+        &extra_text,
+        "--solo-lectura",
+    ];
+
+    assert_eq!(
+        add_dirs(&run_with_home(&agy_args)),
+        [scratch_text.clone(), extra_text.clone()]
+    );
+    assert_eq!(
+        add_dirs(&run_with_home(&kimi_args)),
+        [scratch_text.clone(), extra_text.clone()]
+    );
+
+    let claude_skills = home.join(".claude").join("skills");
+    let agents_skills = home.join(".agents").join("skills");
+    fs::create_dir_all(&claude_skills).unwrap();
+    fs::create_dir_all(&agents_skills).unwrap();
+    let expected = [
+        scratch_text.clone(),
+        claude_skills.display().to_string(),
+        agents_skills.display().to_string(),
+        extra_text.clone(),
+    ];
+    assert_eq!(add_dirs(&run_with_home(&agy_args)), expected);
+    assert_eq!(add_dirs(&run_with_home(&kimi_args)), expected);
+}
+
+#[test]
+fn registrar_cierre_acepta_y_valida_tokens() {
+    let orq = Orq::installed();
+    orq.record(
+        "ejecucion",
+        json!({"id": "ET", "orquestador_proveedor": "claude", "orquestador_modelo": "claude-opus-5-5"}),
+    );
+    orq.record(
+        "tarea",
+        json!({"ejecucion_id": "ET", "id": "T1", "rol": "implementacion",
+               "categorias": ["implementacion"], "complejidad": 2, "criticidad": "media"}),
+    );
+    let assignment = orq.record(
+        "asignacion",
+        json!({"ejecucion_id": "ET", "tarea_id": "T1", "proveedor": "codex",
+               "modelo": "gpt-6.1-sol", "adaptador": "codex-cli"}),
+    )["asignacion_id"]
+        .as_i64()
+        .unwrap();
+    orq.record(
+        "cierre",
+        json!({
+            "asignacion_id": assignment,
+            "estado": "terminado",
+            "aviso": "cuota",
+            "tokens": {"total": 105147, "cache_leida": 919854, "pensamiento": 2025, "salida": 6260, "entrada": 98887}
+        }),
+    );
+    let metrics: String = rusqlite::Connection::open(orq.path("d").join("h.sqlite3"))
+        .unwrap()
+        .query_row(
+            "SELECT metricas FROM asignaciones WHERE id=?",
+            [assignment],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&metrics).unwrap(),
+        json!({
+            "aviso": "cuota",
+            "tokens": {
+                "entrada": 98887,
+                "salida": 6260,
+                "pensamiento": 2025,
+                "cache_leida": 919854,
+                "total": 105147
+            }
+        })
+    );
+    for invalid in [
+        json!({"entrada": -1}),
+        json!({"entrada": "10"}),
+        json!({"entrada": 1.5}),
+        json!({"desconocida": 1}),
+        json!({}),
+        json!("texto"),
+        json!(null),
+    ] {
+        let payload = json!({
+            "asignacion_id": assignment,
+            "estado": "terminado",
+            "tokens": invalid
+        });
+        let stderr = orq.fails(&["registrar", "cierre", "--datos", &payload.to_string()], 2);
+        assert!(stderr.contains("cierre.tokens"), "{invalid}: {stderr}");
+    }
+}
+
+#[test]
+fn registrar_evaluacion_rechaza_mismo_modelo_en_otro_proveedor() {
+    let orq = Orq::installed();
+    orq.record(
+        "ejecucion",
+        json!({"id": "ER", "orquestador_proveedor": "claude", "orquestador_modelo": "claude-opus-5-5"}),
+    );
+    orq.record(
+        "tarea",
+        json!({"ejecucion_id": "ER", "id": "T1", "rol": "implementacion",
+               "categorias": ["implementacion"], "complejidad": 2, "criticidad": "media"}),
+    );
+    let assignment = orq.record(
+        "asignacion",
+        json!({"ejecucion_id": "ER", "tarea_id": "T1", "proveedor": "claude",
+               "modelo": "claude-opus-5-5", "adaptador": "claude-cli"}),
+    )["asignacion_id"]
+        .as_i64()
+        .unwrap();
+    orq.record(
+        "cierre",
+        json!({"asignacion_id": assignment, "estado": "terminado"}),
+    );
+    let same = json!({
+        "asignacion_id": assignment,
+        "fuente": "revision",
+        "evaluador": "antigravity/claude-opus-5-5",
+        "confianza": 0.9,
+        "resultado": "exito"
+    });
+    let stderr = orq.fails(
+        &["registrar", "evaluacion", "--datos", &same.to_string()],
+        2,
+    );
+    assert!(
+        stderr
+            .contains("una revisión del mismo modelo que implementó no cuenta como independiente"),
+        "{stderr}"
+    );
+    let independent = json!({
+        "asignacion_id": assignment,
+        "fuente": "revision",
+        "evaluador": "codex/gpt-6.1-sol",
+        "confianza": 0.9,
+        "resultado": "exito"
+    });
+    assert!(
+        orq.record("evaluacion", independent)["evaluacion_id"]
+            .as_i64()
+            .is_some()
+    );
+}
+
+#[test]
+fn codex_comando_anade_skip_git_repo_check_solo_fuera_de_git() {
+    let orq = Orq::installed();
+    let plain = orq.path("sin-git");
+    let repo = orq.path("con-git");
+    let nested = repo.join("sub").join("dir");
+    fs::create_dir_all(&plain).unwrap();
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    fs::create_dir_all(&nested).unwrap();
+    let run = |dir: &Path| {
+        orq.json(&[
+            "comando",
+            "--proveedor",
+            "codex",
+            "--modelo",
+            "gpt-6.1-sol",
+            "--rol",
+            "implementacion",
+            "--repo",
+            &dir.display().to_string(),
+        ])["argv"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    assert!(run(&plain).contains(&json!("--skip-git-repo-check")));
+    assert!(!run(&repo).contains(&json!("--skip-git-repo-check")));
+    assert!(!run(&nested).contains(&json!("--skip-git-repo-check")));
+}
+
+#[test]
+fn comprobar_y_cuota_sustituyen_avisos_previos_del_proveedor() {
+    let orq = Orq::installed();
+    let capacity = orq.capacity();
+    fs::write(
+        &capacity,
+        json!({
+            "modelos": {},
+            "presupuestos": {},
+            "avisos": [
+                "codex: el catálogo ofrece gpt-6.2-sol (v6.2), viejo",
+                "claude: medidor opus (scope/limit opus) sin presupuesto en proveedores.json: 98 % restante",
+                "claude: medidor opus (scope/limit opus) sin presupuesto en proveedores.json: 93 % restante",
+                "codex: medidor codex-sol:primary (scope/limit codex-sol) sin presupuesto en proveedores.json: 50 % restante",
+                "aviso ajeno"
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    orq.respond(
+        "codex-model_list.json",
+        r#"{"data": [{"id": "gpt-6.1-sol"}, {"id": "gpt-6.3-sol"}]}"#,
+    );
+    orq.json(&["comprobar", "--catalogo", "--capacidad", &capacity]);
+    let saved: Value = serde_json::from_str(&fs::read_to_string(&capacity).unwrap()).unwrap();
+    let warnings = saved["avisos"].as_array().unwrap();
+    assert!(
+        !warnings
+            .iter()
+            .any(|w| w.as_str().unwrap().contains("gpt-6.2-sol"))
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.as_str().unwrap().contains("gpt-6.3-sol"))
+    );
+    assert!(warnings.iter().any(|w| w == "aviso ajeno"));
+
+    orq.respond(
+        "codex-model_list.json",
+        r#"{"data": [{"id": "gpt-6.1-sol"}]}"#,
+    );
+    orq.json(&["comprobar", "--catalogo", "--capacidad", &capacity]);
+    let saved: Value = serde_json::from_str(&fs::read_to_string(&capacity).unwrap()).unwrap();
+    let warnings = saved["avisos"].as_array().unwrap();
+    assert!(!warnings.iter().any(|w| {
+        w.as_str()
+            .unwrap()
+            .starts_with("codex: el catálogo ofrece ")
+    }));
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.as_str().unwrap().starts_with("codex: medidor "))
+    );
+    assert!(warnings.iter().any(|w| w == "aviso ajeno"));
+
+    let report = json!({"type": "assistant", "usage_report": {
+        "session": {"total_cost_usd": 0},
+        "rate_limits": {"limits": [
+            {"kind": "session", "group": "session", "percent": 19, "resets_at": "2026-11-05T21:30:00+00:00",
+             "scope": null, "severity": "normal", "is_active": true},
+            {"kind": "weekly_model", "group": "weekly", "percent": 15, "resets_at": null, "scope": "opus",
+             "severity": "warning", "is_active": false}]}}});
+    orq.respond("claude-usage.jsonl", &format!("{report}\n"));
+    let quota = orq.json(&["cuota", "--proveedor", "claude", "--capacidad", &capacity]);
+    let warnings = quota["avisos"].as_array().unwrap();
+    let claude_meters: Vec<&str> = warnings
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|w| w.starts_with("claude: medidor "))
+        .collect();
+    assert_eq!(
+        claude_meters,
+        [
+            "claude: medidor weekly_model (scope/limit opus) sin presupuesto en proveedores.json: 85 % restante"
+        ]
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.as_str().unwrap().starts_with("codex: medidor "))
+    );
+    assert!(warnings.iter().any(|w| w == "aviso ajeno"));
+}

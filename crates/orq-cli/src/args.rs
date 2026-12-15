@@ -36,7 +36,7 @@ const RECORD_HELP: &str = "Campos de --datos por tipo:
     Obligatorios: asignacion_id o tarea_id y proveedor, y estado: terminado|fallido|timeout|cancelado.
     Opcionales: causa_fallo (de escalado.causas), codigo_salida, duracion_s, fin,
     metricas (objeto; cuota[] con observado), evidencias (hasta 20, de hasta 300 caracteres cada una).
-    aviso y reset_cuota (texto de hasta 300 caracteres; se fusionan en metricas).
+    aviso y reset_cuota (texto de hasta 300 caracteres) y tokens (enteros no negativos); se fusionan en metricas.
     Por tarea y proveedor debe haber una única asignación en estado lanzado.
 
   evaluacion

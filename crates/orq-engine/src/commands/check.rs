@@ -116,17 +116,24 @@ fn check_catalog(
             models.iter().map(|model| model.id.as_str()),
             &context.policy,
         );
-        if notices.is_empty() {
-            continue;
-        }
-        let warnings = capacity::list(capacity, "avisos")?;
-        for notice in &notices {
-            let warning = Value::from(format!("{} {}", notice.warning, notice.suggestion));
-            if !warnings.contains(&warning) {
-                warnings.push(warning);
+        let prefix = format!("{}: el catálogo ofrece ", provider.id);
+        if !notices.is_empty() || capacity.contains_key("avisos") {
+            let warnings = capacity::list(capacity, "avisos")?;
+            warnings.retain(|warning| {
+                warning
+                    .as_str()
+                    .is_none_or(|text| !text.starts_with(&prefix))
+            });
+            for notice in &notices {
+                let warning = Value::from(format!("{} {}", notice.warning, notice.suggestion));
+                if !warnings.contains(&warning) {
+                    warnings.push(warning);
+                }
             }
         }
-        entry.insert("versiones_nuevas".into(), serde_json::to_value(&notices)?);
+        if !notices.is_empty() {
+            entry.insert("versiones_nuevas".into(), serde_json::to_value(&notices)?);
+        }
     }
     if !catalog_warnings.is_empty() {
         let notices = entry.shift_remove("versiones_nuevas");

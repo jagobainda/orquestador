@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use orq_core::config::validate_task_taxonomy;
+use orq_core::config::{Config, same_model, validate_task_taxonomy};
 use orq_core::python::{python_text, python_truth};
 use orq_core::secrets::contains_secret;
 use rusqlite::types::Value as SqlValue;
@@ -20,6 +20,7 @@ const REASON_LIMIT: usize = 600;
 const EVIDENCE_LIMIT: usize = 300;
 const MAX_EVIDENCES: usize = 20;
 const DEFAULT_BAN_REASON: &str = "baneado permanentemente por el usuario";
+const TOKEN_KEYS: [&str; 5] = ["entrada", "salida", "pensamiento", "cache_leida", "total"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ModelDecision {
@@ -372,6 +373,14 @@ impl History {
     }
 
     pub fn record_evaluation(&mut self, data: &Row) -> Result<i64, HistoryError> {
+        self.record_evaluation_with_config(data, None)
+    }
+
+    pub fn record_evaluation_with_config(
+        &mut self,
+        data: &Row,
+        config: Option<&Config>,
+    ) -> Result<i64, HistoryError> {
         let source = field(data, "fuente");
         if source == "trabajador" {
             return Err(rejected(
@@ -424,10 +433,12 @@ impl History {
             ));
         }
         let evaluator = field(data, "evaluador");
-        if python_truth(evaluator)
-            && *evaluator == format!("{provider}/{model}")
-            && source == "revision"
-        {
+        let author = format!("{provider}/{model}");
+        let same_as_author = evaluator.as_str().is_some_and(|evaluator| {
+            evaluator == author
+                || config.is_some_and(|config| same_model(config, evaluator, &author))
+        });
+        if python_truth(evaluator) && same_as_author && source == "revision" {
             return Err(rejected(
                 "una revisión del mismo modelo que implementó no cuenta como independiente",
             ));
@@ -641,6 +652,9 @@ fn closing_update(data: &Row, causes: &[&str]) -> Result<ClosingUpdate, HistoryE
     for key in ["aviso", "reset_cuota"] {
         checked_text(field(data, key), &format!("cierre.{key}"), EVIDENCE_LIMIT)?;
     }
+    if let Some(tokens) = data.get("tokens") {
+        normalized_tokens(tokens)?;
+    }
     let mut assignments = vec!["estado=?".to_owned(), "fin=COALESCE(?, fin, ?)".to_owned()];
     let finished = field(data, "fin");
     let mut values = vec![
@@ -700,10 +714,13 @@ fn closing_metrics(
     assignment_id: &Value,
     data: &Row,
 ) -> Result<Option<Value>, HistoryError> {
-    let merged: Vec<(String, Value)> = ["aviso", "reset_cuota"]
+    let mut merged: Vec<(String, Value)> = ["aviso", "reset_cuota"]
         .into_iter()
         .filter_map(|key| data.get(key).map(|value| (key.to_owned(), value.clone())))
         .collect();
+    if let Some(tokens) = data.get("tokens") {
+        merged.push(("tokens".to_owned(), normalized_tokens(tokens)?));
+    }
     let explicit = data.get("metricas");
     if merged.is_empty() {
         return Ok(explicit.cloned());
@@ -790,6 +807,28 @@ fn positive_integer(
             )))
         }
     }
+}
+
+pub(crate) fn normalized_tokens(value: &Value) -> Result<Value, HistoryError> {
+    let object = value
+        .as_object()
+        .filter(|object| !object.is_empty())
+        .ok_or_else(|| {
+            rejected("cierre.tokens: objeto no vacío con claves de tokens enteras no negativas")
+        })?;
+    for (key, count) in object {
+        if !TOKEN_KEYS.contains(&key.as_str()) {
+            return Err(rejected(format!("cierre.tokens.{key}: clave desconocida")));
+        }
+        if !count.is_u64() {
+            return Err(rejected(format!("cierre.tokens.{key}: entero no negativo")));
+        }
+    }
+    let ordered: Map<String, Value> = TOKEN_KEYS
+        .into_iter()
+        .filter_map(|key| object.get(key).map(|count| (key.to_owned(), count.clone())))
+        .collect();
+    Ok(ordered.into())
 }
 
 fn missing_assignment(id: &Value) -> HistoryError {

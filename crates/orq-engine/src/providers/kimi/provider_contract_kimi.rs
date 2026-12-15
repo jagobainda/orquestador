@@ -137,6 +137,37 @@ fn launch_passes_the_brief_by_file_with_profile_effort_and_directories() {
     assert_eq!(spec.args.len(), 8);
     assert!(!spec.args.iter().any(|arg| arg.starts_with("--dangerously")));
     assert!(fake.commands_run().is_empty());
+
+    let home = tempfile::tempdir().unwrap();
+    let claude_skills = home.path().join(".claude").join("skills");
+    let agents_skills = home.path().join(".agents").join("skills");
+    std::fs::create_dir_all(&claude_skills).unwrap();
+    std::fs::create_dir_all(&agents_skills).unwrap();
+    let mut request = brief_request(true);
+    let extra = request.extra_dirs[0].clone();
+    request
+        .extra_dirs
+        .extend([claude_skills.clone(), agents_skills.clone()]);
+    let Ok(LaunchSpec::Process(spec)) =
+        Adapter.command(&cli(), &request, &FakeIo::default().home(home.path()).io())
+    else {
+        panic!("kimi lanza un proceso");
+    };
+    let added: Vec<&str> = spec
+        .args
+        .windows(2)
+        .filter(|pair| pair[0] == "--add-dir")
+        .map(|pair| pair[1].as_str())
+        .collect();
+    assert_eq!(
+        added,
+        [
+            text(request.scratch.as_ref().unwrap()),
+            text(&claude_skills),
+            text(&agents_skills),
+            text(&extra),
+        ]
+    );
 }
 
 #[test]
@@ -460,7 +491,7 @@ fn metadata_reads_profile_permissions_and_tokens_from_the_session_wire() {
             "herramientas_denegadas": null,
             "agents_md": false,
             "modo_permisos": "auto",
-            "tokens": {"entrada": 421, "salida": 7},
+            "tokens": {"entrada": 401, "salida": 7, "cache_leida": 20, "total": 408},
             "nota_tokens": "tokens de ejecución, no porcentaje de cuota"
         })),
     );
@@ -474,6 +505,20 @@ fn metadata_reads_profile_permissions_and_tokens_from_the_session_wire() {
         &Adapter,
         &run,
         &FakeIo::default().home(dir.path()),
+        metadata(json!({"sesion": session})),
+    );
+
+    write(
+        &wire_path(&home, "wd_x", session),
+        concat!(
+            "{\"type\":\"usage.record\",\"usage\":{\"inputOther\":-5,\"inputCacheRead\":\"bad\",\"output\":null}}\n",
+            "{\"type\":\"usage.record\",\"usage\":\"no-objeto\"}\n",
+        ),
+    );
+    contract::assert_metadata(
+        &Adapter,
+        &run,
+        &configured,
         metadata(json!({"sesion": session})),
     );
 }
@@ -502,7 +547,7 @@ fn metadata_follows_the_last_resume_hint_under_the_default_home() {
             "herramientas_denegadas": [],
             "agents_md": false,
             "modo_permisos": "auto",
-            "tokens": {"entrada": 12, "salida": 5},
+            "tokens": {"entrada": 12, "salida": 5, "cache_leida": 0, "total": 17},
             "nota_tokens": "tokens de ejecución, no porcentaje de cuota"
         })),
     );

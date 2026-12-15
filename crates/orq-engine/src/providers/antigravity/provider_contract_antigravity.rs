@@ -34,16 +34,17 @@ fn text(path: &Path) -> String {
     path.to_str().unwrap().to_owned()
 }
 
-fn home() -> PathBuf {
-    std::env::temp_dir().join("orq-contract").join("home")
-}
-
-fn skills() -> PathBuf {
-    home().join(".claude").join("skills")
-}
-
-fn with_home() -> FakeIo {
-    FakeIo::default().home(&home())
+fn skill_home(claude: bool, agents: bool) -> (tempfile::TempDir, Vec<PathBuf>) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut dirs = Vec::new();
+    for (create, root) in [(claude, ".claude"), (agents, ".agents")] {
+        if create {
+            let path = dir.path().join(root).join("skills");
+            std::fs::create_dir_all(&path).unwrap();
+            dirs.push(path);
+        }
+    }
+    (dir, dirs)
 }
 
 fn launch() -> String {
@@ -113,7 +114,8 @@ fn spec(args: Vec<String>, resources: Vec<ProviderResource>) -> ProcessSpec {
 
 #[test]
 fn launch_writes_with_sandbox_and_worker_settings_and_reviews_with_reviewer_settings() {
-    let fake = with_home();
+    let (home_dir, skills) = skill_home(true, true);
+    let fake = FakeIo::default().home(home_dir.path());
     let brief = "Bloque común ñ \"citado\"\n\nPista 1\t\\";
     let input = format!(
         "{{\"event\": \"user\", \"message\": {{\"content\": {}}}}}\n",
@@ -128,7 +130,11 @@ fn launch_writes_with_sandbox_and_worker_settings_and_reviews_with_reviewer_sett
         }
         args.extend(["--settings".into(), text(&path)]);
         args.push("--disable-slash-commands".into());
-        args.extend(add_dirs(&[request.scratch.as_ref().unwrap(), &skills()]));
+        args.extend(add_dirs(&[
+            request.scratch.as_ref().unwrap(),
+            &skills[0],
+            &skills[1],
+        ]));
         let expected = spec(args, vec![ProviderResource { path, bytes }]);
         contract::assert_process_launch(
             &Adapter,
@@ -156,6 +162,8 @@ fn launch_writes_with_sandbox_and_worker_settings_and_reviews_with_reviewer_sett
 #[test]
 fn launch_without_sandbox_disables_paid_credits_and_deduplicates_directories() {
     let input = b"{\"event\": \"user\", \"message\": {\"content\": \"x\"}}\n";
+    let (home_dir, skills) = skill_home(true, true);
+    let fake = FakeIo::default().home(home_dir.path());
     let base = contract::launch_request(false);
     let extra = base.project.join("crates");
     let request = LaunchRequest {
@@ -163,7 +171,8 @@ fn launch_without_sandbox_disables_paid_credits_and_deduplicates_directories() {
         unsandboxed_authorized: true,
         extra_dirs: vec![
             extra.clone(),
-            skills(),
+            skills[0].clone(),
+            skills[1].clone(),
             PathBuf::new(),
             base.scratch.clone().unwrap().join("."),
         ],
@@ -177,16 +186,23 @@ fn launch_without_sandbox_disables_paid_credits_and_deduplicates_directories() {
     args.push("--disable-slash-commands".into());
     args.extend(add_dirs(&[
         request.scratch.as_ref().unwrap(),
-        &skills(),
+        &skills[0],
+        &skills[1],
         &extra,
     ]));
     contract::assert_process_launch(
         &Adapter,
         &cli(),
         &request,
-        &with_home(),
+        &fake,
         "x",
-        &spec(args, vec![ProviderResource { path, bytes }]),
+        &spec(
+            args,
+            vec![ProviderResource {
+                path: path.clone(),
+                bytes,
+            }],
+        ),
         input,
     );
     let read_only = LaunchRequest {
@@ -199,29 +215,66 @@ fn launch_without_sandbox_disables_paid_credits_and_deduplicates_directories() {
     let mut args = base_args(true);
     args.extend(["--settings".into(), text(&path)]);
     args.push("--disable-slash-commands".into());
-    args.extend(add_dirs(&[&skills()]));
+    args.extend(add_dirs(&[&skills[0], &skills[1]]));
     contract::assert_process_launch(
         &Adapter,
         &cli(),
         &read_only,
-        &with_home(),
+        &fake,
         "x",
-        &spec(args, vec![ProviderResource { path, bytes }]),
+        &spec(
+            args,
+            vec![ProviderResource {
+                path: path.clone(),
+                bytes,
+            }],
+        ),
+        input,
+    );
+
+    let (empty_home, _) = skill_home(false, false);
+    let mut args = base_args(true);
+    args.extend(["--settings".into(), text(&path)]);
+    args.push("--disable-slash-commands".into());
+    contract::assert_process_launch(
+        &Adapter,
+        &cli(),
+        &read_only,
+        &FakeIo::default().home(empty_home.path()),
+        "x",
+        &spec(
+            args.clone(),
+            vec![ProviderResource {
+                path: path.clone(),
+                bytes,
+            }],
+        ),
+        input,
+    );
+    contract::assert_process_launch(
+        &Adapter,
+        &cli(),
+        &read_only,
+        &FakeIo::default(),
+        "x",
+        &spec(
+            args,
+            vec![ProviderResource {
+                path: path.clone(),
+                bytes,
+            }],
+        ),
         input,
     );
 }
 
 #[test]
-fn launch_without_home_or_executable_fails_and_native_input_is_unsupported() {
+fn launch_without_executable_fails_and_native_input_is_unsupported() {
     let request = contract::launch_request(false);
-    assert!(matches!(
-        Adapter.command(&cli(), &request, &FakeIo::default().io()),
-        Err(AdapterError::Unavailable(_))
-    ));
     let mut unconfigured = cli();
     unconfigured.ejecutable = None;
     assert!(matches!(
-        Adapter.command(&unconfigured, &request, &with_home().io()),
+        Adapter.command(&unconfigured, &request, &FakeIo::default().io()),
         Err(AdapterError::InvalidRequest(_))
     ));
     let native = LaunchSpec::Native(NativeSpec {
@@ -654,7 +707,10 @@ fn metadata_explains_denied_actions_on_an_empty_response() {
         .collect();
     entries[1]["result"]["response"] = json!("Hallazgo sintético");
     write(&run.stdout, &stream(&entries));
-    write(&run.stderr, "jetski: permission denied for a fixture file\n");
+    write(
+        &run.stderr,
+        "jetski: permission denied for a fixture file\n",
+    );
     contract::assert_metadata(
         &Adapter,
         &run,
@@ -706,7 +762,10 @@ fn metadata_falls_back_to_jetski_stderr_when_denied_actions_names_no_action() {
             }
         })]),
     );
-    write(&run.stderr, &format!("{jetski}\njetski: session finished\n"));
+    write(
+        &run.stderr,
+        &format!("{jetski}\njetski: session finished\n"),
+    );
     contract::assert_metadata(
         &Adapter,
         &run,
