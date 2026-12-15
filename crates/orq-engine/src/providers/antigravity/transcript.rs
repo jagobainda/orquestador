@@ -71,18 +71,18 @@ fn result_metadata(fields: &mut Map<String, Value>, entry: &Value) {
     if let Some(usage) = result["usage"].as_object() {
         let tokens: Map<String, Value> = TOKEN_KEYS
             .iter()
-            .map(|(key, field)| {
-                (
-                    (*key).into(),
-                    usage.get(*field).cloned().unwrap_or(json!(0)),
-                )
+            .filter_map(|(key, field)| {
+                let count = usage.get(*field).filter(|count| count.is_u64())?;
+                Some(((*key).into(), count.clone()))
             })
             .collect();
-        fields.insert("tokens".into(), tokens.into());
-        fields.insert(
-            "nota_tokens".into(),
-            json!("tokens de ejecución, no porcentaje de cuota"),
-        );
+        if !tokens.is_empty() {
+            fields.insert("tokens".into(), tokens.into());
+            fields.insert(
+                "nota_tokens".into(),
+                json!("tokens de ejecución, no porcentaje de cuota"),
+            );
+        }
     }
 }
 

@@ -660,9 +660,7 @@ fn metadata_tolerates_partial_events_and_missing_logs() {
             "estado_resultado": "ERROR",
             "error": "Permission denied",
             "turnos": 0,
-            "acciones_denegadas": [{"tool": "write_file"}],
-            "tokens": {"entrada": null, "salida": 0, "pensamiento": 0, "cache_leida": 0, "total": 0},
-            "nota_tokens": "tokens de ejecución, no porcentaje de cuota"
+            "acciones_denegadas": [{"tool": "write_file"}]
         })),
     );
     contract::assert_final_report(&Adapter, &run, &fake, Ok(None));

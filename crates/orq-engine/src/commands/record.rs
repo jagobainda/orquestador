@@ -27,7 +27,7 @@ pub fn record(context: &CommandContext, kind: &str, mut data: Row) -> Result<Val
             ok
         }
         "evaluacion" => json!({
-            "evaluacion_id": history.record_evaluation_with_config(&data, Some(&context.config))?
+            "evaluacion_id": history.record_evaluation(&data, Some(&context.config))?
         }),
         other => {
             return Err(CommandError::Invalid(format!(

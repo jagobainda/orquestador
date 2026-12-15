@@ -42,7 +42,7 @@ pub const QUOTA_CAUSE: &str = "cuota";
 const VERSION_TIMEOUT: Duration = Duration::from_secs(20);
 const VERSION_DETAIL_CHARS: usize = 300;
 const STDERR_LIMIT: u64 = 64 << 20;
-const SKILL_ROOTS: [&str; 2] = [".claude", ".agents"];
+pub(crate) const SKILL_HOMES: [&str; 2] = [".claude", ".agents"];
 
 static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9-]{1,31}$").unwrap());
 static COLOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^#[0-9A-Fa-f]{6}$").unwrap());
@@ -358,11 +358,18 @@ fn dedup_key(path: &Path) -> String {
     }
 }
 
+pub(crate) fn user_home() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(dirs::home_dir)
+}
+
 fn skill_dirs(io: &ProviderIo) -> Vec<PathBuf> {
     let Some(home) = io.environment.home() else {
         return Vec::new();
     };
-    SKILL_ROOTS
+    SKILL_HOMES
         .iter()
         .map(|root| home.join(root).join("skills"))
         .filter(|dir| dir.is_dir())
@@ -692,14 +699,7 @@ impl Environment for SystemEnvironment {
     }
 
     fn home(&self) -> Option<PathBuf> {
-        #[cfg(windows)]
-        let configured = std::env::var_os("USERPROFILE");
-        #[cfg(not(windows))]
-        let configured = std::env::var_os("HOME");
-        configured
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-            .or_else(dirs::home_dir)
+        user_home()
     }
 
     fn now(&self) -> DateTime<Utc> {

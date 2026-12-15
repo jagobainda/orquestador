@@ -119,7 +119,7 @@ fn seed(history: &mut History, policy: &Policy, execution: &str, count: usize) -
                     "asignacion_id": id, "fuente": "objetiva", "confianza": 0.9, "resultado": "exito",
                     "calidad": 0.9, "cumplimiento_requisitos": 0.9, "cumplimiento_instrucciones": 0.9,
                     "correcciones": 0, "fecha": SEED_DATE
-                })))
+                })), None)
                 .unwrap();
             id
         })
@@ -215,9 +215,12 @@ fn test_persistencia_concurrente() {
 fn test_autoevaluacion_del_trabajador_rechazada() {
     let mut fixture = Fixture::new();
     let id = fixture.seed("E-hist", 1)[0];
-    let message = rejected(fixture.history.record_evaluation(&data(json!({
-        "asignacion_id": id, "fuente": "trabajador", "confianza": 1, "resultado": "exito"
-    }))));
+    let message = rejected(fixture.history.record_evaluation(
+        &data(json!({
+            "asignacion_id": id, "fuente": "trabajador", "confianza": 1, "resultado": "exito"
+        })),
+        None,
+    ));
     assert_eq!(
         message,
         "la autoevaluación del trabajador no se registra como evaluación"
@@ -228,10 +231,13 @@ fn test_autoevaluacion_del_trabajador_rechazada() {
 fn test_revision_del_mismo_modelo_no_es_independiente() {
     let mut fixture = Fixture::new();
     let id = fixture.seed("E-hist", 1)[0];
-    let message = rejected(fixture.history.record_evaluation(&data(json!({
-        "asignacion_id": id, "fuente": "revision", "confianza": 1, "resultado": "exito",
-        "evaluador": "codex/gpt-6.1-sol"
-    }))));
+    let message = rejected(fixture.history.record_evaluation(
+        &data(json!({
+            "asignacion_id": id, "fuente": "revision", "confianza": 1, "resultado": "exito",
+            "evaluador": "codex/gpt-6.1-sol"
+        })),
+        None,
+    ));
     assert_eq!(
         message,
         "una revisión del mismo modelo que implementó no cuenta como independiente"
@@ -294,9 +300,12 @@ fn test_no_evalua_antes_del_cierre() {
         }))
         .unwrap();
     let id = launch(&mut fixture, "E", "codex", "gpt-6.1-sol").unwrap();
-    let message = rejected(fixture.history.record_evaluation(&data(json!({
-        "asignacion_id": id, "fuente": "orquestador", "confianza": 1, "resultado": "exito"
-    }))));
+    let message = rejected(fixture.history.record_evaluation(
+        &data(json!({
+            "asignacion_id": id, "fuente": "orquestador", "confianza": 1, "resultado": "exito"
+        })),
+        None,
+    ));
     assert_eq!(
         message,
         "evalúa tras cerrar la asignación, no cuando el trabajador dice haber terminado"
@@ -315,7 +324,7 @@ fn test_privacidad() {
     for notes in [secret, "x".repeat(600)] {
         rejected(fixture.history.record_evaluation(&data(json!({
             "asignacion_id": id, "fuente": "usuario", "confianza": 1, "resultado": "exito", "notas": notes
-        }))));
+        })), None));
     }
     rejected(fixture.task(json!({
         "ejecucion_id": "E-hist", "id": "X", "rol": "implementacion",
@@ -805,7 +814,7 @@ fn literal_messages_match_python() {
     ];
     for (extra, expected) in cases {
         assert_eq!(
-            rejected(fixture.history.record_evaluation(&evaluation(extra))),
+            rejected(fixture.history.record_evaluation(&evaluation(extra), None)),
             expected
         );
     }
@@ -814,7 +823,7 @@ fn literal_messages_match_python() {
     assert_eq!(
         fixture
             .history
-            .record_evaluation(&without_id)
+            .record_evaluation(&without_id, None)
             .unwrap_err()
             .to_string(),
         "'asignacion_id'"

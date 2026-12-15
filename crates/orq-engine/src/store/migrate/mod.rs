@@ -1,7 +1,6 @@
 mod history;
 
 use std::collections::BTreeSet;
-use std::env;
 use std::fs;
 use std::io;
 use std::iter;
@@ -14,11 +13,11 @@ use tempfile::TempDir;
 use super::legacy::{History, HistoryError, SCHEMA_VERSION};
 use super::paths::{DataFiles, DataRoot, ExclusiveLock, Overrides, PathEnv};
 use super::portable::{self, PortableError, database};
+use crate::providers::{SKILL_HOMES, user_home};
 
 const PROVIDERS: &str = "proveedores.json";
 const POLICY: &str = "politica.json";
 const HISTORY: &str = "historico.sqlite3";
-const CLONE_HOMES: [&str; 2] = [".claude", ".agents"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sources {
@@ -29,10 +28,9 @@ pub struct Sources {
 
 impl Sources {
     pub fn locate(skill: &Path, history: Option<&Path>) -> Result<Self, MigrateError> {
-        let clones = env_dir("USERPROFILE")
-            .or_else(dirs::home_dir)
+        let clones = user_home()
             .map(|home| {
-                CLONE_HOMES
+                SKILL_HOMES
                     .iter()
                     .map(|dir| home.join(dir).join("skills").join("orquestador"))
                     .collect()
@@ -212,10 +210,4 @@ fn same_data(targets: &DataFiles, staged: &DataFiles) -> Result<bool, MigrateErr
 
 fn json(path: &Path) -> Option<Value> {
     serde_json::from_slice(&fs::read(path).ok()?).ok()
-}
-
-fn env_dir(name: &str) -> Option<PathBuf> {
-    env::var_os(name)
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
 }

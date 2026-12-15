@@ -372,11 +372,7 @@ impl History {
         Ok(closed)
     }
 
-    pub fn record_evaluation(&mut self, data: &Row) -> Result<i64, HistoryError> {
-        self.record_evaluation_with_config(data, None)
-    }
-
-    pub fn record_evaluation_with_config(
+    pub fn record_evaluation(
         &mut self,
         data: &Row,
         config: Option<&Config>,

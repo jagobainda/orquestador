@@ -73,7 +73,7 @@ impl Orq {
                     .record_assignment(&data)
                     .map(|id| assignments.push(id)),
                 "cierre" => history.record_close(&data, &causes),
-                "evaluacion" => history.record_evaluation(&data).map(drop),
+                "evaluacion" => history.record_evaluation(&data, None).map(drop),
                 other => panic!("operación desconocida {other}"),
             }
             .unwrap();
