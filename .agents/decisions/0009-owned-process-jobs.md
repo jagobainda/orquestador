@@ -16,4 +16,4 @@ Keep the legacy marker and meta contract. Fail closed if job enrollment or verif
 
 ## Waiting for a command
 
-`run` waits for the leader process and EOF on its pipes, not for the Job to empty, which matches Python's `communicate`. Detached descendants die when the Job closes. Interactive sessions drain stdout continuously so a full pipe never stalls the child. The real process and loopback I/O block the calling thread, so async callers use `spawn_blocking` or a dedicated thread.
+`run` waits for the leader process and EOF on its pipes, not for the Job to empty, which matches Python's `communicate`. A file-logged worker reads the leader's exit through the wrapper just inside the Job, so `KillOnDrop` must be wrapped before `JobObject`; the other order would wait for the whole Job. Detached descendants die when the Job closes. Interactive sessions drain stdout continuously so a full pipe never stalls the child. The real process and loopback I/O block the calling thread, so async callers use `spawn_blocking` or a dedicated thread.

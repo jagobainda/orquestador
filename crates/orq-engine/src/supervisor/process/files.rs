@@ -131,32 +131,6 @@ impl Drop for StdinWriter {
     }
 }
 
-#[cfg(windows)]
 fn leader_status(child: &mut dyn wrap::ChildWrapper) -> io::Result<Option<ExitStatus>> {
-    use std::os::windows::io::AsRawHandle;
-    use std::os::windows::process::ExitStatusExt;
-
-    use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
-    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
-
-    let process = child
-        .process_handle()
-        .ok_or_else(|| io::Error::other("handle de proceso no disponible"))?;
-    let handle = process.as_raw_handle();
-    match unsafe { WaitForSingleObject(handle, 0) } {
-        WAIT_OBJECT_0 => {
-            let mut code = 0;
-            if unsafe { GetExitCodeProcess(handle, &mut code) } == 0 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(Some(ExitStatus::from_raw(code)))
-        }
-        WAIT_TIMEOUT => Ok(None),
-        _ => Err(io::Error::last_os_error()),
-    }
-}
-
-#[cfg(unix)]
-fn leader_status(child: &mut dyn wrap::ChildWrapper) -> io::Result<Option<ExitStatus>> {
-    child.try_wait()
+    child.inner_mut().try_wait()
 }
