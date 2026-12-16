@@ -1,7 +1,6 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use clap::ValueEnum;
 use orq_engine::commands::context::CommandContext;
 use orq_engine::commands::launch::{self, LaunchOptions, WorkerOptions};
 use orq_engine::providers::{Brief, ProviderIo};
@@ -19,18 +18,16 @@ pub(super) fn command(
     io: &ProviderIo,
     args: &LaunchArgs,
 ) -> Result<(), CliError> {
-    let role = role(args);
     print_json(&launch::command(
         context,
         io,
-        &options(args, role.get_name(), &[]),
+        &options(args, args.role.as_str(), &[]),
     )?)
 }
 
 pub(super) fn launch(cli: &Cli, io: &ProviderIo, args: &LaunchWorkerArgs) -> Result<(), CliError> {
     let briefs = briefs(&args.briefs)?;
     let context = load_context(cli)?;
-    let role = role(&args.launch);
     let progress = |line: &str| {
         let mut stderr = io::stderr().lock();
         let _ = writeln!(stderr, "{line}");
@@ -39,7 +36,7 @@ pub(super) fn launch(cli: &Cli, io: &ProviderIo, args: &LaunchWorkerArgs) -> Res
     let outcome = launch::launch(
         &context,
         io,
-        &options(&args.launch, role.get_name(), &briefs),
+        &options(&args.launch, args.launch.role.as_str(), &briefs),
         WorkerOptions {
             meta: &args.meta,
             timeout: args.timeout,
@@ -75,10 +72,6 @@ fn briefs(paths: &[PathBuf]) -> Result<Vec<Brief>, CliError> {
             }
         })
         .collect()
-}
-
-fn role(args: &LaunchArgs) -> clap::builder::PossibleValue {
-    args.role.to_possible_value().expect("roles are named")
 }
 
 fn options<'a>(args: &'a LaunchArgs, role: &'a str, briefs: &'a [Brief]) -> LaunchOptions<'a> {

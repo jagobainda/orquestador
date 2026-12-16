@@ -77,8 +77,7 @@ fn register(context: &CommandContext, args: &RecordArgs) -> Result<(), CliError>
     let Value::Object(data) = read_json_argument(&args.data, "--datos")? else {
         return Err(CliError::runtime("error: --datos debe ser un objeto JSON"));
     };
-    let kind = clap::ValueEnum::to_possible_value(&args.kind).expect("record kinds are named");
-    print_json(&record::record(context, kind.get_name(), data)?)
+    print_json(&record::record(context, args.kind.as_str(), data)?)
 }
 
 fn validate_plan(plan: &str) -> Result<(), CliError> {

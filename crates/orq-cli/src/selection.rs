@@ -1,4 +1,3 @@
-use clap::ValueEnum;
 use orq_core::selection::{FailedModel, ForcedChoice};
 use orq_engine::commands::context::CommandContext;
 use orq_engine::commands::models;
@@ -259,14 +258,10 @@ fn model(context: &CommandContext, args: &ModelArgs) -> Result<(), CliError> {
         ),
         ModelAction::Pending => {
             let capacity = queries::read_capacity(args.capacity.as_deref())?;
-            let criticality = args
-                .criticality
-                .to_possible_value()
-                .expect("criticality values are named");
             let rows = queries::pending(
                 context,
                 &capacity,
-                criticality.get_name(),
+                args.criticality.as_str(),
                 args.provider.as_deref(),
             )?;
             listing(&rows, args.json, &PENDING_COLUMNS)

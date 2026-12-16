@@ -418,6 +418,17 @@ pub enum Role {
     Review,
 }
 
+impl Role {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Exploration => "exploracion",
+            Self::Implementation => "implementacion",
+            Self::Integration => "integracion",
+            Self::Review => "revision",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Criticality {
     #[value(name = "baja")]
@@ -428,6 +439,17 @@ pub enum Criticality {
     High,
     #[value(name = "critica")]
     Critical,
+}
+
+impl Criticality {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "baja",
+            Self::Medium => "media",
+            Self::High => "alta",
+            Self::Critical => "critica",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -444,6 +466,19 @@ pub enum RecordKind {
     Close,
     #[value(name = "evaluacion")]
     Evaluation,
+}
+
+impl RecordKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Execution => "ejecucion",
+            Self::ExecutionEnd => "fin-ejecucion",
+            Self::Task => "tarea",
+            Self::Assignment => "asignacion",
+            Self::Close => "cierre",
+            Self::Evaluation => "evaluacion",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -550,9 +585,28 @@ fn localize_usage(command: &mut Command) {
 mod tests {
     use std::path::PathBuf;
 
+    use clap::ValueEnum;
     use clap::error::ErrorKind;
 
-    use super::{CliCommand, ModelAction, ProviderAction, RecordKind, Role, command, parse_from};
+    use super::{
+        CliCommand, Criticality, ModelAction, ProviderAction, RecordKind, Role, command, parse_from,
+    };
+
+    #[test]
+    fn value_enum_as_str_matches_clap_names() {
+        for role in Role::value_variants() {
+            assert_eq!(role.as_str(), role.to_possible_value().unwrap().get_name());
+        }
+        for criticality in Criticality::value_variants() {
+            assert_eq!(
+                criticality.as_str(),
+                criticality.to_possible_value().unwrap().get_name()
+            );
+        }
+        for kind in RecordKind::value_variants() {
+            assert_eq!(kind.as_str(), kind.to_possible_value().unwrap().get_name());
+        }
+    }
 
     #[test]
     fn command_definition_is_consistent() {
