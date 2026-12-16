@@ -10,7 +10,7 @@ use serde_json::{Number, Value};
 
 use crate::config::{Config, Model, Policy, Provider, prohibition};
 use crate::provider::ProviderDescriptor;
-use crate::python::{python_string_repr, python_truth};
+use crate::python::{python_number, python_string_repr, python_truth};
 
 use candidates::{Candidate, Eligibility, EvidenceClass, compare, tier_rank};
 use result::build_result;
@@ -65,7 +65,9 @@ impl<'a> Thresholds<'a> {
             minimum_text: minimum,
             quality_floor: number(Some(floor), "calidad_minima")?,
             quality_floor_text: floor,
-            margin: number(Some(margin), "margen_equivalencia")?,
+            margin: python_number(margin)
+                .filter(|margin| margin.is_finite())
+                .ok_or(SelectionError::InvalidValue("margen_equivalencia"))?,
             tier: tier_rank(Some(tier)),
         })
     }
@@ -362,7 +364,11 @@ fn rank_candidates(
         .is_lt()
     })?;
     let exploration = exploration_candidate(&eligible, &equivalents, task, policy, options)?;
-    let chosen = exploration.unwrap_or(equivalents[0]);
+    let preferred = equivalents
+        .first()
+        .copied()
+        .ok_or(SelectionError::InvalidValue("margen_equivalencia"))?;
+    let chosen = exploration.unwrap_or(preferred);
     let reason = selection_reason(
         chosen,
         &equivalents,

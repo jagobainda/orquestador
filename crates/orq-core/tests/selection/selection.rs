@@ -452,6 +452,55 @@ fn test_modelo_pequeno_con_calidad_demostrada() {
 }
 
 #[test]
+fn invalid_equivalence_margin_returns_a_controlled_error() {
+    let mut fixture = Fixture::new();
+    fixture.seed(
+        LUNA,
+        12,
+        Seed {
+            category: "documentacion",
+            complexity: 2,
+            ..Seed::default()
+        },
+    );
+    for margin in [json!(-0.1), json!(f64::NAN), json!(f64::INFINITY)] {
+        fixture
+            .policy
+            .selection
+            .equivalence_margin
+            .insert("baja".into(), margin);
+        let error = select(SelectionInput {
+            config: &fixture.config,
+            policy: &fixture.policy,
+            task: &task("documentacion", 2, "baja"),
+            capacity: &capacity(80, 80),
+            descriptors: &DESCRIPTORS,
+            history: &fixture.history,
+            options: Default::default(),
+            now: now(),
+        })
+        .unwrap_err();
+        assert_eq!(error, SelectionError::InvalidValue("margen_equivalencia"));
+    }
+}
+
+#[test]
+fn negative_equivalence_margin_preserves_conservative_selection() {
+    let mut fixture = Fixture::new();
+    fixture
+        .policy
+        .selection
+        .equivalence_margin
+        .insert("baja".into(), json!(-0.1));
+    let result = fixture.select(
+        &task("documentacion", 2, "baja"),
+        &capacity(80, 80),
+        Default::default(),
+    );
+    assert_chosen(&result, SOL);
+}
+
+#[test]
 fn test_rechaza_barato_inferior_aunque_tenga_mucha_cuota() {
     let mut fixture = Fixture::new();
     fixture.seed(
