@@ -4,6 +4,7 @@ mod fixture;
 
 use std::env;
 use std::fs::{self, File};
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -566,6 +567,46 @@ fn file_cancellation_stops_worker_and_removes_marker() {
     assert_eq!(outcome.meta["codigo_salida"], 1);
     assert_eq!(outcome.meta["causa_fallo"], "infraestructura");
     assert!(!case.scratch.join("meta.cancelar").exists());
+}
+
+#[test]
+fn a_marker_that_cannot_be_removed_still_closes_the_cancelled_worker() {
+    let case = Case::new();
+    let assignment = case.seed_assignment();
+    let policy = policy();
+    let causes = causes(&policy);
+    let history = case.history();
+    let integration = integration("prueba-cli");
+    let mut worker = case.worker(&integration, "DORMIR=60");
+    worker.assignment = Some(Assignment {
+        id: assignment,
+        history: &history,
+        causes: &causes,
+    });
+    let marker = case.scratch.join("meta.cancelar");
+    let (meta, locked) = (case.meta(), marker.clone());
+    let holder = thread::spawn(move || {
+        wait_for_pid(&meta);
+        File::options()
+            .write(true)
+            .create_new(true)
+            .share_mode(0)
+            .open(locked)
+            .unwrap()
+    });
+    let error = launch(worker).unwrap_err();
+    let held = holder.join().unwrap();
+    assert!(
+        matches!(&error, LaunchError::Io(ConfigStoreError::Io { path, .. }) if *path == marker),
+        "{error:?}"
+    );
+    assert_eq!(closed_row(&history, assignment).0, "cancelado");
+    let meta = read_meta(&case.meta());
+    assert_eq!(
+        (&meta["estado"], &meta["asignacion_id"]),
+        (&json!("cancelado"), &json!(assignment))
+    );
+    drop(held);
 }
 
 #[test]

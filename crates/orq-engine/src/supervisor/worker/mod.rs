@@ -374,9 +374,9 @@ impl Worker<'_> {
             self.meta
                 .insert("salida_existe".into(), report.exists().into());
         }
-        remove_marker(&marker)?;
-        write_meta(self.meta_path, &self.meta)?;
-        self.conclude(state, exit_code, finished)
+        let concluded = write_meta(self.meta_path, &self.meta)
+            .and_then(|()| self.conclude(state, exit_code, finished));
+        concluded.and(remove_marker(&marker))
     }
 
     fn conclude(
