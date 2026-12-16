@@ -1222,3 +1222,47 @@ fn a_ban_committed_while_waiting_to_write_is_honoured() {
         assert_eq!(state, "baneado");
     }
 }
+
+#[test]
+fn execution_explorations_follow_the_stored_selection_flags() {
+    let mut fixture = Fixture::new();
+    execution(&mut fixture, "E", "claude", "opus");
+    fixture
+        .task(json!({
+            "ejecucion_id": "E", "id": "T", "rol": "implementacion",
+            "categorias": ["testing"], "complejidad": 2, "criticidad": "baja"
+        }))
+        .unwrap();
+    for exploration in [json!(true), json!(false), json!(1), json!(null)] {
+        fixture
+            .history
+            .record_selection("E", &"T".into(), &data(json!({"exploracion": exploration})))
+            .unwrap();
+    }
+    fixture
+        .raw()
+        .execute_batch(
+            "INSERT INTO selecciones (ejecucion_id, tarea_id, fecha, exploracion) VALUES \
+             ('E', 'T', 'hoy', 2.5), ('E', 'T', 'hoy', 'sí'), ('E', 'T', 'hoy', -3)",
+        )
+        .unwrap();
+    let expected: Vec<bool> = fixture
+        .history
+        .execution_selections("E")
+        .unwrap()
+        .iter()
+        .map(|row| row["exploracion"].as_i64().is_some_and(|flag| flag != 0))
+        .collect();
+    assert_eq!(expected, [true, false, true, false, false, false, true]);
+    assert_eq!(
+        fixture.history.execution_explorations("E").unwrap(),
+        expected
+    );
+    assert!(
+        fixture
+            .history
+            .execution_explorations("otra")
+            .unwrap()
+            .is_empty()
+    );
+}

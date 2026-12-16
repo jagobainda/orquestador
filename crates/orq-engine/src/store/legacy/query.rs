@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use rusqlite::types::Value as SqlValue;
+use rusqlite::types::{Value as SqlValue, ValueRef};
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::Serialize;
 use serde_json::Value;
@@ -134,6 +134,16 @@ impl History {
             "SELECT * FROM selecciones WHERE ejecucion_id=? ORDER BY id",
             [execution_id],
         )
+    }
+
+    pub fn execution_explorations(&self, execution_id: &str) -> Result<Vec<bool>, HistoryError> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT exploracion FROM selecciones WHERE ejecucion_id=? ORDER BY id")?;
+        let flags = statement.query_map([execution_id], |row| {
+            Ok(matches!(row.get_ref(0)?, ValueRef::Integer(flag) if flag != 0))
+        })?;
+        Ok(flags.collect::<Result<_, _>>()?)
     }
 
     pub fn history(&self, limit: i64) -> Result<Vec<Row>, HistoryError> {

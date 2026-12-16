@@ -154,7 +154,10 @@ pub fn select_task(
             open.iter()
                 .map(|assignment| (assignment.proveedor.as_str(), assignment.modelo.as_str())),
         );
-        prior_explorations = Some(explorations(history.as_ref(), execution)?);
+        prior_explorations = request
+            .exploration
+            .then(|| explorations(history.as_ref(), execution))
+            .transpose()?;
         attempts = typed(query_rows(history.as_ref(), |history| {
             history.attempts(execution, task_id)
         })?)?;
@@ -174,9 +177,7 @@ pub fn select_task(
                 authors: request.authors,
                 excluded: request.excluded,
                 failure: request.failure,
-                prior_explorations: prior_explorations
-                    .as_deref()
-                    .filter(|_| request.exploration),
+                prior_explorations: prior_explorations.as_deref(),
                 attempts: &attempts,
                 model_state: Some(&state),
             },
@@ -385,16 +386,9 @@ fn assignments(
 }
 
 fn explorations(history: Option<&History>, execution: &str) -> Result<Vec<bool>, HistoryError> {
-    Ok(
-        query_rows(history, |history| history.execution_selections(execution))?
-            .iter()
-            .map(|row| {
-                row.get("exploracion")
-                    .and_then(Value::as_i64)
-                    .is_some_and(|flag| flag != 0)
-            })
-            .collect(),
-    )
+    history.map_or(Ok(Vec::new()), |history| {
+        history.execution_explorations(execution)
+    })
 }
 
 fn model_state(history: Option<&History>) -> Result<ModelState, HistoryError> {
