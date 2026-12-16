@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
@@ -49,6 +50,7 @@ fn run_error(entries: &[Value]) -> Option<String> {
         .flatten()
         .map(text)
         .filter(|error| !error.trim().is_empty())
+        .map(str::to_owned)
 }
 
 fn usage_tokens(entries: &[Value]) -> Option<Map<String, Value>> {
@@ -230,33 +232,34 @@ fn tool_result(call_id: &str, output: &str, is_error: bool) -> EventBody {
     })
 }
 
-fn text(value: &Value) -> String {
-    value.as_str().unwrap_or_default().to_owned()
+fn text(value: &Value) -> &str {
+    value.as_str().unwrap_or_default()
 }
 
-struct Call {
-    name: String,
-    input: String,
-    output: String,
+struct Call<'a> {
+    name: Cow<'a, str>,
+    input: Cow<'a, str>,
+    output: Cow<'a, str>,
     failed: bool,
 }
 
-fn call(item: &Value) -> Option<Call> {
+fn call(item: &Value) -> Option<Call<'_>> {
     let rejected = matches!(item["status"].as_str(), Some("failed" | "declined"));
     let kind = item["type"].as_str()?;
     Some(match kind {
         "command_execution" => Call {
             name: kind.into(),
-            input: text(&item["command"]),
-            output: text(&item["aggregated_output"]),
+            input: text(&item["command"]).into(),
+            output: text(&item["aggregated_output"]).into(),
             failed: rejected || item["exit_code"].as_i64().is_some_and(|code| code != 0),
         },
         "mcp_tool_call" => Call {
-            name: format!("{}.{}", text(&item["server"]), text(&item["tool"])),
-            input: summary(&item["arguments"]),
-            output: item["error"]["message"]
-                .as_str()
-                .map_or_else(|| content_text(&item["result"]["content"]), str::to_owned),
+            name: format!("{}.{}", text(&item["server"]), text(&item["tool"])).into(),
+            input: summary(&item["arguments"]).into(),
+            output: item["error"]["message"].as_str().map_or_else(
+                || content_text(&item["result"]["content"]).into(),
+                Cow::Borrowed,
+            ),
             failed: rejected || !item["error"].is_null(),
         },
         "file_change" => Call {
@@ -267,14 +270,15 @@ fn call(item: &Value) -> Option<Call> {
                 .flatten()
                 .map(|change| format!("{} {}", text(&change["kind"]), text(&change["path"])))
                 .collect::<Vec<_>>()
-                .join("\n"),
-            output: String::new(),
+                .join("\n")
+                .into(),
+            output: "".into(),
             failed: rejected,
         },
         "web_search" => Call {
             name: kind.into(),
-            input: text(&item["query"]),
-            output: String::new(),
+            input: text(&item["query"]).into(),
+            output: "".into(),
             failed: false,
         },
         _ => return None,
@@ -290,7 +294,7 @@ fn item(entry: &Value, key: String) -> Bodies {
         _ => None,
     };
     if let Some((speaker, content)) = speaker {
-        return message(speaker, &text(content), !completed)
+        return message(speaker, text(content), !completed)
             .map(|body| (key, body))
             .into_iter()
             .collect();
@@ -300,7 +304,7 @@ fn item(entry: &Value, key: String) -> Bodies {
     };
     let call_id = text(&item["id"]);
     let body = tool_use(
-        &call_id,
+        call_id,
         &call.name,
         &call.input,
         item["type"] == "command_execution",
@@ -309,7 +313,7 @@ fn item(entry: &Value, key: String) -> Bodies {
     if completed {
         bodies.push((
             format!("{key}:result"),
-            tool_result(&call_id, &call.output, call.failed),
+            tool_result(call_id, &call.output, call.failed),
         ));
     }
     bodies
@@ -333,14 +337,14 @@ fn response_item(payload: &Value, key: String) -> Option<(String, EventBody)> {
                 .unwrap_or_else(|| payload["arguments"].clone());
             tool_use(
                 call_id?,
-                &text(&payload["name"]),
+                text(&payload["name"]),
                 &summary(&arguments),
                 false,
             )
         }
         "custom_tool_call" => tool_use(
             call_id?,
-            &text(&payload["name"]),
+            text(&payload["name"]),
             &summary(&payload["input"]),
             false,
         ),
@@ -422,7 +426,7 @@ pub(super) fn normalize(
             key(record, context, None),
             turn(ResultOutcome::Failed, &entry["error"]["message"]),
         )],
-        Some("error") => message(Speaker::System, &text(&entry["message"]), false)
+        Some("error") => message(Speaker::System, text(&entry["message"]), false)
             .map(|body| (key(record, context, None), body))
             .into_iter()
             .collect(),
