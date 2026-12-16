@@ -158,7 +158,9 @@ struct Tally {
     states: BTreeMap<String, i64>,
     failures: BTreeMap<String, i64>,
     reviews: ReviewMetrics,
-    user: UserMetrics,
+    user_evaluations: i64,
+    corrections: i128,
+    interventions: i128,
 }
 
 impl Tally {
@@ -184,20 +186,20 @@ impl Tally {
                     self.reviews.with_problems += group.evaluaciones;
                 }
             }
-            "usuario" => self.user.evaluations += group.evaluaciones,
+            "usuario" => self.user_evaluations += group.evaluaciones,
             _ => {}
         }
-        self.user.corrections += group.correcciones;
-        self.user.interventions += group.intervenciones_humanas;
+        self.corrections += i128::from(group.correcciones);
+        self.interventions += i128::from(group.intervenciones_humanas);
     }
 
     fn role(&self, role: &str) -> i64 {
         self.roles.get(role).copied().unwrap_or_default()
     }
 
-    fn metrics(&self) -> FlowMetrics {
+    fn metrics(&self) -> Result<FlowMetrics, QueryError> {
         let implementations = self.role("implementacion");
-        FlowMetrics {
+        Ok(FlowMetrics {
             assignments: self.assignments,
             by_role: known_first(&FLOW_ROLES, &self.roles),
             reviews_per_implementation: (implementations > 0)
@@ -207,8 +209,12 @@ impl Tally {
             failures: self.failures.values().sum(),
             failures_by_cause: self.failures.clone(),
             reviews: self.reviews.clone(),
-            user: self.user.clone(),
-        }
+            user: UserMetrics {
+                evaluations: self.user_evaluations,
+                corrections: within_i64(self.corrections, "correcciones")?,
+                interventions: within_i64(self.interventions, "intervenciones_humanas")?,
+            },
+        })
     }
 }
 
@@ -243,15 +249,17 @@ pub fn flow_metrics(
     }
     let executions: Vec<ExecutionMetrics> = executions
         .into_iter()
-        .map(|execution| ExecutionMetrics {
-            metrics: tallies
-                .get(&execution.id)
-                .map_or_else(|| Tally::default().metrics(), Tally::metrics),
-            id: execution.id,
-            date: execution.fecha,
-            state: execution.estado,
+        .map(|execution| {
+            Ok(ExecutionMetrics {
+                metrics: tallies
+                    .get(&execution.id)
+                    .map_or_else(|| Tally::default().metrics(), Tally::metrics)?,
+                id: execution.id,
+                date: execution.fecha,
+                state: execution.estado,
+            })
         })
-        .collect();
+        .collect::<Result<_, QueryError>>()?;
     let count = |included: fn(&FlowMetrics) -> bool| {
         executions
             .iter()
@@ -263,10 +271,18 @@ pub fn flow_metrics(
             executions: executions.len(),
             with_assignments: count(|metrics| metrics.assignments > 0),
             with_integrator: count(|metrics| metrics.by_role["integracion"] != 0),
-            metrics: total.metrics(),
+            metrics: total.metrics()?,
         },
         filter,
         executions,
+    })
+}
+
+fn within_i64(total: i128, field: &str) -> Result<i64, QueryError> {
+    i64::try_from(total).map_err(|_| {
+        QueryError::Invalid(format!(
+            "la suma de {field} del histórico no cabe en un entero de 64 bits"
+        ))
     })
 }
 
