@@ -314,9 +314,10 @@ fn step_text(
     if delta.is_none() && !done {
         return None;
     }
+    let delta = delta.unwrap_or_default();
     let mut text = context.correlation.remove(&id).unwrap_or_default();
-    text.push_str(delta.unwrap_or_default());
-    text.truncate(text.floor_char_boundary(UNREDACTED_TEXT_LIMIT));
+    let room = UNREDACTED_TEXT_LIMIT.saturating_sub(text.len());
+    text.push_str(&delta[..delta.floor_char_boundary(room)]);
     let body = message(&text, !done);
     if !done && context.correlation.len() < CORRELATION_LIMIT {
         context.correlation.insert(id.clone(), text);

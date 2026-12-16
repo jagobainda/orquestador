@@ -1118,3 +1118,19 @@ fn normalize_keys_updates_by_record_and_bounds_tool_and_text_content() {
         ],
     );
 }
+
+#[test]
+fn provisional_step_text_keeps_only_the_delta_prefix_that_fits() {
+    let limit = 2 * TEXT_LIMIT;
+    let delta = |text: String| {
+        let line = json!({"event": "step_update", "step_update": {"conversation_id": "c", "step_index": 0, "state": "ACTIVE", "step_type": "agent_response", "text_delta": text}});
+        contract::record("stdout", 0, &line.to_string())
+    };
+    let mut context = contract::transcript_context("antigravity");
+    for text in ["a".repeat(limit - 3), "é".repeat(4 * TEXT_LIMIT)] {
+        Adapter.normalize(&delta(text), &mut context).unwrap();
+    }
+    let stored = &context.correlation["step:c:0"];
+    assert_eq!(*stored, format!("{}é", "a".repeat(limit - 3)));
+    assert!(stored.capacity() <= 2 * limit, "{}", stored.capacity());
+}
