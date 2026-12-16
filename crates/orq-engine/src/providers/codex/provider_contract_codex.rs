@@ -400,6 +400,13 @@ fn quota_deadline_is_unknown_and_other_rpc_failures_are_errors() {
         ),
         (
             cli(),
+            server(&[INITIALIZED, r#"{"id":2}"#]),
+            AdapterError::Protocol(
+                "account/rateLimits/read: respuesta sin 'result' ni 'error'".into(),
+            ),
+        ),
+        (
+            cli(),
             FakeIo::default(),
             AdapterError::Unavailable("no se encuentra 'codex' en PATH".into()),
         ),
@@ -478,6 +485,14 @@ fn catalog_stops_after_twenty_pages_and_deadlines_are_typed_errors() {
         &FakeIo::default().stalled_session("codex", &SERVER, &[INITIALIZED]),
         Err(AdapterError::Timeout(
             "app-server sin respuesta a model/list".into(),
+        )),
+    );
+    contract::assert_catalog(
+        &Adapter,
+        &cli(),
+        &server(&[INITIALIZED, r#"{"id":2}"#]),
+        Err(AdapterError::Protocol(
+            "model/list: respuesta sin 'result' ni 'error'".into(),
         )),
     );
     contract::assert_catalog(

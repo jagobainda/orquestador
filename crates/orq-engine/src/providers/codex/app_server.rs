@@ -74,7 +74,7 @@ impl AppServer {
                 Err(AdapterError::Timeout(_)) => return Err(unanswered()),
                 Err(error) => return Err(error),
             };
-            let Ok(response) = serde_json::from_str::<Value>(&line) else {
+            let Ok(mut response) = serde_json::from_str::<Value>(&line) else {
                 continue;
             };
             if response["id"].as_u64() != Some(id) {
@@ -83,7 +83,9 @@ impl AppServer {
             if let Some(error) = response.get("error") {
                 return Err(AdapterError::Protocol(format!("{method}: {error}")));
             }
-            return Ok(response["result"].clone());
+            return response.get_mut("result").map(Value::take).ok_or_else(|| {
+                AdapterError::Protocol(format!("{method}: respuesta sin 'result' ni 'error'"))
+            });
         }
     }
 }
