@@ -188,7 +188,15 @@ pub fn metrics(context: &CommandContext, args: &MetricsArgs) -> Result<(), CliEr
     let total = &report.total;
     let states = SUMMARY_STATES
         .iter()
-        .map(|state| format!("{state} {}", total.metrics.states[*state]))
+        .map(|state| {
+            let count = total
+                .metrics
+                .states
+                .get(*state)
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            format!("{state} {count}")
+        })
         .collect::<Vec<_>>()
         .join(", ");
     let causes = total
@@ -216,7 +224,13 @@ pub fn metrics(context: &CommandContext, args: &MetricsArgs) -> Result<(), CliEr
 }
 
 fn metrics_row(execution: &str, day: &str, metrics: &FlowMetrics) -> Value {
-    let role = |role: &str| &metrics.by_role[role];
+    let role = |role: &str| {
+        metrics
+            .by_role
+            .get(role)
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+    };
     json!({
         "ejecucion": execution,
         "fecha": day,
@@ -297,5 +311,45 @@ fn listing(rows: &[impl Serialize], json: bool, columns: &[&str]) -> Result<(), 
         print_json(&rows)
     } else {
         print_text(&table(rows, columns)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use orq_engine::selection_queries::{ReviewMetrics, UserMetrics};
+    use serde_json::Map;
+
+    use super::*;
+
+    #[test]
+    fn metrics_row_defaults_missing_roles_to_zero_without_panicking() {
+        let row = metrics_row(
+            "E1",
+            "2026-12-17",
+            &FlowMetrics {
+                assignments: 0,
+                by_role: Map::new(),
+                reviews_per_implementation: None,
+                duration_s: 0.0,
+                states: Map::new(),
+                failures: 0,
+                failures_by_cause: BTreeMap::new(),
+                reviews: ReviewMetrics {
+                    evaluated: 0,
+                    with_problems: 0,
+                },
+                user: UserMetrics {
+                    evaluations: 0,
+                    corrections: 0,
+                    interventions: 0,
+                },
+            },
+        );
+        assert_eq!(row["expl"], 0);
+        assert_eq!(row["impl"], 0);
+        assert_eq!(row["integ"], 0);
+        assert_eq!(row["rev"], 0);
     }
 }
