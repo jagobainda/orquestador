@@ -1111,3 +1111,21 @@ fn a_relative_foreign_history_is_read_from_the_working_directory() {
     let foreign = History::open_foreign(&relative).unwrap().unwrap();
     assert_eq!(foreign.history(10).unwrap().len(), 1);
 }
+
+#[cfg(windows)]
+#[test]
+fn only_a_confirmed_absence_reads_as_an_empty_history() {
+    let dir = TempDir::new().unwrap();
+    let absent = dir.path().join("h.sqlite3");
+    assert!(History::open_read(&absent).unwrap().is_none());
+    assert!(History::open_foreign(&absent).unwrap().is_none());
+    let unverifiable = dir.path().join("h?.sqlite3");
+    assert!(matches!(
+        History::open_read(&unverifiable),
+        Err(HistoryError::Io(_))
+    ));
+    assert!(matches!(
+        History::open_foreign(&unverifiable),
+        Err(HistoryError::Io(_))
+    ));
+}

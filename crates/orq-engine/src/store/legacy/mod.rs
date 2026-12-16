@@ -210,7 +210,7 @@ impl History {
     }
 
     pub fn open_read(path: &Path) -> Result<Option<Self>, HistoryError> {
-        if !path.exists() {
+        if !path.try_exists()? {
             return Ok(None);
         }
         let conn = open_literal(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
@@ -226,11 +226,16 @@ impl History {
     }
 
     pub fn open_foreign(path: &Path) -> Result<Option<Self>, HistoryError> {
-        if !path.exists() {
+        if !path.try_exists()? {
             return Ok(None);
         }
         let resolved = path.canonicalize()?;
-        if fs::metadata(with_suffix(&resolved, "-wal")).is_ok_and(|metadata| metadata.len() > 0) {
+        let pending_wal = match fs::metadata(with_suffix(&resolved, "-wal")) {
+            Ok(metadata) => metadata.len() > 0,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            Err(error) => return Err(error.into()),
+        };
+        if pending_wal {
             return Err(rejected(format!(
                 "{} tiene transacciones sin consolidar en {}; cierra la skill anterior y repite",
                 path.display(),

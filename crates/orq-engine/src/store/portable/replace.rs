@@ -61,7 +61,7 @@ pub fn replace(
 pub fn lock_shared(root: &DataRoot) -> io::Result<SharedLock> {
     loop {
         let shared = root.lock_shared()?;
-        if !root.backups().join(INTENT).exists() {
+        if !root.backups().join(INTENT).try_exists()? {
             return Ok(shared);
         }
         drop(shared);
@@ -90,7 +90,7 @@ fn backup(root: &DataRoot, dir: &Path) -> Result<(), PortableError> {
     let targets = targets(root);
     let mut files = Vec::new();
     for (name, target) in NAMES.into_iter().zip(paths(&targets)) {
-        if !target.exists() {
+        if !target.try_exists()? {
             continue;
         }
         let copy = dir.join(name);
@@ -141,8 +141,8 @@ fn restore(root: &DataRoot, generation: &Path) -> Result<(), PortableError> {
 
 fn restore_file(saved: Option<&Path>, target: &Path, sqlite: bool) -> io::Result<()> {
     let unchanged = match saved {
-        Some(saved) => target.exists() && sha256(saved)? == sha256(target)?,
-        None => !target.exists(),
+        Some(saved) => target.try_exists()? && sha256(saved)? == sha256(target)?,
+        None => !target.try_exists()?,
     };
     if unchanged {
         return Ok(());
