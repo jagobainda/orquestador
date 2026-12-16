@@ -299,3 +299,11 @@ fn nested_job_cancellation_leaves_outer_job_and_its_sibling_alive() {
     assert!(outer.wait_timeout(STARTUP_TIMEOUT).unwrap().is_some());
     assert_gone(&[outer.pid(), sibling]);
 }
+
+#[test]
+fn liveness_treats_pid_zero_as_gone_and_a_protected_process_as_alive() {
+    const SYSTEM_PID: u32 = 4;
+    assert!(!pid_is_alive(0));
+    assert!(pid_is_alive(SYSTEM_PID));
+    assert!(pid_is_alive(std::process::id()));
+}

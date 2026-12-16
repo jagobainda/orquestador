@@ -6,6 +6,11 @@ use std::process::{Command, ExitStatus, Stdio};
 use process_wrap::tokio::ChildWrapper;
 use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
 
+#[cfg(windows)]
+use std::num::NonZeroU32;
+#[cfg(windows)]
+use std::os::windows::io::{AsHandle, BorrowedHandle, OwnedHandle};
+
 mod executable;
 mod files;
 mod system;
@@ -102,22 +107,40 @@ fn spawn_with_stdio(
 
 #[cfg(windows)]
 pub fn pid_is_alive(pid: u32) -> bool {
-    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-
-    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, WAIT_TIMEOUT};
-    use windows_sys::Win32::System::Threading::{
-        OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
-    };
-
-    if pid == 0 {
+    let Some(pid) = NonZeroU32::new(pid) else {
         return false;
+    };
+    match open_for_wait(pid) {
+        Ok(process) => matches!(is_signaled(process.as_handle()), Ok(false)),
+        Err(error) => error.kind() == io::ErrorKind::PermissionDenied,
     }
-    let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
-    if handle.is_null() {
-        return io::Error::last_os_error().raw_os_error() == Some(ERROR_ACCESS_DENIED as i32);
+}
+
+#[cfg(windows)]
+fn open_for_wait(pid: NonZeroU32) -> io::Result<OwnedHandle> {
+    use std::os::windows::io::HandleOrNull;
+
+    use windows_sys::Win32::Foundation::FALSE;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE};
+
+    let process = unsafe {
+        HandleOrNull::from_raw_handle(OpenProcess(PROCESS_SYNCHRONIZE, FALSE, pid.get()))
+    };
+    OwnedHandle::try_from(process).map_err(|_| io::Error::last_os_error())
+}
+
+#[cfg(windows)]
+fn is_signaled(process: BorrowedHandle<'_>) -> io::Result<bool> {
+    use std::os::windows::io::AsRawHandle;
+
+    use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+    use windows_sys::Win32::System::Threading::WaitForSingleObject;
+
+    match unsafe { WaitForSingleObject(process.as_raw_handle(), 0) } {
+        WAIT_OBJECT_0 => Ok(true),
+        WAIT_TIMEOUT => Ok(false),
+        _ => Err(io::Error::last_os_error()),
     }
-    let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
-    unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) == WAIT_TIMEOUT }
 }
 
 #[cfg(not(windows))]
