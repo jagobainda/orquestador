@@ -1601,6 +1601,51 @@ fn test_statistics_quota_median_wire_order() {
 }
 
 #[test]
+fn profile_counts_unique_category_matches_with_the_original_denominator() {
+    let mut fixture = Fixture::new();
+    fixture.seed(
+        SOL,
+        1,
+        Seed {
+            confidence: 1.0,
+            ..Seed::default()
+        },
+    );
+    let row = &mut fixture.history[0];
+    row.categories.push("implementacion".into());
+    row.started_at = None;
+    row.finished_at = None;
+    fixture
+        .policy
+        .selection
+        .source_weights
+        .insert("objetiva".into(), json!(1));
+    let evidence = build_evidence(&fixture.history, &fixture.policy);
+    for (categories, weight) in [
+        (vec![], 1.0),
+        (vec!["implementacion".into()], 1.0),
+        (
+            vec![
+                "implementacion".into(),
+                "implementacion".into(),
+                "diseno".into(),
+            ],
+            0.33,
+        ),
+    ] {
+        let result = profile(
+            &evidence.samples,
+            &categories,
+            None,
+            &fixture.policy.selection,
+            now(),
+        )
+        .unwrap();
+        assert_eq!((result.task_count, result.effective_samples), (1, weight));
+    }
+}
+
+#[test]
 fn releases_reserve_only_for_the_limiting_window_of_a_provider_budget() {
     let mut fixture = Fixture::new();
     fixture

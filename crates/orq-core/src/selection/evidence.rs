@@ -314,18 +314,23 @@ pub fn profile<'a, 'b: 'a>(
         failures: 1.0,
         ..ProfileTotals::default()
     };
-    let category_set: HashSet<_> = categories.iter().collect();
+    let category_set = if categories.len() > 1 {
+        categories.iter().collect::<HashSet<_>>()
+    } else {
+        HashSet::new()
+    };
     for sample in samples {
         let row = sample.assignment;
-        let overlap = if categories.is_empty() {
-            1.0
-        } else {
-            row.categories
-                .iter()
-                .collect::<HashSet<_>>()
-                .intersection(&category_set)
-                .count() as f64
-                / categories.len() as f64
+        let overlap = match categories {
+            [] => 1.0,
+            [category] => f64::from(u8::from(row.categories.contains(category))),
+            _ => {
+                category_set
+                    .iter()
+                    .filter(|category| row.categories.contains(category))
+                    .count() as f64
+                    / categories.len() as f64
+            }
         };
         if overlap == 0.0 {
             continue;
