@@ -9,6 +9,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::python::{dumps, list, tuple};
+use super::query::stored_ban_reason;
 use super::{
     ASSIGNMENT_STATES, History, HistoryError, RESULTS, Row, SOURCES, field, now, rejected,
     required, sql,
@@ -145,14 +146,14 @@ impl History {
         } else {
             String::new()
         };
-        if let Some(reason) = self.ban_reason(&provider, &model, &version)? {
+        let execution = &data["ejecucion_id"];
+        let task = &data["tarea_id"];
+        let tx = self.conn.transaction()?;
+        if let Some(reason) = stored_ban_reason(&tx, &provider, &model, &version)? {
             return Err(rejected(format!(
                 "{provider}/{model} está baneado por el usuario: {reason}"
             )));
         }
-        let execution = &data["ejecucion_id"];
-        let task = &data["tarea_id"];
-        let tx = self.conn.transaction()?;
         let exists = |sql_text: &str, key: SqlValue| {
             tx.query_row(sql_text, [key], |_| Ok(()))
                 .optional()
@@ -407,7 +408,8 @@ impl History {
         reason: Option<&str>,
         force: bool,
     ) -> Result<ModelDecision, HistoryError> {
-        if let Some(ban) = self.ban_reason(provider, model, version)?
+        let tx = self.conn.transaction()?;
+        if let Some(ban) = stored_ban_reason(&tx, provider, model, version)?
             && !force
         {
             return Err(rejected(format!(
@@ -418,7 +420,6 @@ impl History {
             .map(|reason| checked_str(reason, "motivo", REASON_LIMIT))
             .transpose()?;
         let date = now();
-        let tx = self.conn.transaction()?;
         if force {
             tx.execute(
                 "DELETE FROM autorizaciones_modelos WHERE proveedor=? AND modelo=? AND estado='baneado' \

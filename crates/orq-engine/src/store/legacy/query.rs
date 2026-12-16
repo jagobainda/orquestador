@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use rusqlite::types::Value as SqlValue;
-use rusqlite::{OptionalExtension, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -153,16 +153,7 @@ impl History {
         model: &str,
         version: &str,
     ) -> Result<Option<String>, HistoryError> {
-        let reason: Option<Option<String>> = self
-            .conn
-            .query_row(
-                "SELECT motivo FROM autorizaciones_modelos WHERE proveedor=? AND modelo=? AND estado='baneado' \
-                 AND version_modelo IN ('', ?) ORDER BY version_modelo='' DESC LIMIT 1",
-                params![provider, model, version],
-                |row| row.get(0),
-            )
-            .optional()?;
-        Ok(reason.map(stated_reason))
+        stored_ban_reason(&self.conn, provider, model, version)
     }
 
     pub fn model_states(&self) -> Result<ModelStates, HistoryError> {
@@ -255,6 +246,23 @@ impl History {
         }
         Ok(models)
     }
+}
+
+pub(super) fn stored_ban_reason(
+    conn: &Connection,
+    provider: &str,
+    model: &str,
+    version: &str,
+) -> Result<Option<String>, HistoryError> {
+    let reason: Option<Option<String>> = conn
+        .query_row(
+            "SELECT motivo FROM autorizaciones_modelos WHERE proveedor=? AND modelo=? AND estado='baneado' \
+             AND version_modelo IN ('', ?) ORDER BY version_modelo='' DESC LIMIT 1",
+            params![provider, model, version],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(reason.map(stated_reason))
 }
 
 fn model_key(row: &rusqlite::Row<'_>, start: usize) -> rusqlite::Result<ModelKey> {

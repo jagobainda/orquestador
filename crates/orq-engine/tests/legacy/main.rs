@@ -1174,3 +1174,51 @@ fn a_rejected_selection_leaves_its_task_unrecorded() {
     assert_eq!(stored, "m".repeat(600));
     assert_eq!(count(&fixture, "tareas"), 1);
 }
+
+#[test]
+fn a_ban_committed_while_waiting_to_write_is_honoured() {
+    let mut fixture = Fixture::new();
+    execution(&mut fixture, "E", "claude", "opus");
+    fixture
+        .task(json!({
+            "ejecucion_id": "E", "id": "T", "rol": "implementacion",
+            "categorias": ["testing"], "complejidad": 2, "criticidad": "baja"
+        }))
+        .unwrap();
+    type Write = fn(&mut History) -> Result<(), HistoryError>;
+    let writes: [Write; 2] = [
+        |history| {
+            history
+                .record_assignment(&data(json!({
+                    "ejecucion_id": "E", "tarea_id": "T", "proveedor": "codex",
+                    "modelo": "gpt-6.1-sol", "adaptador": "codex-cli"
+                })))
+                .map(drop)
+        },
+        |history| {
+            history
+                .authorize_model("codex", "gpt-6.1-sol", "", None, false)
+                .map(drop)
+        },
+    ];
+    for write in writes {
+        let raw = fixture.raw();
+        raw.execute_batch(
+            "DELETE FROM autorizaciones_modelos; BEGIN IMMEDIATE; \
+             INSERT INTO autorizaciones_modelos VALUES ('codex', 'gpt-6.1-sol', '', 'baneado', 'hoy', 'veto');",
+        )
+        .unwrap();
+        let mut history = History::open(&fixture.path).unwrap();
+        let waiting = thread::spawn(move || write(&mut history));
+        thread::sleep(std::time::Duration::from_millis(300));
+        raw.execute_batch("COMMIT").unwrap();
+        let message = rejected(waiting.join().unwrap());
+        assert!(message.contains("está baneado por el usuario"), "{message}");
+        let state: String = raw
+            .query_row("SELECT estado FROM autorizaciones_modelos", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(state, "baneado");
+    }
+}
