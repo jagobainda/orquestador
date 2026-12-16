@@ -22,13 +22,18 @@ pub fn redact_secrets(text: &str) -> Cow<'_, str> {
 }
 
 pub fn bounded_text(text: &str, limit: usize) -> String {
-    let redacted = redact_secrets(text);
-    redacted[..redacted.floor_char_boundary(limit)].to_owned()
+    match redact_secrets(text) {
+        Cow::Borrowed(text) => text[..text.floor_char_boundary(limit)].to_owned(),
+        Cow::Owned(mut text) => {
+            text.truncate(text.floor_char_boundary(limit));
+            text
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{contains_secret, redact_secrets};
+    use super::{bounded_text, contains_secret, redact_secrets};
 
     fn case(text: String, secret: bool, redacted: &str) {
         assert_eq!(contains_secret(&text), secret, "{text}");
@@ -107,5 +112,12 @@ mod tests {
         for text in [&key[..key.len() - 1], &key.replacen("AIza", "aiza", 1)] {
             case(text.into(), false, text);
         }
+    }
+
+    #[test]
+    fn bounds_redacted_and_plain_text_at_utf8_boundaries() {
+        assert_eq!(bounded_text("sk-ABCDEFGHIJKLMNOPñ!", 12), "[redactado]");
+        assert_eq!(bounded_text("sk-ABCDEFGHIJKLMNOPñ!", 13), "[redactado]ñ");
+        assert_eq!(bounded_text("año", 2), "a");
     }
 }
