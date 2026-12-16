@@ -419,3 +419,15 @@ fn explicit_files_of_the_active_root_take_the_data_lock() {
     assert!(probe().try_lock().is_ok());
     drop(context);
 }
+
+#[test]
+fn toggling_a_document_whose_root_is_not_an_object_is_a_configuration_error() {
+    let store = Store::new("[]");
+    match store.toggle("codex", true) {
+        Err(ConfigStoreError::Invalid(error)) => {
+            assert_eq!(error.errors[0], "raíz: debe ser un objeto");
+        }
+        other => panic!("se esperaba un error de configuración: {other:?}"),
+    }
+    assert_eq!(store.providers(), "[]");
+}

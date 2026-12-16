@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use orq_core::config::{
     ConfigError, LookupError, ValidationRegistry, load_values, parse_document,
-    validate_provider_toggle,
+    validate_configuration, validate_provider_toggle,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -93,6 +93,10 @@ pub fn set_provider_enabled(
     }
     let mut providers = parse_document(&current.providers, "proveedores.json")?;
     let policy = parse_document(&current.policy, "politica.json")?;
+    if !providers.is_object() {
+        let errors = validate_configuration(&providers, &policy, registry);
+        return Err(ConfigError { errors }.into());
+    }
     let provider = providers["proveedores"]
         .as_array_mut()
         .and_then(|list| list.iter_mut().find(|item| item["id"] == provider_id))
