@@ -58,7 +58,10 @@ pub(super) fn routes() -> Router<Shared> {
 async fn list(State(state): State<Shared>) -> Result<Tagged, ApiError> {
     blocking(move || {
         let context = context(&state)?;
-        Ok(tagged(&context, json!({"providers": providers(&context)?})))
+        Ok(tagged(
+            context.document.revision.etag(),
+            json!({"providers": providers(&context)?}),
+        ))
     })
     .await
 }
@@ -87,13 +90,12 @@ async fn toggle(
         if current.document.revision.etag() != expected {
             return Err(ConfigStoreError::Conflict.into());
         }
-        set_enabled(&current, &provider_id, enabled)?;
-        let updated = context(&state)?;
-        let provider = providers(&updated)?
-            .into_iter()
-            .find(|provider| provider.id == provider_id)
-            .ok_or_else(ApiError::not_found)?;
-        Ok(tagged(&updated, json!({"provider": provider})))
+        let outcome = set_enabled(&current, &provider_id, enabled)?;
+        let provider = project_one(&current, &provider_id, outcome.enabled)?;
+        Ok(tagged(
+            outcome.revision.etag(),
+            json!({"provider": provider}),
+        ))
     })
     .await
 }
@@ -106,8 +108,8 @@ fn context(state: &AppState) -> Result<CommandContext, ApiError> {
     )?)
 }
 
-fn tagged(context: &CommandContext, body: Value) -> Tagged {
-    ([(ETAG, context.document.revision.etag())], Json(body))
+fn tagged(etag: String, body: Value) -> Tagged {
+    ([(ETAG, etag)], Json(body))
 }
 
 fn providers(context: &CommandContext) -> Result<Vec<Provider>, ApiError> {
@@ -120,31 +122,68 @@ fn providers(context: &CommandContext) -> Result<Vec<Provider>, ApiError> {
         .providers
         .iter()
         .map(|provider| {
-            let quotas = document["presupuestos"]
-                .as_object()
-                .into_iter()
-                .flatten()
-                .map(|(budget_id, _)| budget_id)
-                .filter(|budget_id| {
-                    context
-                        .config
-                        .budgets
-                        .get(*budget_id)
-                        .is_some_and(|budget| budget.provider == provider.id)
-                })
-                .map(|budget_id| {
-                    quota(
-                        budget_id,
-                        observations.and_then(|budgets| budgets.get(budget_id)),
-                    )
-                })
-                .collect();
-            project(context, provider, quotas)
+            let quotas = provider_quotas(context, &document, observations, &provider.id);
+            project(context, provider, provider.enabled, quotas)
         })
         .collect())
 }
 
-fn project(context: &CommandContext, provider: &config::Provider, quotas: Vec<Quota>) -> Provider {
+fn project_one(
+    context: &CommandContext,
+    provider_id: &str,
+    enabled: bool,
+) -> Result<Provider, ApiError> {
+    let provider = context
+        .config
+        .providers
+        .iter()
+        .find(|provider| provider.id == provider_id)
+        .ok_or_else(ApiError::not_found)?;
+    let document = parse_document(&context.document.providers, "proveedores.json")
+        .map_err(ConfigStoreError::Invalid)?;
+    let observed = capacity::read(Some(&context.root.capacity())).unwrap_or_default();
+    let quotas = provider_quotas(
+        context,
+        &document,
+        observed.get("presupuestos"),
+        &provider.id,
+    );
+    Ok(project(context, provider, enabled, quotas))
+}
+
+fn provider_quotas(
+    context: &CommandContext,
+    document: &Value,
+    observations: Option<&Value>,
+    provider_id: &str,
+) -> Vec<Quota> {
+    document["presupuestos"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(budget_id, _)| budget_id)
+        .filter(|budget_id| {
+            context
+                .config
+                .budgets
+                .get(*budget_id)
+                .is_some_and(|budget| budget.provider == provider_id)
+        })
+        .map(|budget_id| {
+            quota(
+                budget_id,
+                observations.and_then(|budgets| budgets.get(budget_id)),
+            )
+        })
+        .collect()
+}
+
+fn project(
+    context: &CommandContext,
+    provider: &config::Provider,
+    enabled: bool,
+    quotas: Vec<Quota>,
+) -> Provider {
     let descriptor = context
         .registry
         .provider_for(
@@ -161,7 +200,7 @@ fn project(context: &CommandContext, provider: &config::Provider, quotas: Vec<Qu
         name: provider.name.as_str().unwrap_or(&provider.id).to_owned(),
         color: descriptor.color,
         icon: descriptor.icon,
-        enabled: provider.enabled,
+        enabled,
         verification: provider.verification_state.clone(),
         can_enable: disabled_reason.is_none(),
         disabled_reason,

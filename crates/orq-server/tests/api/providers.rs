@@ -262,3 +262,44 @@ async fn providers_require_the_session_and_nothing_else_is_served() {
         assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{method}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_toggles_keep_mutation_response_and_etag_consistent() {
+    let app = open(configured()).await;
+    let cache = json!({"presupuestos": {
+        "codex-suscripcion": {
+            "restante_pct": 75.0,
+            "bloqueado": false,
+            "fuente": "codex-app-server",
+            "hora": "2026-12-02T17:00:00Z",
+            "ventanas": []
+        }
+    }});
+    fs::write(app.data().join("capacity.json"), cache.to_string()).unwrap();
+
+    let revision = etag(&app.get(PROVIDERS).await);
+    let (first, second) = tokio::join!(
+        toggle(&app, "codex", Some(&revision), json!({"enabled": false})),
+        toggle(&app, "claude", Some(&revision), json!({"enabled": false})),
+    );
+    let (winner, loser, winner_id) = if first.status == StatusCode::OK {
+        (first, second, "codex")
+    } else {
+        (second, first, "claude")
+    };
+    assert_eq!(winner.status, StatusCode::OK);
+    loser.assert_error(StatusCode::CONFLICT, "revision_conflict");
+
+    let next = etag(&winner);
+    assert_ne!(next, revision);
+    let winner_provider = winner.json()["provider"].clone();
+    assert_eq!(winner_provider["id"], winner_id);
+    assert_eq!(winner_provider["enabled"], false);
+    if winner_id == "codex" {
+        assert_eq!(winner_provider["quotas"][0]["remainingPct"], 75.0);
+    }
+
+    let listed = app.get(PROVIDERS).await;
+    assert_eq!(etag(&listed), next);
+    assert_eq!(*provider(&listed.json(), winner_id), winner_provider);
+}
