@@ -1,3 +1,5 @@
+mod support;
+
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
@@ -8,6 +10,7 @@ use std::sync::OnceLock;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
+use support::text;
 use tempfile::TempDir;
 
 const FAKE_NAMES: [&str; 4] = ["codex", "claude", "kimi", "agy"];
@@ -87,13 +90,7 @@ impl Orq {
     }
 
     fn bare(&self) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_orq"));
-        command.env_clear();
-        for key in ["SYSTEMROOT", "PATHEXT", "TEMP", "TMP"] {
-            if let Some(value) = env::var_os(key) {
-                command.env(key, value);
-            }
-        }
+        let mut command = support::clean_orq_command();
         for key in ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "KIMI_CODE_HOME"] {
             command.env(key, self.path("homes"));
         }
@@ -129,7 +126,7 @@ impl Orq {
     fn fails<S: AsRef<OsStr>>(&self, args: &[S], code: i32) -> String {
         let output = self.run(args);
         assert_eq!(output.status.code(), Some(code), "{}", text(&output.stderr));
-        text(&output.stderr)
+        text(&output.stderr).to_owned()
     }
 
     fn capacity(&self) -> String {
@@ -190,38 +187,16 @@ fn parse(output: &Output) -> Value {
 }
 
 fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("commands")
-        .join(name)
+    support::fixture("commands", name)
 }
 
 fn selection_policy() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("selection")
-        .join("politica.json")
+    support::fixture("selection", "politica.json")
 }
 
 fn fake_cli() -> &'static Path {
     static FAKE: OnceLock<PathBuf> = OnceLock::new();
-    FAKE.get_or_init(|| {
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("orq-commands-fake");
-        fs::create_dir_all(&dir).unwrap();
-        let executable = dir.join(format!("fake{}", env::consts::EXE_SUFFIX));
-        let status = Command::new(env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
-            .args(["--edition", "2024", "-o"])
-            .arg(&executable)
-            .arg(fixture("fake_cli.rs"))
-            .status()
-            .unwrap();
-        assert!(status.success());
-        executable
-    })
-}
-
-fn text(bytes: &[u8]) -> String {
-    String::from_utf8(bytes.to_vec()).unwrap()
+    FAKE.get_or_init(|| support::compile_fake("orq-commands-fake", "fake", &fixture("fake_cli.rs")))
 }
 
 fn date_length(text: &str) -> Option<usize> {
@@ -935,12 +910,14 @@ fn errores_de_argumentos_en_castellano() {
     );
     assert!(stderr.contains("Uso:"));
     assert!(!stderr.contains("Usage:"));
-    let unknown = text(&output(orq.command(&["nope"]), None).stderr);
+    let unknown = output(orq.command(&["nope"]), None);
+    let unknown = text(&unknown.stderr);
     assert!(
         unknown.starts_with("error: orden no reconocida 'nope'"),
         "{unknown}"
     );
-    let invalid = text(&output(orq.command(&["comando", "--rol", "jefe"]), None).stderr);
+    let invalid = output(orq.command(&["comando", "--rol", "jefe"]), None);
+    let invalid = text(&invalid.stderr);
     assert!(
         invalid.starts_with("error: valor no válido 'jefe' para '--rol"),
         "{invalid}"

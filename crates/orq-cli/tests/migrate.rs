@@ -1,5 +1,6 @@
+mod support;
+
 use std::collections::BTreeMap;
-use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -53,13 +54,7 @@ impl Sandbox {
     }
 
     fn command(&self) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_orq"));
-        command.env_clear();
-        for key in ["SYSTEMROOT", "TEMP", "TMP"] {
-            if let Some(value) = env::var_os(key) {
-                command.env(key, value);
-            }
-        }
+        let mut command = support::clean_orq_command();
         command
             .env("ORQ_DATA_DIR", self.root())
             .env("USERPROFILE", self.path("perfil"))

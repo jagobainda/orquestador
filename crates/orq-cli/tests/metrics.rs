@@ -1,10 +1,13 @@
+mod support;
+
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 use orq_engine::store::legacy::{History, SCHEMA_V1, SCHEMA_V2};
 use rusqlite::Connection;
 use serde_json::{Value, json};
+use support::{fixture, text};
 use tempfile::TempDir;
 
 struct Orq {
@@ -72,8 +75,9 @@ impl Orq {
     }
 
     fn run_from(&self, cwd: &Path, db: &Path, args: &[&str]) -> Output {
-        let output = Command::new(env!("CARGO_BIN_EXE_orq"))
+        let output = support::clean_orq_command()
             .current_dir(cwd)
+            .env("PATH", self.dir.path())
             .env("TMP", self.temp.path())
             .env("TEMP", self.temp.path())
             .env("TMPDIR", self.temp.path())
@@ -125,17 +129,6 @@ fn names(dir: &Path) -> Vec<String> {
         .collect();
     names.sort();
     names
-}
-
-fn fixture(folder: &str, name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join(folder)
-        .join(name)
-}
-
-fn text(bytes: &[u8]) -> String {
-    String::from_utf8(bytes.to_vec()).unwrap()
 }
 
 #[test]

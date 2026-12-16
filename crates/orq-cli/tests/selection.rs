@@ -1,12 +1,15 @@
+mod support;
+
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
 use orq_core::config::{CRITICALITIES, Policy};
 use orq_engine::store::legacy::{History, Row};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use support::text;
 use tempfile::TempDir;
 
 const STAMP: &str = "0000-00-00T00:00:00+00:00";
@@ -90,7 +93,7 @@ impl Orq {
     }
 
     fn run_with_config(&self, config: &Path, args: &[&str], stdin: Option<&str>) -> Output {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_orq"))
+        let mut child = support::clean_orq_command()
             .env("PATH", self.dir.path())
             .env("ORQ_DATA_DIR", self.dir.path().join("datos"))
             .env(
@@ -138,18 +141,11 @@ impl Orq {
 }
 
 fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("selection")
-        .join(name)
+    support::fixture("selection", name)
 }
 
 fn read_fixture(name: &str) -> String {
     fs::read_to_string(fixture(name)).unwrap()
-}
-
-fn text(bytes: &[u8]) -> String {
-    String::from_utf8(bytes.to_vec()).unwrap()
 }
 
 fn without_dates(text: &str) -> String {
@@ -208,13 +204,13 @@ fn selection_outputs_match_golden_bytes() {
             text(&output.stderr)
         );
         assert_eq!(
-            without_dates(&text(&output.stdout)),
+            without_dates(text(&output.stdout)),
             expected.stdout,
             "{}",
             case.name
         );
         assert_eq!(
-            without_dates(&text(&output.stderr)),
+            without_dates(text(&output.stderr)),
             expected.stderr,
             "{}",
             case.name
@@ -524,7 +520,7 @@ fn configuration_and_data_root_errors_keep_their_codes() {
         r#"{"version_esquema": 1, "presupuestos": {}, "proveedores": ["#,
     )
     .unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_orq"))
+    let output = support::clean_orq_command()
         .env("ORQ_DATA_DIR", orq.dir.path().join("datos"))
         .arg("--config")
         .arg(&broken)
@@ -541,7 +537,7 @@ fn configuration_and_data_root_errors_keep_their_codes() {
             .starts_with("Configuración no válida:\n  - proveedores.json: JSON no válido")
     );
 
-    let missing = Command::new(env!("CARGO_BIN_EXE_orq"))
+    let missing = support::clean_orq_command()
         .env("ORQ_DATA_DIR", orq.dir.path().join("datos"))
         .arg("--config")
         .arg(orq.dir.path().join("no-existe.json"))
@@ -561,7 +557,7 @@ fn configuration_and_data_root_errors_keep_their_codes() {
         )
     );
 
-    let relative = Command::new(env!("CARGO_BIN_EXE_orq"))
+    let relative = support::clean_orq_command()
         .env("ORQ_DATA_DIR", "datos-relativos")
         .arg("historial")
         .output()
@@ -1064,7 +1060,7 @@ fn cli_select_marks_launch_confirmation_family_and_validates_policy_field() {
     let task = task("T1", "implementacion", "testing", "media").to_string();
     let capacity = orq.capacity();
     let run = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_orq"))
+        support::clean_orq_command()
             .env("ORQ_DATA_DIR", orq.dir.path().join("datos"))
             .arg("--config")
             .arg(&config_path)
@@ -1096,7 +1092,7 @@ fn cli_select_marks_launch_confirmation_family_and_validates_policy_field() {
         .unwrap();
     let reason_pos = stdout.find("\"motivo\"").unwrap();
     assert!(pending_pos < confirm_pos && confirm_pos < reason_pos);
-    let selection: Value = serde_json::from_str(&stdout).unwrap();
+    let selection: Value = serde_json::from_str(stdout).unwrap();
     assert_eq!(selection["requiere_confirmacion_lanzamiento"], true);
     assert!(
         selection["explicacion"]

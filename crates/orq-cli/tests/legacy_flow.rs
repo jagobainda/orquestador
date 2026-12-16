@@ -1,4 +1,5 @@
-use std::env;
+mod support;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -38,13 +39,7 @@ impl Flow {
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_orq"));
-        command.env_clear();
-        for key in ["SYSTEMROOT", "PATHEXT", "TEMP", "TMP"] {
-            if let Some(value) = env::var_os(key) {
-                command.env(key, value);
-            }
-        }
+        let mut command = support::clean_orq_command();
         command
             .env("PATH", self.path("bin"))
             .env("ORQ_DATA_DIR", self.path("datos"))
@@ -196,37 +191,21 @@ impl Flow {
 }
 
 fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("fixtures")
-        .join(name)
+    support::fixture("fixtures", name)
 }
 
 fn policy() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("selection")
-        .join("politica.json")
+    support::fixture("selection", "politica.json")
 }
 
 fn fake_worker() -> &'static Path {
     static FAKE: OnceLock<PathBuf> = OnceLock::new();
     FAKE.get_or_init(|| {
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("orq-legacy-flow");
-        fs::create_dir_all(&dir).unwrap();
-        let executable = dir.join(format!("fake-worker{}", env::consts::EXE_SUFFIX));
         let source = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../e2e/fake-cli/src/main.rs")
             .canonicalize()
             .unwrap();
-        let status = Command::new(env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
-            .args(["--edition", "2024", "-o"])
-            .arg(&executable)
-            .arg(source)
-            .status()
-            .unwrap();
-        assert!(status.success());
-        executable
+        support::compile_fake("orq-legacy-flow", "fake-worker", &source)
     })
 }
 

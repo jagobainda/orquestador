@@ -1,3 +1,5 @@
+mod support;
+
 use std::env;
 use std::fs;
 use std::io::Write;
@@ -138,13 +140,7 @@ impl Orq {
     }
 
     fn command(&self) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_orq"));
-        command.env_clear();
-        for key in ["SYSTEMROOT", "PATHEXT", "TEMP", "TMP"] {
-            if let Some(value) = env::var_os(key) {
-                command.env(key, value);
-            }
-        }
+        let mut command = support::clean_orq_command();
         for key in ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "KIMI_CODE_HOME"] {
             command.env(key, self.path("homes"));
         }
@@ -258,19 +254,7 @@ fn engine() -> PathBuf {
 fn fake() -> &'static Path {
     static FAKE: OnceLock<PathBuf> = OnceLock::new();
     FAKE.get_or_init(|| {
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("orq-launch-progress-fake");
-        fs::create_dir_all(&dir).unwrap();
-        let source = dir.join("fake.rs");
-        fs::write(&source, FAKE_SOURCE).unwrap();
-        let executable = dir.join(format!("fake{}", env::consts::EXE_SUFFIX));
-        let status = Command::new(env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
-            .args(["--edition", "2024", "-o"])
-            .arg(&executable)
-            .arg(&source)
-            .status()
-            .unwrap();
-        assert!(status.success());
-        executable
+        support::compile_fake_source("orq-launch-progress-fake", "fake", FAKE_SOURCE)
     })
 }
 
