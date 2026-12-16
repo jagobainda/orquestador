@@ -1,3 +1,5 @@
+use std::fmt::Write;
+
 use orq_core::selection::{FailedModel, ForcedChoice};
 use orq_engine::commands::context::CommandContext;
 use orq_engine::commands::models;
@@ -155,7 +157,7 @@ pub fn history(context: &CommandContext, args: &HistoryArgs) -> Result<(), CliEr
     }
     let mut text = table(&recent.rows, &HISTORY_COLUMNS)?;
     for warning in &recent.warnings {
-        text.push_str(&format!("\n\nAVISO: {warning}"));
+        let _ = write!(text, "\n\nAVISO: {warning}");
     }
     print_text(&text)
 }

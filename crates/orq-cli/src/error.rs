@@ -1,4 +1,4 @@
-use std::fmt;
+use std::fmt::{self, Write};
 
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use orq_core::selection::SelectionError;
@@ -160,10 +160,13 @@ pub fn usage_message(error: &clap::Error) -> String {
             text(ContextKind::InvalidSubcommand).unwrap_or_default()
         ),
         ErrorKind::MissingRequiredArgument => match error.get(ContextKind::InvalidArg) {
-            Some(ContextValue::Strings(arguments)) => arguments.iter().fold(
-                "faltan argumentos obligatorios:".to_owned(),
-                |message, argument| format!("{message}\n  {argument}"),
-            ),
+            Some(ContextValue::Strings(arguments)) => {
+                let mut missing = String::from("faltan argumentos obligatorios:");
+                for argument in arguments {
+                    let _ = write!(missing, "\n  {argument}");
+                }
+                missing
+            }
             _ => "faltan argumentos obligatorios".into(),
         },
         ErrorKind::MissingSubcommand => format!(
@@ -185,7 +188,7 @@ pub fn usage_message(error: &clap::Error) -> String {
     ] {
         let values = list(kind);
         if !values.is_empty() {
-            message.push_str(&format!("\n  [{label}: {values}]"));
+            let _ = write!(message, "\n  [{label}: {values}]");
         }
     }
     let suggestions = [
@@ -204,14 +207,15 @@ pub fn usage_message(error: &clap::Error) -> String {
         message.push('\n');
     }
     for suggestion in suggestions {
-        message.push_str(&format!("\n  consejo: ¿quisiste decir '{suggestion}'?"));
+        let _ = write!(message, "\n  consejo: ¿quisiste decir '{suggestion}'?");
     }
     if let Some(ContextValue::StyledStr(usage)) = error.get(ContextKind::Usage) {
         let usage = usage.to_string();
-        let usage = usage
-            .strip_prefix("Usage:")
-            .map_or(usage.clone(), |rest| format!("Uso:{rest}"));
-        message.push_str(&format!("\n\n{usage}"));
+        if let Some(rest) = usage.strip_prefix("Usage:") {
+            let _ = write!(message, "\n\nUso:{rest}");
+        } else {
+            let _ = write!(message, "\n\n{usage}");
+        }
     }
     format!("error: {message}\n\nPara más información, prueba '--help'.\n")
 }

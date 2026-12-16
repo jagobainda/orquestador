@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fs;
 use std::io::{self, Read};
 
@@ -76,11 +77,11 @@ pub fn read_stdin(flag: &str) -> Result<String, CliError> {
 
 pub fn read_json_argument(value: &str, flag: &str) -> Result<Value, CliError> {
     let text = if value == "-" {
-        read_stdin(flag)?
+        Cow::Owned(read_stdin(flag)?)
     } else if value.trim_start().starts_with('{') {
-        value.to_owned()
+        Cow::Borrowed(value)
     } else {
-        fs::read_to_string(value).map_err(|error| read_error(flag, error))?
+        Cow::Owned(fs::read_to_string(value).map_err(|error| read_error(flag, error))?)
     };
     serde_json::from_str(&text)
         .map_err(|error| CliError::runtime(format!("error: JSON no válido en {flag}: {error}")))
