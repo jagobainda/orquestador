@@ -76,14 +76,11 @@ pub fn select(context: &CommandContext, args: &SelectArgs) -> Result<(), CliErro
     if args.unsandboxed_authorized {
         task.insert("sin_sandbox_autorizado".into(), true.into());
     }
-    let execution = args.execution.as_deref().filter(|id| !id.is_empty());
+    let execution = non_empty(args.execution.as_deref());
     if args.record && execution.is_none() {
         return Err(CliError::runtime("--registrar necesita --ejecucion"));
     }
-    let failure = args
-        .failure
-        .as_deref()
-        .filter(|failure| !failure.is_empty())
+    let failure = non_empty(args.failure.as_deref())
         .map(parse_failure)
         .transpose()?;
     let authors: Vec<String> = args
@@ -297,13 +294,13 @@ pub fn model(context: &CommandContext, args: &ModelArgs) -> Result<(), CliError>
 }
 
 fn model_reference(args: &ModelArgs) -> Result<(&str, &str), CliError> {
-    present(&args.provider)
-        .zip(present(&args.model))
+    non_empty(args.provider.as_deref())
+        .zip(non_empty(args.model.as_deref()))
         .ok_or_else(|| CliError::runtime("--proveedor y --modelo son obligatorios"))
 }
 
-fn present(value: &Option<String>) -> Option<&str> {
-    value.as_deref().filter(|value| !value.is_empty())
+fn non_empty(value: Option<&str>) -> Option<&str> {
+    value.filter(|value| !value.is_empty())
 }
 
 fn listing(rows: &[impl Serialize], json: bool, columns: &[&str]) -> Result<(), CliError> {
