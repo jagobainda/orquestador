@@ -10,6 +10,7 @@ use orq_core::provider::{
     IntegrationDescriptor, IntegrationKind, ProviderDescriptor, ProviderFeature,
 };
 use orq_core::python::{python_text, python_truth};
+use orq_core::rounding::round_half_even;
 use serde_json::{Map, Value, json};
 
 use super::{
@@ -108,10 +109,6 @@ fn process_spec(
     })
 }
 
-fn round1(value: f64) -> f64 {
-    format!("{value:.1}").parse().unwrap_or(value)
-}
-
 fn usage(result: Result<Value, AdapterError>, observed_at: String) -> QuotaSnapshot {
     let mut snapshot = QuotaSnapshot {
         provider: DESCRIPTOR.id.into(),
@@ -142,13 +139,13 @@ fn usage(result: Result<Value, AdapterError>, observed_at: String) -> QuotaSnaps
         let Some(ratio) = window["usedRatio"].as_f64() else {
             continue;
         };
-        let used = round1(ratio.clamp(0.0, 1.0) * 100.0);
+        let used = round_half_even(ratio.clamp(0.0, 1.0) * 100.0, 1);
         if let Value::Object(meter) = json!({
             "id": id,
             "limit_id": DESCRIPTOR.id,
             "duracion_min": null,
             "consumido_pct": used,
-            "restante_pct": round1(100.0 - used),
+            "restante_pct": round_half_even(100.0 - used, 1),
             "reset": window["resetAt"],
             "bloqueado": used >= 100.0,
         }) {
