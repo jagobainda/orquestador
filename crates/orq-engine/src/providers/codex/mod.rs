@@ -57,14 +57,15 @@ static DESCRIPTOR: ProviderDescriptor = ProviderDescriptor {
     }],
 };
 
-fn in_git_repo(dir: &Path) -> bool {
+fn in_git_repo(dir: &Path, io: &ProviderIo) -> bool {
     dir.ancestors()
-        .any(|ancestor| ancestor.join(".git").exists())
+        .any(|ancestor| io.files.exists(&ancestor.join(".git")))
 }
 
 fn process_spec(
     integration: &Integration,
     request: &LaunchRequest,
+    io: &ProviderIo,
 ) -> Result<ProcessSpec, AdapterError> {
     let mut args = vec![
         "exec".to_string(),
@@ -86,7 +87,7 @@ fn process_spec(
     } else {
         args.extend(["-s".into(), "workspace-write".into()]);
     }
-    if !in_git_repo(&request.project) {
+    if !in_git_repo(&request.project, io) {
         args.push("--skip-git-repo-check".into());
     }
     args.extend(["-C".into(), utf8(&request.project)?]);
@@ -272,9 +273,9 @@ impl ProviderAdapter for Adapter {
         &self,
         integration: &Integration,
         request: &LaunchRequest,
-        _io: &ProviderIo,
+        io: &ProviderIo,
     ) -> Result<LaunchSpec, AdapterError> {
-        process_spec(integration, request).map(LaunchSpec::Process)
+        process_spec(integration, request, io).map(LaunchSpec::Process)
     }
 
     fn input(&self, launch: &LaunchSpec, brief: &str) -> Result<Vec<u8>, AdapterError> {

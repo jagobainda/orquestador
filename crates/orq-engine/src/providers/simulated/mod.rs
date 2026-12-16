@@ -43,7 +43,7 @@ fn executable(io: &ProviderIo) -> Result<String, AdapterError> {
     }
     io.environment
         .var(BIN_ENV)
-        .filter(|bin| Path::new(bin).is_absolute() && Path::new(bin).is_file())
+        .filter(|bin| Path::new(bin).is_absolute() && io.files.is_file(Path::new(bin)))
         .ok_or_else(|| {
             AdapterError::Unavailable(format!(
                 "{BIN_ENV} debe ser la ruta absoluta del trabajador simulado"

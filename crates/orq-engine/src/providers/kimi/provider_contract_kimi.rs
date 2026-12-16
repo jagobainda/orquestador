@@ -6,7 +6,7 @@ use orq_core::event::TEXT_LIMIT;
 use serde_json::{Value, json};
 
 use super::{Adapter, MODELS_PATH, REVIEWER, USAGE_PATH, WORKER, models, usage, web};
-use crate::providers::contract::{self, FakeIo, LAUNCH_ID, output, provider_contract};
+use crate::providers::contract::{self, FakeIo, LAUNCH_ID, PORT, output, provider_contract};
 use crate::providers::{
     AdapterError, CatalogModel, HttpRequest, LaunchRequest, LaunchSpec, NativeSpec, ObservedRun,
     ProbeRequest, ProcessSpec, ProviderAdapter, ProviderResource, SessionMetadata, SessionRequest,
@@ -18,7 +18,6 @@ provider_contract!(Adapter);
 const STDOUT: &str = include_str!("fixtures/stdout.stream.jsonl");
 const WIRE: &str = include_str!("fixtures/wire.jsonl");
 const SESSION: &str = "example_55555555-5555-4555-8555-555555555555";
-const PORT: u16 = 4242;
 const HOUR: &str = "2026-12-02T18:00:00+00:00";
 const USAGE: &str = r#"{"code":0,"msg":"ok","data":{"kind":"ok","quota":{"usages":{"limit5h":{"usedRatio":0.2675,"resetAt":"2026-11-05T20:57:19Z"},"monthTotal":{"usedRatio":0.2864,"resetAt":"2026-12-04T00:00:00Z"}},"extraUsage":null}}}"#;
 
@@ -226,7 +225,6 @@ fn web_server_reads_the_token_and_sends_it_as_bearer_to_the_local_api() {
             }]
     );
     assert_eq!(fake.session_input(), "");
-    assert_ne!(web::free_port().unwrap(), 0);
 }
 
 #[test]
@@ -295,8 +293,7 @@ fn snapshot(meters: Value, warnings: &[&str]) -> Value {
 #[test]
 fn quota_reads_every_usage_window_from_the_local_api() {
     let fake = server(&["Token: t"]).http(USAGE_PATH, Ok(USAGE.as_bytes().to_vec()));
-    let data = web::get("kimi".into(), PORT, &fake.io(), USAGE_PATH);
-    let quota = usage(data, HOUR.into());
+    let quota = Adapter.quota(&cli(), &fake.io()).unwrap().unwrap();
     assert_eq!(
         serde_json::to_string(&quota).unwrap(),
         snapshot(

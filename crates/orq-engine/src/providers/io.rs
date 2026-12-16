@@ -1,12 +1,15 @@
 use std::fs::File;
 use std::io::Read;
+use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use rusqlite::Connection;
 
 use super::{AdapterError, user_home};
+use crate::store::open_immutable;
 
 #[derive(Clone)]
 pub struct ProviderIo {
@@ -46,11 +49,16 @@ pub trait ProcessSession: Send {
 
 pub trait LoopbackHttp: Send + Sync {
     fn get(&self, request: &HttpRequest) -> Result<Vec<u8>, AdapterError>;
+    fn free_port(&self) -> Result<u16, AdapterError>;
 }
 
 pub trait FileReader: Send + Sync {
     fn read(&self, path: &Path, max_bytes: u64) -> Result<Vec<u8>, AdapterError>;
     fn find(&self, root: &Path, pattern: &str, limit: usize) -> Result<Vec<PathBuf>, AdapterError>;
+    fn exists(&self, path: &Path) -> bool;
+    fn is_file(&self, path: &Path) -> bool;
+    fn is_dir(&self, path: &Path) -> bool;
+    fn open_immutable_sqlite(&self, path: &Path) -> Result<Connection, AdapterError>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,6 +127,22 @@ impl FileReader for SystemFiles {
             .map_err(|error| AdapterError::InvalidRequest(error.to_string()))?;
         Ok(paths.filter_map(Result::ok).take(limit).collect())
     }
+
+    fn exists(&self, path: &Path) -> bool {
+        path.exists()
+    }
+
+    fn is_file(&self, path: &Path) -> bool {
+        path.is_file()
+    }
+
+    fn is_dir(&self, path: &Path) -> bool {
+        path.is_dir()
+    }
+
+    fn open_immutable_sqlite(&self, path: &Path) -> Result<Connection, AdapterError> {
+        open_immutable(path).map_err(|error| AdapterError::Unavailable(error.to_string()))
+    }
 }
 
 pub struct UreqLoopback;
@@ -144,12 +168,18 @@ impl LoopbackHttp for UreqLoopback {
             .and_then(|mut response| response.body_mut().read_to_vec())
             .map_err(|error| AdapterError::Unavailable(error.to_string()))
     }
+
+    fn free_port(&self) -> Result<u16, AdapterError> {
+        TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .and_then(|listener| listener.local_addr())
+            .map(|address| address.port())
+            .map_err(|error| AdapterError::Unavailable(error.to_string()))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::io::{Read, Write};
-    use std::net::TcpListener;
 
     use super::*;
 
@@ -215,5 +245,6 @@ mod tests {
             received.contains(&format!("\r\nhost: 127.0.0.1:{port}\r\n")),
             "{received}"
         );
+        assert_ne!(UreqLoopback.free_port().unwrap(), 0);
     }
 }

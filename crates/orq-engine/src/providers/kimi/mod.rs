@@ -212,7 +212,7 @@ impl ProviderAdapter for Adapter {
         io: &ProviderIo,
     ) -> Result<Option<Vec<CatalogModel>>, AdapterError> {
         let executable = executable(integration)?;
-        let data = web::get(executable, web::free_port()?, io, MODELS_PATH)?;
+        let data = web::get(executable, io.http.free_port()?, io, MODELS_PATH)?;
         Ok(Some(models(&data)))
     }
 
@@ -242,7 +242,7 @@ impl ProviderAdapter for Adapter {
             .environment
             .now()
             .to_rfc3339_opts(SecondsFormat::Secs, false);
-        let result = match web::free_port() {
+        let result = match io.http.free_port() {
             Ok(port) => web::query(web::start(executable, port, io)?, port, io, USAGE_PATH),
             Err(error) => Err(error),
         };

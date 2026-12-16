@@ -6,7 +6,7 @@ Adapters need processes, interactive sessions, loopback HTTP, files and environm
 
 ## Decision
 
-Every adapter side effect goes through `ProviderIo`: `CommandRunner` (`run`, and `spawn` for interactive sessions), `LoopbackHttp`, `FileReader` and `Environment`. Tests inject `FakeIo`, and the contract suite is test-only. Availability is tri-state for parity with Python. The registry keeps the legacy adapter order. Spawning resolves the executable first, so a missing CLI is an unavailability error before any port is reserved or request sent (P-069). Kimi quota starts its own loopback web process on a free port and treats a transport failure as an unknown quota. Antigravity reads its conversation SQLite only through an immutable read-only URI.
+Every adapter side effect goes through `ProviderIo`: `CommandRunner` (`run`, and `spawn` for interactive sessions), `LoopbackHttp` (requests and the free loopback port), `FileReader` (bounded reads, globs, path checks and the immutable SQLite connection) and `Environment`. Tests inject `FakeIo`, and the contract suite is test-only. Availability is tri-state for parity with Python. The registry keeps the legacy adapter order. Spawning resolves the executable first, so a missing CLI is an unavailability error before any port is reserved or request sent (P-069). Kimi quota starts its own loopback web process on a free port and treats a transport failure as an unknown quota. Antigravity reads its conversation SQLite only through an immutable read-only URI.
 
 ## Consequences
 

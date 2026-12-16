@@ -245,7 +245,7 @@ fn skill_dirs(io: &ProviderIo) -> Vec<PathBuf> {
     SKILL_HOMES
         .iter()
         .map(|root| home.join(root).join("skills"))
-        .filter(|dir| dir.is_dir())
+        .filter(|dir| io.files.is_dir(dir))
         .collect()
 }
 

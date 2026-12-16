@@ -1,5 +1,4 @@
 use orq_core::python::python_text;
-use std::net::{Ipv4Addr, TcpListener};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
@@ -12,13 +11,6 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 const NO_TOKEN: &str = "kimi web no arrancó o no mostró su token";
 
 static TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*Token:\s+(\S+)").unwrap());
-
-pub(super) fn free_port() -> Result<u16, AdapterError> {
-    TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-        .and_then(|listener| listener.local_addr())
-        .map(|address| address.port())
-        .map_err(|error| AdapterError::Unavailable(error.to_string()))
-}
 
 pub(super) fn get(
     executable: String,

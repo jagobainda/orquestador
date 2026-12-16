@@ -17,7 +17,6 @@ use crate::providers::{
     TranscriptContext, TranscriptLocation, TranscriptRecord, TranscriptSource, json_lines,
     last_stderr_line,
 };
-use crate::store::open_immutable;
 
 const STDOUT_LIMIT: u64 = 64 << 20;
 const STDERR_ERROR: &str = "AGY_ERROR:";
@@ -219,23 +218,23 @@ pub fn conversation_source(run: &ObservedRun, io: &ProviderIo) -> Option<Transcr
         .filter(|home| home.is_absolute())?
         .join(CONVERSATIONS_DIR.iter().collect::<PathBuf>())
         .join(format!("{conversation}.db"));
-    records_conversation(&path, conversation).then(|| TranscriptSource {
+    records_conversation(&path, conversation, io).then(|| TranscriptSource {
         identity: "conversation".into(),
         priority: 1,
         location: TranscriptLocation::VendorLookup(path),
     })
 }
 
-fn records_conversation(path: &Path, conversation: Uuid) -> bool {
-    open_immutable(path)
-        .and_then(|database| {
-            database.query_row(
+fn records_conversation(path: &Path, conversation: Uuid, io: &ProviderIo) -> bool {
+    io.files.open_immutable_sqlite(path).is_ok_and(|database| {
+        database
+            .query_row(
                 "SELECT count(*) FROM trajectory_meta WHERE cascade_id = ?1",
                 [conversation.to_string()],
                 |row| row.get::<_, i64>(0),
             )
-        })
-        .is_ok_and(|matches| matches == 1)
+            .is_ok_and(|matches| matches == 1)
+    })
 }
 
 fn text(value: &Value) -> String {

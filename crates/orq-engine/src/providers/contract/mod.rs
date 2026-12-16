@@ -25,6 +25,7 @@ use super::{
 
 pub const RUN_ID: Uuid = Uuid::from_u128(0x11111111_1111_4111_8111_111111111111);
 pub const LAUNCH_ID: Uuid = Uuid::from_u128(0x33333333_3333_4333_8333_333333333333);
+pub const PORT: u16 = 4242;
 
 macro_rules! provider_contract {
     ($adapter:expr) => {
@@ -227,6 +228,10 @@ impl LoopbackHttp for FakeState {
                     request.path
                 )))
             })
+    }
+
+    fn free_port(&self) -> Result<u16, AdapterError> {
+        Ok(PORT)
     }
 }
 
