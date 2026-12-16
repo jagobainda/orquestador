@@ -41,6 +41,7 @@ pub const QUOTA_CAUSE: &str = "cuota";
 const VERSION_TIMEOUT: Duration = Duration::from_secs(20);
 const VERSION_DETAIL_CHARS: usize = 300;
 const STDERR_LIMIT: u64 = 64 << 20;
+const RECORD_LIMIT: usize = 16 << 20;
 pub(crate) const SKILL_HOMES: [&str; 2] = [".claude", ".agents"];
 
 static QUOTA_ERROR: LazyLock<Regex> = LazyLock::new(|| {
@@ -306,6 +307,7 @@ impl TokenCounts {
 
 fn json_lines(text: &str) -> impl DoubleEndedIterator<Item = Value> + '_ {
     text.lines()
+        .filter(|line| line.len() <= RECORD_LIMIT)
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
 }
 
@@ -677,6 +679,23 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn json_lines_skip_records_over_the_contract_limit() {
+        let record = |length: usize| format!("{{\"t\":\"{}\"}}", "x".repeat(length - 8));
+        let text = format!(
+            "{}\n{}\r\n{{\"t\":1}}",
+            record(RECORD_LIMIT + 1),
+            record(RECORD_LIMIT)
+        );
+        let records: Vec<Value> = json_lines(&text).collect();
+        assert_eq!(records.len(), 2);
+        assert_eq!(
+            records[0]["t"].as_str().map(str::len),
+            Some(RECORD_LIMIT - 8)
+        );
+        assert_eq!(records[1], json!({"t": 1}));
     }
 
     #[test]

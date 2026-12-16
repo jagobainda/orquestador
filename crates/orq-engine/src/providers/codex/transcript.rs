@@ -10,13 +10,12 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::providers::{
-    AdapterError, ObservedEvent, ObservedRun, ProviderIo, RecordPayload, SessionMetadata,
-    TokenCounts, TranscriptContext, TranscriptLocation, TranscriptRecord, TranscriptSource,
-    content_text, json_lines, summary,
+    AdapterError, ObservedEvent, ObservedRun, ProviderIo, RECORD_LIMIT, RecordPayload,
+    SessionMetadata, TokenCounts, TranscriptContext, TranscriptLocation, TranscriptRecord,
+    TranscriptSource, content_text, json_lines, summary,
 };
 
 const STDOUT_LIMIT: u64 = 64 << 20;
-const LINE_LIMIT: u64 = 16 << 20;
 const ROLLOUTS_PER_DAY: usize = 2;
 const THREAD: &str = "thread";
 const LIVE_SOURCE: &str = "live_source";
@@ -122,7 +121,7 @@ fn sessions_dir(io: &ProviderIo) -> Option<PathBuf> {
 }
 
 fn starts_thread(path: &Path, thread: Uuid, io: &ProviderIo) -> bool {
-    io.files.read(path, LINE_LIMIT).is_ok_and(|bytes| {
+    io.files.read(path, RECORD_LIMIT as u64).is_ok_and(|bytes| {
         let first = bytes
             .split(|byte| *byte == b'\n')
             .next()
