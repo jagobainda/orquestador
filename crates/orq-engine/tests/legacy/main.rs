@@ -1099,3 +1099,15 @@ fn a_file_prefix_is_opened_as_a_literal_path_and_not_as_an_sqlite_uri() {
     assert!(dir.path().join("h.sqlite3#literal").exists());
     assert!(!dir.path().join("h.sqlite3").exists());
 }
+
+#[test]
+fn a_relative_foreign_history_is_read_from_the_working_directory() {
+    let dir = tempfile::tempdir_in(".").unwrap();
+    let mut history = History::open(&dir.path().join("h.sqlite3")).unwrap();
+    seed(&mut history, &policy(), "E", 1);
+    drop(history);
+    let name = dir.path().file_name().unwrap();
+    let relative = Path::new(name).join("h.sqlite3");
+    let foreign = History::open_foreign(&relative).unwrap().unwrap();
+    assert_eq!(foreign.history(10).unwrap().len(), 1);
+}

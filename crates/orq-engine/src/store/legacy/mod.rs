@@ -229,16 +229,15 @@ impl History {
         if !path.exists() {
             return Ok(None);
         }
-        let mut wal = path.as_os_str().to_owned();
-        wal.push("-wal");
-        if fs::metadata(&wal).is_ok_and(|metadata| metadata.len() > 0) {
+        let resolved = path.canonicalize()?;
+        if fs::metadata(with_suffix(&resolved, "-wal")).is_ok_and(|metadata| metadata.len() > 0) {
             return Err(rejected(format!(
                 "{} tiene transacciones sin consolidar en {}; cierra la skill anterior y repite",
                 path.display(),
-                Path::new(&wal).display()
+                with_suffix(path, "-wal").display()
             )));
         }
-        match readable(super::open_immutable(path)?)? {
+        match readable(super::open_immutable(&resolved)?)? {
             (0, _) => Ok(None),
             (SCHEMA_VERSION, conn) => Ok(Some(Self { conn })),
             (version, _) => Err(rejected(format!(
@@ -256,10 +255,11 @@ impl History {
         if !path.try_exists()? {
             return Ok(None);
         }
-        reject_pending_journal(&path, &path)?;
+        let resolved = path.canonicalize()?;
+        reject_pending_journal(&path, &resolved)?;
         let staging = tempfile::tempdir()?;
         let dir = staging.path().to_path_buf();
-        let result = Self::read_copy(&path, &dir.join(SNAPSHOT_NAME), read);
+        let result = Self::read_copy(&path, &resolved, &dir.join(SNAPSHOT_NAME), read);
         match (result, staging.close()) {
             (result, Ok(())) => result,
             (result, Err(source)) => Err(HistoryError::Cleanup {
@@ -272,10 +272,11 @@ impl History {
 
     fn read_copy<T>(
         path: &Path,
+        resolved: &Path,
         copy: &Path,
         read: impl FnOnce(&Self) -> Result<T, HistoryError>,
     ) -> Result<Option<T>, HistoryError> {
-        copy_quiescent(path, copy).map_err(|source| {
+        copy_quiescent(resolved, copy).map_err(|source| {
             if is_sharing_conflict(&source) {
                 HistoryError::Busy {
                     path: path.to_path_buf(),

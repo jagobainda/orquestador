@@ -13,7 +13,10 @@ pub(super) fn stage(source: &Path, staging: &Path, staged: &Path) -> Result<i64,
     let raw = staging.join("origen");
     fs::create_dir(&raw)?;
     let copy = raw.join(HISTORY);
-    copy_quiescent(source, &copy).map_err(|error| unsafe_source(error.to_string()))?;
+    source
+        .canonicalize()
+        .and_then(|resolved| copy_quiescent(&resolved, &copy))
+        .map_err(|error| unsafe_source(error.to_string()))?;
     database::snapshot(&copy, staged).map_err(|error| unsafe_source(error.to_string()))?;
     Ok(database::inspect(staged)?)
 }
