@@ -8,7 +8,7 @@ use crate::config::{Object, Policy, SelectionPolicy};
 use crate::python::{python_number, python_truth_field};
 use crate::rounding::round_half_even;
 
-use super::{SelectionError, number, optional_date, penalizes};
+use super::{SelectionError, escalation::penalizes, number, optional_date};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 pub enum EvaluationSource {

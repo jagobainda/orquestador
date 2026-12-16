@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-use crate::python::{python_string_repr, python_truth, python_truth_field};
+use crate::python::{python_string_list, python_truth, python_truth_field};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Plan {
@@ -144,16 +144,16 @@ fn check_integration(tasks: &[Task], errors: &mut Vec<String>) {
     if integrators.len() > 1 {
         errors.push("más de un integrador activo: la integración es serial".into());
     }
-    let live_tracks = tasks
+    let mut live_tracks = tasks
         .iter()
         .filter(|task| task.phase.as_deref() == Some("pistas") && !task.terminal())
-        .map(|task| python_string_repr(&task.id))
-        .collect::<Vec<_>>();
-    if !live_tracks.is_empty() {
-        let ids = live_tracks.join(", ");
+        .map(|task| task.id.as_str())
+        .peekable();
+    if live_tracks.peek().is_some() {
+        let ids = python_string_list(live_tracks);
         for integrator in integrators {
             errors.push(format!(
-                "{}: integración iniciada con escritores sin terminar: [{ids}]",
+                "{}: integración iniciada con escritores sin terminar: {ids}",
                 integrator.id
             ));
         }

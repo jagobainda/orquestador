@@ -1,4 +1,5 @@
 mod candidates;
+mod escalation;
 mod evidence;
 mod quota;
 mod result;
@@ -6,14 +7,15 @@ pub mod short_sort;
 mod types;
 
 use chrono::{DateTime, Utc};
-use serde_json::{Number, Value};
+use serde_json::Value;
 
 use crate::config::{Config, Policy, ProhibitionMatcher};
 use crate::provider::ProviderDescriptor;
-use crate::python::{python_number, python_string_repr, python_truth};
+use crate::python::{python_number, python_truth};
 
 use candidates::{Candidate, Eligibility, EvidenceClass, compare, tier_rank};
-use result::build_result;
+use escalation::{FailureDecision, decide_after_failure, penalizes};
+use result::{PolicyNumber, build_result, float_text, selection_reason};
 
 pub use candidates::{PendingModelsInput, pending_models, resolve_integration};
 pub use evidence::{
@@ -38,10 +40,8 @@ pub struct SelectionInput<'a> {
 }
 
 struct Thresholds<'a> {
-    minimum: f64,
-    minimum_text: &'a Value,
-    quality_floor: f64,
-    quality_floor_text: &'a Value,
+    minimum: PolicyNumber<'a>,
+    quality_floor: PolicyNumber<'a>,
     margin: f64,
     tier: Option<usize>,
 }
@@ -61,10 +61,8 @@ impl<'a> Thresholds<'a> {
             .get(criticality)
             .ok_or_else(missing)?;
         Ok(Self {
-            minimum: number(Some(minimum), "min_muestras")?,
-            minimum_text: minimum,
-            quality_floor: number(Some(floor), "calidad_minima")?,
-            quality_floor_text: floor,
+            minimum: PolicyNumber::new(minimum, "min_muestras")?,
+            quality_floor: PolicyNumber::new(floor, "calidad_minima")?,
             margin: python_number(margin)
                 .filter(|margin| margin.is_finite())
                 .ok_or(SelectionError::InvalidValue("margen_equivalencia"))?,
@@ -84,17 +82,17 @@ impl<'a> Thresholds<'a> {
             return;
         }
         let profile = &candidate.profile;
-        let sufficient = profile.effective_samples >= self.minimum;
-        if sufficient && profile.mean < self.quality_floor {
+        let sufficient = profile.effective_samples >= self.minimum.value();
+        if sufficient && profile.mean < self.quality_floor.value() {
             candidate.class = Some(EvidenceClass::BelowMinimum);
             candidate.excluded = Some(format!(
                 "calidad demostrada insuficiente (media {} < {})",
                 float_text(profile.mean),
-                policy_number_text(self.quality_floor_text),
+                self.quality_floor,
             ));
             return;
         }
-        if sufficient && profile.lower_bound >= self.quality_floor {
+        if sufficient && profile.lower_bound >= self.quality_floor.value() {
             candidate.class = Some(EvidenceClass::Demonstrated);
         } else if candidate.tier() < self.tier {
             candidate.excluded = Some(format!(
@@ -152,9 +150,9 @@ pub fn select_with_override(
             &inferred_state
         }
     };
-    let (action, retry_same) = match options.failure {
+    let decision = match options.failure {
         Some(failure) => decide_after_failure(policy, failure, options.attempts)?,
-        None => ("delegar", false),
+        None => FailureDecision::Continue("delegar"),
     };
     let evidence = build_evidence(history, policy);
     let eligibility = Eligibility {
@@ -174,7 +172,7 @@ pub fn select_with_override(
     for provider in config
         .providers
         .iter()
-        .filter(|_| action != "detener" || forced.is_some())
+        .filter(|_| !matches!(decision, FailureDecision::Stop) || forced.is_some())
     {
         for model in &provider.models {
             let samples = evidence.samples.iter().filter(|sample| {
@@ -224,8 +222,7 @@ pub fn select_with_override(
         state,
         &evidence,
         &mut candidates,
-        action,
-        retry_same,
+        decision,
     )?;
     let Some(forced) = forced else {
         return Ok(normal);
@@ -252,7 +249,7 @@ pub fn select_with_override(
         "delegar",
         Some((&candidates[index], false)),
         &candidates,
-        thresholds.minimum,
+        thresholds.minimum.value(),
         format!(
             "forzado por el orquestador: {}; {alternative}",
             forced.reason
@@ -267,8 +264,7 @@ fn rank_candidates(
     state: &ModelState,
     evidence: &Evidence<'_>,
     candidates: &mut [Candidate<'_>],
-    mut action: &str,
-    retry_same: bool,
+    decision: FailureDecision<'_>,
 ) -> Result<SelectionResult, SelectionError> {
     let SelectionInput {
         task,
@@ -276,13 +272,15 @@ fn rank_candidates(
         options,
         ..
     } = *input;
-    if action == "detener" {
+    let mut action = decision.action();
+    let minimum = thresholds.minimum.value();
+    if matches!(decision, FailureDecision::Stop) {
         return Ok(build_result(
             input,
             action,
             None,
             &[],
-            thresholds.minimum,
+            minimum,
             format!(
                 "{} intentos: límite alcanzado; comunicar el bloqueo",
                 options.attempts.len()
@@ -290,19 +288,16 @@ fn rank_candidates(
             state,
         ));
     }
-    if retry_same {
-        let failure = options.failure.expect("a retry requires a failure");
+    if let FailureDecision::RetrySame { failure, .. } = decision {
         if let Some(index) = candidates.iter().position(|candidate| {
             candidate.reference == failure.reference && candidate.excluded.is_none()
         }) {
             let candidate = &mut candidates[index];
-            candidate.class = Some(
-                if candidate.profile.effective_samples >= thresholds.minimum {
-                    EvidenceClass::Demonstrated
-                } else {
-                    EvidenceClass::Insufficient
-                },
-            );
+            candidate.class = Some(if candidate.profile.effective_samples >= minimum {
+                EvidenceClass::Demonstrated
+            } else {
+                EvidenceClass::Insufficient
+            });
             let note = if penalizes(policy, &failure.cause).unwrap_or_default() {
                 "una corrección acotada al mismo trabajador antes de escalar"
             } else {
@@ -313,7 +308,7 @@ fn rank_candidates(
                 action,
                 Some((&candidates[index], false)),
                 candidates,
-                thresholds.minimum,
+                minimum,
                 format!("{}: {note}", failure.cause),
                 state,
             ));
@@ -347,7 +342,7 @@ fn rank_candidates(
         .collect();
     if eligible.is_empty() {
         return Ok(build_result(
-            input, "esperar_o_resolver_directamente", None, candidates, thresholds.minimum,
+            input, "esperar_o_resolver_directamente", None, candidates, minimum,
             "ningún candidato cumple capacidades, calidad mínima y cuota; secuenciar, esperar reset o resolver directamente".into(),
             state,
         ));
@@ -355,14 +350,7 @@ fn rank_candidates(
 
     let mut equivalents = equivalent_candidates(&eligible, task, thresholds.margin);
     short_sort::sort_by_less(&mut equivalents, |left, right| {
-        compare(
-            left,
-            right,
-            &task.role,
-            thresholds.margin,
-            thresholds.minimum,
-        )
-        .is_lt()
+        compare(left, right, &task.role, thresholds.margin, minimum).is_lt()
     })?;
     let exploration = exploration_candidate(&eligible, &equivalents, task, policy, options)?;
     let preferred = equivalents
@@ -384,7 +372,7 @@ fn rank_candidates(
         action,
         Some((chosen, exploration.is_some())),
         candidates,
-        thresholds.minimum,
+        minimum,
         reason,
         state,
     ))
@@ -509,166 +497,6 @@ fn exploration_candidate<'a>(
         }))
 }
 
-fn selection_reason(
-    chosen: &Candidate<'_>,
-    equivalents: &[&Candidate<'_>],
-    exploring: bool,
-    thresholds: &Thresholds<'_>,
-    input: &SelectionInput<'_>,
-    evidence: &Evidence<'_>,
-    action: &str,
-) -> Result<String, SelectionError> {
-    let task = input.task;
-    let categories = task.categories.join("/");
-    let task_count = chosen.profile.task_count;
-    let alternatives = equivalents
-        .iter()
-        .copied()
-        .filter(|candidate| candidate.order != chosen.order)
-        .map(|candidate| candidate.reference.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
-    let mut reason = if exploring {
-        format!(
-            "exploración controlada: tarea de bajo riesgo, verificable y reversible; {} solo tiene {task_count} tareas evaluadas en {categories}",
-            chosen.reference
-        )
-    } else if chosen.class == Some(EvidenceClass::Demonstrated) {
-        let mut reason = format!(
-            "calidad demostrada en {categories} (media {}, cota inferior {})",
-            float_text(chosen.profile.mean),
-            float_text(chosen.profile.lower_bound)
-        );
-        if !alternatives.is_empty() {
-            reason.push_str(&format!("; equivalente a {alternatives}: desempate por independencia, fiabilidad, cuota y coste"));
-        }
-        reason
-    } else {
-        let weight = float_text(chosen.profile.effective_samples);
-        let evidence_reason = if chosen.profile.effective_samples < thresholds.minimum {
-            format!(
-                "sin evidencia suficiente (peso efectivo {weight} < mínimo {} para criticidad {}; {task_count} tareas)",
-                policy_number_text(thresholds.minimum_text),
-                task.criticality,
-            )
-        } else {
-            format!(
-                "evidencia no concluyente (cota inferior {} < calidad mínima {}; peso efectivo {weight})",
-                float_text(chosen.profile.lower_bound),
-                policy_number_text(thresholds.quality_floor_text),
-            )
-        };
-        let mut reason = format!(
-            "{evidence_reason}: política conservadora por gama configurada ({})",
-            chosen.model.tier.as_deref().unwrap_or("None"),
-        );
-        if !alternatives.is_empty() {
-            reason.push_str(&format!(
-                "; misma gama que {alternatives}: desempate por independencia, cuota y coste"
-            ));
-        }
-        let other_versions = evidence.samples.iter().filter(|sample| {
-            let row = sample.assignment;
-            row.provider == chosen.provider.id
-                && same_legacy_text(row.family.as_deref(), &chosen.model.family)
-                && (row.model != chosen.model.id
-                    || !same_legacy_text(row.version.as_deref(), &chosen.model.version))
-        });
-        let provisional = profile(
-            other_versions,
-            &task.categories,
-            task.complexity.as_f64(),
-            &input.policy.selection,
-            input.now,
-        )?;
-        if provisional.task_count != 0 {
-            reason.push_str(&format!("; referencia provisional de otras versiones: media {} con {} tareas, no es evidencia de esta",
-                float_text(provisional.mean), provisional.task_count));
-        }
-        reason
-    };
-    if let Some(failure) = input.options.failure.filter(|_| action == "escalar") {
-        reason = format!(
-            "escalado tras fallo de {} ({}): {reason}",
-            failure.reference, failure.cause
-        );
-    }
-    if let Some((budget, brief_reason)) = &chosen.brief_budget {
-        reason.push_str(&format!(
-            "; presupuesto {budget} de perfil breve (máx. 1 en vuelo; {brief_reason})"
-        ));
-    }
-    Ok(reason)
-}
-
-fn decide_after_failure<'a>(
-    policy: &'a Policy,
-    failure: &FailedModel,
-    attempts: &[Attempt],
-) -> Result<(&'a str, bool), SelectionError> {
-    let escalation = &policy.escalation;
-    let cause = &failure.cause;
-    let rule = escalation.causes.get(cause).ok_or_else(|| {
-        let mut known: Vec<_> = escalation
-            .causes
-            .keys()
-            .map(|key| python_string_repr(key))
-            .collect();
-        known.sort();
-        SelectionError::UnknownFailureCause {
-            cause: cause.clone(),
-            known: format!("[{}]", known.join(", ")),
-        }
-    })?;
-    let limit = number(escalation.max_task_attempts.as_ref(), "max_intentos_tarea")?;
-    if attempts.len() as f64 >= limit {
-        return Ok(("detener", false));
-    }
-    let action = || {
-        rule.get("accion")
-            .ok_or_else(|| SelectionError::MissingKey("accion".into()))?
-            .as_str()
-            .ok_or(SelectionError::InvalidValue("accion"))
-    };
-    if cause == "cuota" {
-        return Ok((action()?, false));
-    }
-    if !required_truth(rule.get("penaliza"), "penaliza")? {
-        return Ok((action()?, true));
-    }
-    if cause != "capacidad" {
-        let previous = attempts
-            .iter()
-            .filter(|attempt| {
-                failure.reference.split_once('/') == Some((&attempt.provider, &attempt.model))
-                    && attempt
-                        .failure_cause
-                        .as_deref()
-                        .and_then(|cause| penalizes(policy, cause))
-                        .unwrap_or_default()
-            })
-            .count();
-        if previous as f64
-            <= number(
-                escalation.max_same_model_retries.as_ref(),
-                "max_reintentos_mismo_modelo",
-            )?
-        {
-            return Ok((action()?, true));
-        }
-    }
-    Ok(("escalar", false))
-}
-
-fn penalizes(policy: &Policy, cause: &str) -> Option<bool> {
-    policy
-        .escalation
-        .causes
-        .get(cause)?
-        .get("penaliza")
-        .map(python_truth)
-}
-
 fn same_legacy_text(left: Option<&str>, right: &Value) -> bool {
     match left {
         Some(text) => right.as_str() == Some(text),
@@ -684,39 +512,5 @@ fn required_truth(value: Option<&Value>, key: &'static str) -> Result<bool, Sele
 
 fn number(value: Option<&Value>, key: &'static str) -> Result<f64, SelectionError> {
     let value = value.ok_or_else(|| SelectionError::MissingKey(key.into()))?;
-    numeric_value(value).ok_or(SelectionError::InvalidValue(key))
-}
-
-fn numeric_value(value: &Value) -> Option<f64> {
-    value
-        .as_f64()
-        .or_else(|| value.as_bool().map(|value| u8::from(value).into()))
-}
-
-fn policy_number_text(number: &Value) -> String {
-    match number {
-        Value::Number(number) => number_text(number),
-        Value::Bool(true) => "True".into(),
-        Value::Bool(false) => "False".into(),
-        _ => unreachable!("validated numeric policy setting"),
-    }
-}
-
-fn number_text(number: &Number) -> String {
-    if number.is_f64() {
-        float_text(evidence::numeric(number))
-    } else {
-        number.to_string()
-    }
-}
-
-fn float_text(value: f64) -> String {
-    let text = format!("{value:?}");
-    match text.split_once('e') {
-        Some((mantissa, exponent)) => {
-            let exponent: i32 = exponent.parse().expect("formatted float exponent");
-            format!("{mantissa}e{exponent:+03}")
-        }
-        None => text,
-    }
+    python_number(value).ok_or(SelectionError::InvalidValue(key))
 }

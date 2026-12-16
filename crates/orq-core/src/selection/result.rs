@@ -1,10 +1,15 @@
-use serde_json::Value;
+use std::fmt::{self, Write};
+
+use serde_json::{Number, Value};
 
 use crate::python::python_text;
 
 use super::{
-    AuthorizationOption, CandidateOutput, Confidence, ModelState, PendingAuthorization,
-    SelectedModel, SelectionInput, SelectionResult, Task, candidates::Candidate, float_text,
+    AuthorizationOption, CandidateOutput, Confidence, Evidence, ModelState, PendingAuthorization,
+    SelectedModel, SelectionError, SelectionInput, SelectionResult, Task, Thresholds,
+    candidates::{Candidate, EvidenceClass},
+    evidence::numeric,
+    profile, same_legacy_text,
 };
 
 const AUTHORIZATION_OPTIONS: [AuthorizationOption; 3] = [
@@ -111,10 +116,11 @@ pub(super) fn build_result(
             .requires_launch_confirmation(&candidate.model.family)
     }) {
         result.requires_launch_confirmation = true;
-        result.explanation.push_str(&format!(
+        let _ = write!(
+            result.explanation,
             "\nConfirmación: {} pertenece a la familia {family}, que requiere confirmación del usuario en cada lanzamiento.",
             candidate.reference
-        ));
+        );
     }
     result.exploration = exploration;
     result.confidence = Some(confidence);
@@ -154,5 +160,160 @@ fn pending_authorization(
         ),
         purpose,
         options: AUTHORIZATION_OPTIONS,
+    }
+}
+
+pub(super) fn selection_reason(
+    chosen: &Candidate<'_>,
+    equivalents: &[&Candidate<'_>],
+    exploring: bool,
+    thresholds: &Thresholds<'_>,
+    input: &SelectionInput<'_>,
+    evidence: &Evidence<'_>,
+    action: &str,
+) -> Result<String, SelectionError> {
+    let task = input.task;
+    let categories = task.categories.join("/");
+    let task_count = chosen.profile.task_count;
+    let alternatives = equivalents
+        .iter()
+        .copied()
+        .filter(|candidate| candidate.order != chosen.order)
+        .map(|candidate| candidate.reference.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut reason = if exploring {
+        format!(
+            "exploración controlada: tarea de bajo riesgo, verificable y reversible; {} solo tiene {task_count} tareas evaluadas en {categories}",
+            chosen.reference
+        )
+    } else if chosen.class == Some(EvidenceClass::Demonstrated) {
+        let mut reason = format!(
+            "calidad demostrada en {categories} (media {}, cota inferior {})",
+            float_text(chosen.profile.mean),
+            float_text(chosen.profile.lower_bound)
+        );
+        if !alternatives.is_empty() {
+            let _ = write!(
+                reason,
+                "; equivalente a {alternatives}: desempate por independencia, fiabilidad, cuota y coste"
+            );
+        }
+        reason
+    } else {
+        let weight = float_text(chosen.profile.effective_samples);
+        let evidence_reason = if chosen.profile.effective_samples < thresholds.minimum.value() {
+            format!(
+                "sin evidencia suficiente (peso efectivo {weight} < mínimo {} para criticidad {}; {task_count} tareas)",
+                thresholds.minimum, task.criticality,
+            )
+        } else {
+            format!(
+                "evidencia no concluyente (cota inferior {} < calidad mínima {}; peso efectivo {weight})",
+                float_text(chosen.profile.lower_bound),
+                thresholds.quality_floor,
+            )
+        };
+        let mut reason = format!(
+            "{evidence_reason}: política conservadora por gama configurada ({})",
+            chosen.model.tier.as_deref().unwrap_or("None"),
+        );
+        if !alternatives.is_empty() {
+            let _ = write!(
+                reason,
+                "; misma gama que {alternatives}: desempate por independencia, cuota y coste"
+            );
+        }
+        let other_versions = evidence.samples.iter().filter(|sample| {
+            let row = sample.assignment;
+            row.provider == chosen.provider.id
+                && same_legacy_text(row.family.as_deref(), &chosen.model.family)
+                && (row.model != chosen.model.id
+                    || !same_legacy_text(row.version.as_deref(), &chosen.model.version))
+        });
+        let provisional = profile(
+            other_versions,
+            &task.categories,
+            task.complexity.as_f64(),
+            &input.policy.selection,
+            input.now,
+        )?;
+        if provisional.task_count != 0 {
+            let _ = write!(
+                reason,
+                "; referencia provisional de otras versiones: media {} con {} tareas, no es evidencia de esta",
+                float_text(provisional.mean),
+                provisional.task_count
+            );
+        }
+        reason
+    };
+    if let Some(failure) = input.options.failure.filter(|_| action == "escalar") {
+        reason = format!(
+            "escalado tras fallo de {} ({}): {reason}",
+            failure.reference, failure.cause
+        );
+    }
+    if let Some((budget, brief_reason)) = &chosen.brief_budget {
+        let _ = write!(
+            reason,
+            "; presupuesto {budget} de perfil breve (máx. 1 en vuelo; {brief_reason})"
+        );
+    }
+    Ok(reason)
+}
+
+pub(super) enum PolicyNumber<'a> {
+    Number { source: &'a Number, value: f64 },
+    Boolean(bool),
+}
+
+impl<'a> PolicyNumber<'a> {
+    pub(super) fn new(source: &'a Value, key: &'static str) -> Result<Self, SelectionError> {
+        let invalid = SelectionError::InvalidValue(key);
+        match source {
+            Value::Number(source) => Ok(Self::Number {
+                source,
+                value: source.as_f64().ok_or(invalid)?,
+            }),
+            Value::Bool(value) => Ok(Self::Boolean(*value)),
+            _ => Err(invalid),
+        }
+    }
+
+    pub(super) fn value(&self) -> f64 {
+        match self {
+            Self::Number { value, .. } => *value,
+            Self::Boolean(value) => u8::from(*value).into(),
+        }
+    }
+}
+
+impl fmt::Display for PolicyNumber<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Number { source, .. } => formatter.write_str(&number_text(source)),
+            Self::Boolean(true) => formatter.write_str("True"),
+            Self::Boolean(false) => formatter.write_str("False"),
+        }
+    }
+}
+
+pub(super) fn number_text(number: &Number) -> String {
+    if number.is_f64() {
+        float_text(numeric(number))
+    } else {
+        number.to_string()
+    }
+}
+
+pub(super) fn float_text(value: f64) -> String {
+    let text = format!("{value:?}");
+    match text.split_once('e') {
+        Some((mantissa, exponent)) => {
+            let exponent: i32 = exponent.parse().expect("formatted float exponent");
+            format!("{mantissa}e{exponent:+03}")
+        }
+        None => text,
     }
 }

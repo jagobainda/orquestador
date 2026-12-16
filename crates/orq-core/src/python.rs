@@ -109,6 +109,17 @@ pub fn python_tuple<'a>(items: impl IntoIterator<Item = &'a str>) -> String {
     format!("({}{trailing})", items.join(", "))
 }
 
+pub fn python_string_list<'a>(items: impl IntoIterator<Item = &'a str>) -> String {
+    format!(
+        "[{}]",
+        items
+            .into_iter()
+            .map(python_string_repr)
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+}
+
 pub fn python_truth(value: &Value) -> bool {
     match value {
         Value::Null => false,

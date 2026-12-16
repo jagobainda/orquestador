@@ -15,7 +15,7 @@ pub const TIERS: &[&str] = &["ligero", "estandar", "premium"];
 pub const CRITICALITIES: &[&str] = &["baja", "media", "alta", "critica"];
 pub const ROLES: &[&str] = &["exploracion", "implementacion", "integracion", "revision"];
 
-const READ_ONLY: &[&str] = &["forzada", "parcial", "no_verificada", "no"];
+pub(crate) const READ_ONLY_MODES: &[&str] = &["forzada", "parcial", "no_verificada", "no"];
 const VERIFICATION_STATES: &[&str] = &["verificado", "parcial", "pendiente"];
 const BUDGET_PROFILES: &[&str] = &["normal", "breve"];
 const INTEGRATION_KINDS: &[&str] = &["nativo", "cli", "simulado"];
@@ -402,7 +402,7 @@ fn integration_errors(
     );
     require_choice(
         field(integration, "solo_lectura"),
-        READ_ONLY,
+        READ_ONLY_MODES,
         &format!("{path}.solo_lectura"),
         errors,
     );

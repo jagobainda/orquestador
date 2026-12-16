@@ -3,19 +3,18 @@ use std::cmp::Ordering;
 use chrono::{DateTime, Utc};
 
 use crate::config::{
-    Config, Integration, Model, Policy, ProhibitionMatcher, Provider, TIERS, resolve_effort,
-    same_model,
+    Config, Integration, Model, Policy, ProhibitionMatcher, Provider, READ_ONLY_MODES, TIERS,
+    resolve_effort, same_model,
 };
 use crate::provider::ProviderDescriptor;
+use crate::python::python_number;
 use crate::rounding::round_half_even;
 
 use super::evidence::{EvidenceProfile, numeric};
 use super::{
     CandidateSummary, Capacity, Confidence, ModelState, PendingModel, QuotaAssessment, QuotaState,
-    SelectionError, Task, assess_quota, numeric_value,
+    SelectionError, Task, assess_quota,
 };
-
-const READ_ONLY_ORDER: &[&str] = &["forzada", "parcial", "no_verificada", "no"];
 
 pub fn resolve_integration<'a>(
     provider: &'a Provider,
@@ -43,10 +42,10 @@ pub fn resolve_integration<'a>(
 }
 
 fn read_only_rank(mode: &str) -> usize {
-    READ_ONLY_ORDER
+    READ_ONLY_MODES
         .iter()
         .position(|&value| value == mode)
-        .unwrap_or(READ_ONLY_ORDER.len())
+        .unwrap_or(READ_ONLY_MODES.len())
 }
 
 pub(super) fn tier_rank(tier: Option<&str>) -> Option<usize> {
@@ -273,7 +272,7 @@ impl<'a> Eligibility<'a> {
                 .profile
                 .median_quota
                 .get(budget)
-                .and_then(numeric_value)
+                .and_then(python_number)
                 && *margin > 0.0
                 && typical >= *margin
             {
@@ -480,8 +479,8 @@ pub(super) fn compare(
                 .min()
                 .map_or(Ordering::Equal, |key| {
                     prefer_when_known(
-                        numeric_value(&left.profile.median_quota[key]),
-                        numeric_value(&right.profile.median_quota[key]),
+                        python_number(&left.profile.median_quota[key]),
+                        python_number(&right.profile.median_quota[key]),
                         0.0,
                     )
                 })

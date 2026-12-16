@@ -1050,6 +1050,31 @@ fn test_no_reintenta_indefinidamente() {
 }
 
 #[test]
+fn unknown_failure_cause_lists_known_causes_in_python_repr_order() {
+    let mut fixture = Fixture::new();
+    fixture.policy.escalation.causes = serde_json::from_value(json!({"a": {}, "z'z": {}})).unwrap();
+    let (failure, _) = failure(SOL, "desconocida");
+    let error = select(SelectionInput {
+        config: &fixture.config,
+        policy: &fixture.policy,
+        task: &implementation(),
+        capacity: &capacity(80, 80),
+        descriptors: &DESCRIPTORS,
+        history: &fixture.history,
+        options: SelectionOptions {
+            failure: Some(&failure),
+            ..Default::default()
+        },
+        now: now(),
+    })
+    .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        r#"causa desconocida: desconocida; usa una de ["z'z", 'a']"#
+    );
+}
+
+#[test]
 fn test_cuota_rechazada_cambia_de_presupuesto() {
     let (failure, attempt) = failure(SOL, "cuota");
     let result = Fixture::new().select(

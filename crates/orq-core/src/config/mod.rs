@@ -14,6 +14,7 @@ pub use types::{
     Budget, ClaudeTier, Config, EscalationPolicy, ExplorationPolicy, Integration, Model, Object,
     Policy, Prohibition, Provider, SelectionPolicy,
 };
+pub(crate) use validation::READ_ONLY_MODES;
 pub use validation::{
     CRITICALITIES, MODEL, ROLES, TIERS, ValidationRegistry, validate_policy,
     validate_provider_toggle, validate_providers,

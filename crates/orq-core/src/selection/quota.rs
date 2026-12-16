@@ -1,13 +1,13 @@
 use std::collections::{BTreeMap, HashSet};
+use std::fmt::Write;
 
 use chrono::{DateTime, Utc};
 
 use crate::config::{Config, Model, Policy, find_model};
 
 use super::evidence::numeric;
-use super::{
-    BudgetObservation, Capacity, QuotaAssessment, QuotaState, SelectionError, number, number_text,
-};
+use super::result::number_text;
+use super::{BudgetObservation, Capacity, QuotaAssessment, QuotaState, SelectionError, number};
 
 impl Capacity {
     pub fn merge_in_flight<'a>(
@@ -133,11 +133,12 @@ pub fn assess_quota(
         }
         let mut detail = format!("{id}: {}", state.as_str());
         if let Some(remaining) = remaining {
-            detail.push_str(&format!(
+            let _ = write!(
+                detail,
                 " ({} % restante, reserva {} %)",
                 number_text(remaining),
                 number_text(reserve)
-            ));
+            );
             if state != QuotaState::Unknown {
                 let active_reserve = if release.is_some() {
                     0.0
