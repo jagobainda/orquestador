@@ -5,10 +5,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Number, Value};
 
 use crate::config::{Object, Policy, SelectionPolicy};
-use crate::python::python_truth_field;
+use crate::python::{python_number, python_truth_field};
 use crate::rounding::round_half_even;
 
-use super::{SelectionError, number, numeric_value, optional_date, penalizes};
+use super::{SelectionError, number, optional_date, penalizes};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 pub enum EvaluationSource {
@@ -298,9 +298,11 @@ struct ProfileTotals<'a> {
     tasks: usize,
     instruction_sum: f64,
     instruction_weight: f64,
-    durations: Vec<&'a Number>,
-    quotas: Vec<(&'a str, Vec<&'a Value>)>,
+    durations: Vec<NumericSample<'a, Number>>,
+    quotas: Vec<(&'a str, Vec<NumericSample<'a, Value>>)>,
 }
+
+type NumericSample<'a, T> = (&'a T, f64);
 
 pub fn profile<'a, 'b: 'a>(
     samples: impl IntoIterator<Item = &'a Sample<'b>>,
@@ -382,7 +384,8 @@ pub fn profile<'a, 'b: 'a>(
         if let Some(duration) = row
             .duration_seconds
             .as_ref()
-            .filter(|value| numeric(value) != 0.0)
+            .map(|duration| (duration, numeric(duration)))
+            .filter(|&(_, value)| value != 0.0)
         {
             totals.durations.push(duration);
         }
@@ -392,16 +395,19 @@ pub fn profile<'a, 'b: 'a>(
             .filter_map(|metrics| metrics.quota.as_ref())
             .flatten()
         {
-            if quota.observed && numeric_value(&quota.delta_pct).is_some() {
+            if quota.observed
+                && let Some(value) = python_number(&quota.delta_pct)
+            {
                 let budget = quota
                     .budget
                     .as_deref()
                     .ok_or_else(|| SelectionError::MissingKey("presupuesto".into()))?;
+                let sample = (&quota.delta_pct, value);
                 if let Some((_, values)) = totals.quotas.iter_mut().find(|(key, _)| *key == budget)
                 {
-                    values.push(&quota.delta_pct);
+                    values.push(sample);
                 } else {
-                    totals.quotas.push((budget, vec![&quota.delta_pct]));
+                    totals.quotas.push((budget, vec![sample]));
                 }
             }
         }
@@ -421,18 +427,14 @@ impl ProfileTotals<'_> {
             lower_bound: round_half_even((mean - 1.645 * deviation).max(0.0), 3),
             reliability: (self.instruction_weight != 0.0)
                 .then(|| round_half_even(self.instruction_sum / self.instruction_weight, 3)),
-            median_duration_seconds: median(self.durations, numeric, Number::from_f64),
+            median_duration_seconds: median(self.durations, Number::from_f64),
             median_quota: self
                 .quotas
                 .into_iter()
                 .filter_map(|(budget, values)| {
                     Some((
                         budget.to_owned(),
-                        median(
-                            values,
-                            |value| numeric_value(value).expect("filtered quota number"),
-                            |value| Number::from_f64(value).map(Value::Number),
-                        )?,
+                        median(values, |value| Number::from_f64(value).map(Value::Number))?,
                     ))
                 })
                 .collect(),
@@ -445,23 +447,21 @@ pub(super) fn numeric(number: &Number) -> f64 {
 }
 
 fn median<T: Clone>(
-    mut values: Vec<&T>,
-    numeric: impl Fn(&T) -> f64,
+    mut values: Vec<NumericSample<'_, T>>,
     from_float: impl Fn(f64) -> Option<T>,
 ) -> Option<T> {
     if values.is_empty() {
         return None;
     }
-    values.sort_by(|left, right| {
-        numeric(left)
-            .partial_cmp(&numeric(right))
-            .expect("finite JSON numbers")
+    values.sort_by(|&(_, left), &(_, right)| {
+        left.partial_cmp(&right)
+            .unwrap_or_else(|| left.total_cmp(&right))
     });
     let middle = values.len() / 2;
     if values.len().is_multiple_of(2) {
-        from_float((numeric(values[middle - 1]) + numeric(values[middle])) / 2.0)
+        from_float((values[middle - 1].1 + values[middle].1) / 2.0)
     } else {
-        Some(values[middle].clone())
+        Some(values[middle].0.clone())
     }
 }
 

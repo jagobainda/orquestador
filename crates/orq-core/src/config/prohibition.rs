@@ -98,7 +98,7 @@ fn compile_pattern(pattern: &str) -> Option<Regex> {
 
 fn add_class(target: &mut String, mut members: &[char], negated: bool) -> Option<()> {
     let mut contents = String::new();
-    while !members.is_empty() {
+    loop {
         match members {
             [start, '-', end, rest @ ..] => {
                 if start <= end {
@@ -112,7 +112,7 @@ fn add_class(target: &mut String, mut members: &[char], negated: bool) -> Option
                 contents.push_str(&escape(literal.encode_utf8(&mut [0; 4])));
                 members = rest;
             }
-            [] => unreachable!(),
+            [] => break,
         }
     }
     if contents.is_empty() {

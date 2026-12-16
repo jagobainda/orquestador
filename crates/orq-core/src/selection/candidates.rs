@@ -295,7 +295,7 @@ impl<'a> Eligibility<'a> {
                 .limitations
                 .push(format!("reserva ignorada: {reason}"));
         }
-        Ok(self.concurrency_exclusion(candidate, state, forced))
+        self.concurrency_exclusion(candidate, state, forced)
     }
 
     fn independence(&self, candidate: &Candidate<'_>) -> Independence {
@@ -321,7 +321,7 @@ impl<'a> Eligibility<'a> {
         candidate: &mut Candidate<'a>,
         state: QuotaState,
         forced: bool,
-    ) -> Option<String> {
+    ) -> Result<Option<String>, SelectionError> {
         let provider = candidate.provider;
         let in_flight = self
             .capacity
@@ -330,12 +330,16 @@ impl<'a> Eligibility<'a> {
             .copied()
             .unwrap_or(0);
         for id in &candidate.model.budgets {
-            let budget = &self.config.budgets[id];
+            let budget = self
+                .config
+                .budgets
+                .get(id)
+                .ok_or_else(|| SelectionError::MissingKey(id.clone()))?;
             let mut limit = budget.max_in_flight;
             if budget.profile.as_deref() == Some("breve") {
                 match brief_profile(self.task) {
                     Ok(reason) => candidate.brief_budget = Some((id, reason)),
-                    Err(reason) => return Some(format!("{id}: {reason}")),
+                    Err(reason) => return Ok(Some(format!("{id}: {reason}"))),
                 }
                 limit = Some(limit.unwrap_or(1).min(1));
             }
@@ -350,7 +354,7 @@ impl<'a> Eligibility<'a> {
                     let reason =
                         format!("concurrencia máxima del presupuesto {id} ({count}/{limit})");
                     if !forced {
-                        return Some(reason);
+                        return Ok(Some(reason));
                     }
                     candidate
                         .limitations
@@ -364,7 +368,7 @@ impl<'a> Eligibility<'a> {
                 provider.max_concurrency
             );
             if !forced {
-                return Some(reason);
+                return Ok(Some(reason));
             }
             candidate
                 .limitations
@@ -377,7 +381,7 @@ impl<'a> Eligibility<'a> {
                     state.as_str()
                 );
                 if !forced {
-                    return Some(reason);
+                    return Ok(Some(reason));
                 }
                 candidate
                     .limitations
@@ -388,7 +392,7 @@ impl<'a> Eligibility<'a> {
                 state.as_str()
             ));
         }
-        None
+        Ok(None)
     }
 }
 

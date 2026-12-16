@@ -1575,12 +1575,13 @@ fn test_exact_python_selection_json() {
 #[test]
 fn test_statistics_quota_median_wire_order() {
     let mut fixture = Fixture::new();
-    fixture.seed(SOL, 2, Seed::default());
+    fixture.seed(SOL, 3, Seed::default());
     fixture.history[0].metrics = Some(
         serde_json::from_value(json!({
             "cuota": [
                 {"presupuesto": "zeta", "observado": true, "delta_pct": 5},
                 {"presupuesto": "alfa", "observado": true, "delta_pct": 4.0},
+                {"presupuesto": "cero", "observado": true, "delta_pct": 0.0},
                 {"presupuesto": "sin-lectura", "observado": true, "delta_pct": "desconocido"}
             ]
         }))
@@ -1588,7 +1589,16 @@ fn test_statistics_quota_median_wire_order() {
     );
     fixture.history[1].metrics = Some(
         serde_json::from_value(json!({
-            "cuota": [{"presupuesto": "alfa", "observado": true, "delta_pct": 2}]
+            "cuota": [
+                {"presupuesto": "alfa", "observado": true, "delta_pct": 2},
+                {"presupuesto": "cero", "observado": true, "delta_pct": -0.0}
+            ]
+        }))
+        .unwrap(),
+    );
+    fixture.history[2].metrics = Some(
+        serde_json::from_value(json!({
+            "cuota": [{"presupuesto": "cero", "observado": true, "delta_pct": 1}]
         }))
         .unwrap(),
     );
@@ -1596,7 +1606,7 @@ fn test_statistics_quota_median_wire_order() {
     let quota = &result[0].profile.median_quota;
     assert_eq!(
         serde_json::to_string(quota).unwrap(),
-        r#"{"zeta":5,"alfa":3.0}"#
+        r#"{"zeta":5,"alfa":3.0,"cero":-0.0}"#
     );
 }
 

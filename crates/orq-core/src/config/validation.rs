@@ -235,17 +235,14 @@ fn provider_errors(
     }
     let enabled = field(provider, "habilitado");
     boolean(enabled, &format!("{path}.habilitado"), errors);
-    let state = field(provider, "estado_verificacion");
-    if require_choice(
-        state,
+    if let Some(state) = require_choice(
+        field(provider, "estado_verificacion"),
         VERIFICATION_STATES,
         &format!("{path}.estado_verificacion"),
         errors,
-    ) && let Err(error) = validate_provider_toggle(
-        &python_text(id),
-        state.as_str().unwrap(),
-        enabled.as_bool() == Some(true),
-    ) {
+    ) && let Err(error) =
+        validate_provider_toggle(&python_text(id), state, enabled.as_bool() == Some(true))
+    {
         errors.push(error);
     }
 
@@ -786,9 +783,14 @@ fn subset(value: &Value, choices: &[&str]) -> bool {
         .is_some_and(|values| values.iter().all(|value| is_choice(value, choices)))
 }
 
-fn require_choice(value: &Value, choices: &[&str], path: &str, errors: &mut Vec<String>) -> bool {
-    let valid = is_choice(value, choices);
-    if !valid {
+fn require_choice<'a>(
+    value: &'a Value,
+    choices: &[&str],
+    path: &str,
+    errors: &mut Vec<String>,
+) -> Option<&'a str> {
+    let valid = value.as_str().filter(|value| choices.contains(value));
+    if valid.is_none() {
         errors.push(format!(
             "{path}: debe ser uno de {}",
             python_tuple(choices.iter().copied())
