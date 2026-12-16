@@ -1,15 +1,13 @@
 use std::collections::{HashMap, HashSet};
-use std::fs::File;
-use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use orq_core::config::{Integration, ValidationRegistry};
+use orq_core::config::Integration;
 use orq_core::event::{Event, EventBody, TimestampSource};
 use orq_core::projection::WorkerRole;
-use orq_core::provider::{IntegrationKind, ProviderDescriptor};
+use orq_core::provider::ProviderDescriptor;
 use orq_core::python::{python_text, python_truth};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -19,16 +17,17 @@ use uuid::Uuid;
 #[cfg(test)]
 pub mod contract;
 pub mod generic;
+mod io;
+mod registry;
 
-macro_rules! register_providers {
-    ($($module:ident),* $(,)?) => {
-        $(pub mod $module;)*
+pub use io::{
+    CommandOutput, CommandRequest, CommandRunner, Environment, FileReader, HttpRequest,
+    LoopbackHttp, ProcessSession, ProviderIo, SessionRequest, SystemEnvironment, SystemFiles,
+    UreqLoopback,
+};
+pub use registry::{Registry, RegistryError};
 
-        pub static REGISTRY: Registry<'static> = Registry::new(&[$(&$module::Adapter),*]);
-    };
-}
-
-register_providers! {
+registry::register_providers! {
     claude,
     codex,
     kimi,
@@ -44,8 +43,6 @@ const VERSION_DETAIL_CHARS: usize = 300;
 const STDERR_LIMIT: u64 = 64 << 20;
 pub(crate) const SKILL_HOMES: [&str; 2] = [".claude", ".agents"];
 
-static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9-]{1,31}$").unwrap());
-static COLOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^#[0-9A-Fa-f]{6}$").unwrap());
 static QUOTA_ERROR: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(individual quota reached|quota\b.*(reached|exceeded|exhausted)|rate.?limit|usage[ _]limit|RESOURCE_EXHAUSTED|\b429\b)")
         .unwrap()
@@ -128,134 +125,6 @@ pub trait ProviderAdapter: Send + Sync {
         context: &mut TranscriptContext,
     ) -> Result<Vec<ObservedEvent>, AdapterError>;
 }
-
-#[derive(Clone, Copy)]
-pub struct Registry<'a> {
-    adapters: &'a [&'a dyn ProviderAdapter],
-}
-
-impl<'a> Registry<'a> {
-    pub const fn new(adapters: &'a [&'a dyn ProviderAdapter]) -> Self {
-        Self { adapters }
-    }
-
-    pub fn adapters(&self) -> &'a [&'a dyn ProviderAdapter] {
-        self.adapters
-    }
-
-    pub fn descriptors(&self) -> impl Iterator<Item = &'static ProviderDescriptor> + 'a {
-        self.adapters.iter().map(|adapter| adapter.descriptor())
-    }
-
-    pub fn find(&self, integration_id: &str) -> Option<&'a dyn ProviderAdapter> {
-        self.adapters.iter().copied().find(|adapter| {
-            adapter
-                .descriptor()
-                .integrations
-                .iter()
-                .any(|integration| integration.id == integration_id)
-        })
-    }
-
-    pub fn find_or_generic(&self, integration_id: &str) -> &'a dyn ProviderAdapter {
-        self.find(integration_id).unwrap_or(&generic::Adapter)
-    }
-
-    pub fn provider_for<'i>(
-        &self,
-        integration_ids: impl IntoIterator<Item = &'i str>,
-    ) -> Option<&'static ProviderDescriptor> {
-        integration_ids
-            .into_iter()
-            .find_map(|id| self.find(id))
-            .map(|adapter| adapter.descriptor())
-    }
-
-    pub fn validation(&self) -> ValidationRegistry<'static> {
-        ValidationRegistry::new(
-            self.descriptors(),
-            self.descriptors()
-                .flat_map(|descriptor| descriptor.integrations)
-                .filter_map(|integration| integration.quota_source),
-            METER_DIAGNOSTIC,
-        )
-    }
-
-    pub fn validate(&self) -> Result<(), RegistryError> {
-        let mut providers = HashSet::new();
-        let mut integrations = HashSet::new();
-        let mut quota_sources = HashMap::new();
-        for descriptor in self.descriptors() {
-            validate_presentation(descriptor)?;
-            if !providers.insert(descriptor.id) {
-                return Err(RegistryError(format!(
-                    "proveedor '{}' duplicado",
-                    descriptor.id
-                )));
-            }
-            for integration in descriptor.integrations {
-                if !ID.is_match(integration.id) {
-                    return Err(RegistryError(format!(
-                        "integración '{}': id no válido",
-                        integration.id
-                    )));
-                }
-                if !integrations.insert(integration.id) {
-                    return Err(RegistryError(format!(
-                        "integración '{}' duplicada",
-                        integration.id
-                    )));
-                }
-                if (integration.kind == IntegrationKind::Nativo)
-                    != integration.executables.is_empty()
-                {
-                    return Err(RegistryError(format!(
-                        "integración '{}': los ejecutables no corresponden a su tipo",
-                        integration.id
-                    )));
-                }
-                if let Some(source) = integration.quota_source {
-                    let owner = quota_sources.entry(source).or_insert(descriptor.id);
-                    if !ID.is_match(source) || *owner != descriptor.id {
-                        return Err(RegistryError(format!(
-                            "fuente de cuota '{source}' no válida o compartida entre proveedores"
-                        )));
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
-fn validate_presentation(descriptor: &ProviderDescriptor) -> Result<(), RegistryError> {
-    let invalid = |field: &str| {
-        Err(RegistryError(format!(
-            "proveedor '{}': {field} no válido",
-            descriptor.id
-        )))
-    };
-    let icon_chars = descriptor.icon.chars().count();
-    if !ID.is_match(descriptor.id) {
-        invalid("id")
-    } else if descriptor.name.trim().is_empty() {
-        invalid("nombre")
-    } else if !COLOR.is_match(descriptor.color) {
-        invalid("color")
-    } else if !(1..=2).contains(&icon_chars)
-        || descriptor.icon.chars().any(|character| {
-            character.is_control() || character.is_whitespace() || "<>&\"'".contains(character)
-        })
-    {
-        invalid("icono")
-    } else {
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{0}")]
-pub struct RegistryError(pub String);
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AdapterError {
@@ -615,144 +484,6 @@ pub enum StdinKind {
     Empty,
 }
 
-#[derive(Clone)]
-pub struct ProviderIo {
-    pub commands: Arc<dyn CommandRunner>,
-    pub http: Arc<dyn LoopbackHttp>,
-    pub files: Arc<dyn FileReader>,
-    pub environment: Arc<dyn Environment>,
-}
-
-impl ProviderIo {
-    pub fn system(commands: Arc<dyn CommandRunner>) -> Self {
-        Self {
-            commands,
-            http: Arc::new(UreqLoopback),
-            files: Arc::new(SystemFiles),
-            environment: Arc::new(SystemEnvironment),
-        }
-    }
-}
-
-pub trait Environment: Send + Sync {
-    fn var(&self, name: &str) -> Option<String>;
-    fn home(&self) -> Option<PathBuf>;
-    fn now(&self) -> DateTime<Utc>;
-}
-
-pub trait CommandRunner: Send + Sync {
-    fn run(&self, request: &CommandRequest) -> Result<CommandOutput, AdapterError>;
-    fn spawn(&self, request: &SessionRequest) -> Result<Box<dyn ProcessSession>, AdapterError>;
-}
-
-pub trait ProcessSession: Send {
-    fn write(&mut self, bytes: &[u8]) -> Result<(), AdapterError>;
-    fn read_line(&mut self, timeout: Duration) -> Result<Option<String>, AdapterError>;
-    fn close(&mut self, grace: Duration);
-}
-
-pub trait LoopbackHttp: Send + Sync {
-    fn get(&self, request: &HttpRequest) -> Result<Vec<u8>, AdapterError>;
-}
-
-pub trait FileReader: Send + Sync {
-    fn read(&self, path: &Path, max_bytes: u64) -> Result<Vec<u8>, AdapterError>;
-    fn find(&self, root: &Path, pattern: &str, limit: usize) -> Result<Vec<PathBuf>, AdapterError>;
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CommandRequest {
-    pub executable: String,
-    pub args: Vec<String>,
-    pub stdin: Option<Vec<u8>>,
-    pub timeout: Duration,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CommandOutput {
-    pub exit_code: Option<i32>,
-    pub stdout: Vec<u8>,
-    pub stderr: Vec<u8>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionRequest {
-    pub executable: String,
-    pub args: Vec<String>,
-    pub stdin: bool,
-    pub merge_stderr: bool,
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub struct HttpRequest {
-    pub port: u16,
-    pub path: String,
-    pub bearer: String,
-    pub timeout: Duration,
-}
-
-pub struct SystemEnvironment;
-
-impl Environment for SystemEnvironment {
-    fn var(&self, name: &str) -> Option<String> {
-        std::env::var(name).ok()
-    }
-
-    fn home(&self) -> Option<PathBuf> {
-        user_home()
-    }
-
-    fn now(&self) -> DateTime<Utc> {
-        Utc::now()
-    }
-}
-
-pub struct SystemFiles;
-
-impl FileReader for SystemFiles {
-    fn read(&self, path: &Path, max_bytes: u64) -> Result<Vec<u8>, AdapterError> {
-        let mut bytes = Vec::new();
-        File::open(path)
-            .and_then(|file| file.take(max_bytes).read_to_end(&mut bytes))
-            .map_err(|error| AdapterError::Unavailable(error.to_string()))?;
-        Ok(bytes)
-    }
-
-    fn find(&self, root: &Path, pattern: &str, limit: usize) -> Result<Vec<PathBuf>, AdapterError> {
-        let root = root
-            .to_str()
-            .ok_or_else(|| AdapterError::InvalidRequest("ruta no UTF-8".into()))?;
-        let paths = glob::glob(&format!("{}/{pattern}", glob::Pattern::escape(root)))
-            .map_err(|error| AdapterError::InvalidRequest(error.to_string()))?;
-        Ok(paths.filter_map(Result::ok).take(limit).collect())
-    }
-}
-
-pub struct UreqLoopback;
-
-impl LoopbackHttp for UreqLoopback {
-    fn get(&self, request: &HttpRequest) -> Result<Vec<u8>, AdapterError> {
-        if !request.path.starts_with('/') {
-            return Err(AdapterError::InvalidRequest(format!(
-                "ruta HTTP local no válida: {}",
-                request.path
-            )));
-        }
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .proxy(None)
-            .timeout_global(Some(request.timeout))
-            .build()
-            .into();
-        agent
-            .get(format!("http://127.0.0.1:{}{}", request.port, request.path))
-            .header("Authorization", format!("Bearer {}", request.bearer))
-            .header("Accept", "application/json")
-            .call()
-            .and_then(|mut response| response.body_mut().read_to_vec())
-            .map_err(|error| AdapterError::Unavailable(error.to_string()))
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QuotaSnapshot {
     #[serde(rename = "proveedor")]
@@ -882,10 +613,6 @@ pub struct ObservedEvent {
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
-
-    use orq_core::provider::IntegrationDescriptor;
 
     use super::*;
 
@@ -917,128 +644,6 @@ mod tests {
             assert!(REGISTRY.find(id).is_some(), "{id}");
         }
         assert!(REGISTRY.find("desconocido").is_none());
-    }
-
-    struct Described(&'static ProviderDescriptor);
-
-    impl ProviderAdapter for Described {
-        fn descriptor(&self) -> &'static ProviderDescriptor {
-            self.0
-        }
-
-        fn probe(
-            &self,
-            _integration: &Integration,
-            _request: &ProbeRequest,
-            _io: &ProviderIo,
-        ) -> Result<Availability, AdapterError> {
-            Err(AdapterError::Unsupported)
-        }
-
-        fn command(
-            &self,
-            _integration: &Integration,
-            _request: &LaunchRequest,
-            _io: &ProviderIo,
-        ) -> Result<LaunchSpec, AdapterError> {
-            Err(AdapterError::Unsupported)
-        }
-
-        fn input(&self, _launch: &LaunchSpec, _brief: &str) -> Result<Vec<u8>, AdapterError> {
-            Err(AdapterError::Unsupported)
-        }
-
-        fn normalize(
-            &self,
-            _record: &TranscriptRecord,
-            _context: &mut TranscriptContext,
-        ) -> Result<Vec<ObservedEvent>, AdapterError> {
-            Ok(Vec::new())
-        }
-    }
-
-    const CLI: IntegrationDescriptor = IntegrationDescriptor {
-        id: "prueba-cli",
-        kind: IntegrationKind::Cli,
-        verified: true,
-        executables: &["prueba"],
-        features: &[],
-        quota_source: Some("prueba-uso"),
-        brief_by_file: false,
-    };
-
-    const VALID: ProviderDescriptor = ProviderDescriptor {
-        id: "prueba",
-        name: "Prueba",
-        color: "#3B6C75",
-        icon: "◇",
-        integrations: &[CLI],
-    };
-
-    fn validate(descriptors: &[&'static ProviderDescriptor]) -> Result<(), RegistryError> {
-        let adapters: Vec<Described> = descriptors.iter().copied().map(Described).collect();
-        let adapters: Vec<&dyn ProviderAdapter> = adapters
-            .iter()
-            .map(|adapter| adapter as &dyn ProviderAdapter)
-            .collect();
-        Registry::new(&adapters).validate()
-    }
-
-    #[test]
-    fn provider_contract_registry_rejects_invalid_descriptors() {
-        static LOGO: ProviderDescriptor = ProviderDescriptor {
-            icon: "<svg>",
-            ..VALID
-        };
-        static COLOR: ProviderDescriptor = ProviderDescriptor {
-            id: "color",
-            color: "red",
-            integrations: &[],
-            ..VALID
-        };
-        static NATIVE_EXECUTABLE: ProviderDescriptor = ProviderDescriptor {
-            integrations: &[IntegrationDescriptor {
-                kind: IntegrationKind::Nativo,
-                ..CLI
-            }],
-            ..VALID
-        };
-        static OTHER: ProviderDescriptor = ProviderDescriptor {
-            id: "otro",
-            integrations: &[IntegrationDescriptor {
-                id: "otro-cli",
-                ..CLI
-            }],
-            ..VALID
-        };
-        static SAME_INTEGRATION: ProviderDescriptor = ProviderDescriptor {
-            id: "otro",
-            integrations: &[IntegrationDescriptor {
-                quota_source: None,
-                ..CLI
-            }],
-            ..VALID
-        };
-        assert_eq!(validate(&[&VALID]), Ok(()));
-        for (descriptors, error) in [
-            (&[&LOGO][..], "proveedor 'prueba': icono no válido"),
-            (&[&COLOR], "proveedor 'color': color no válido"),
-            (
-                &[&NATIVE_EXECUTABLE],
-                "integración 'prueba-cli': los ejecutables no corresponden a su tipo",
-            ),
-            (&[&VALID, &VALID], "proveedor 'prueba' duplicado"),
-            (
-                &[&VALID, &SAME_INTEGRATION],
-                "integración 'prueba-cli' duplicada",
-            ),
-            (
-                &[&VALID, &OTHER],
-                "fuente de cuota 'prueba-uso' no válida o compartida entre proveedores",
-            ),
-        ] {
-            assert_eq!(validate(descriptors), Err(RegistryError(error.into())));
-        }
     }
 
     #[test]
@@ -1076,69 +681,5 @@ mod tests {
         ] {
             assert_eq!(reset(text), None, "{text}");
         }
-    }
-
-    #[test]
-    fn provider_contract_system_files_escape_the_root_and_bound_reads() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("perfil [1]");
-        let session = root.join("sessions").join("w").join("s-1");
-        std::fs::create_dir_all(&session).unwrap();
-        std::fs::write(session.join("wire.jsonl"), "0123456789").unwrap();
-        let found = SystemFiles
-            .find(&root, "sessions/*/s-1/wire.jsonl", 5)
-            .unwrap();
-        assert_eq!(found, [session.join("wire.jsonl")]);
-        assert_eq!(SystemFiles.read(&found[0], 4).unwrap(), b"0123");
-        assert!(matches!(
-            SystemFiles.read(&root.join("ausente"), 4),
-            Err(AdapterError::Unavailable(_))
-        ));
-    }
-
-    #[test]
-    fn provider_contract_loopback_http_sends_bearer_to_local_path_only() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut request = Vec::new();
-            let mut buffer = [0; 1024];
-            while !request.ends_with(b"\r\n\r\n") {
-                let read = stream.read(&mut buffer).unwrap();
-                request.extend_from_slice(&buffer[..read]);
-            }
-            stream
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"code\":0}\n")
-                .unwrap();
-            String::from_utf8(request).unwrap().to_lowercase()
-        });
-        let request = |path: &str| HttpRequest {
-            port,
-            path: path.into(),
-            bearer: "secreto".into(),
-            timeout: Duration::from_secs(5),
-        };
-        assert!(matches!(
-            UreqLoopback.get(&request("@ejemplo.com/")),
-            Err(AdapterError::InvalidRequest(_))
-        ));
-        assert_eq!(
-            UreqLoopback.get(&request("/api/v1/models")).unwrap(),
-            b"{\"code\":0}\n"
-        );
-        let received = server.join().unwrap();
-        assert!(
-            received.starts_with("get /api/v1/models http/1.1\r\n"),
-            "{received}"
-        );
-        assert!(
-            received.contains("\r\nauthorization: bearer secreto\r\n"),
-            "{received}"
-        );
-        assert!(
-            received.contains(&format!("\r\nhost: 127.0.0.1:{port}\r\n")),
-            "{received}"
-        );
     }
 }

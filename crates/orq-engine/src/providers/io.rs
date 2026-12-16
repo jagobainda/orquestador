@@ -1,0 +1,219 @@
+use std::fs::File;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+
+use super::{AdapterError, user_home};
+
+#[derive(Clone)]
+pub struct ProviderIo {
+    pub commands: Arc<dyn CommandRunner>,
+    pub http: Arc<dyn LoopbackHttp>,
+    pub files: Arc<dyn FileReader>,
+    pub environment: Arc<dyn Environment>,
+}
+
+impl ProviderIo {
+    pub fn system(commands: Arc<dyn CommandRunner>) -> Self {
+        Self {
+            commands,
+            http: Arc::new(UreqLoopback),
+            files: Arc::new(SystemFiles),
+            environment: Arc::new(SystemEnvironment),
+        }
+    }
+}
+
+pub trait Environment: Send + Sync {
+    fn var(&self, name: &str) -> Option<String>;
+    fn home(&self) -> Option<PathBuf>;
+    fn now(&self) -> DateTime<Utc>;
+}
+
+pub trait CommandRunner: Send + Sync {
+    fn run(&self, request: &CommandRequest) -> Result<CommandOutput, AdapterError>;
+    fn spawn(&self, request: &SessionRequest) -> Result<Box<dyn ProcessSession>, AdapterError>;
+}
+
+pub trait ProcessSession: Send {
+    fn write(&mut self, bytes: &[u8]) -> Result<(), AdapterError>;
+    fn read_line(&mut self, timeout: Duration) -> Result<Option<String>, AdapterError>;
+    fn close(&mut self, grace: Duration);
+}
+
+pub trait LoopbackHttp: Send + Sync {
+    fn get(&self, request: &HttpRequest) -> Result<Vec<u8>, AdapterError>;
+}
+
+pub trait FileReader: Send + Sync {
+    fn read(&self, path: &Path, max_bytes: u64) -> Result<Vec<u8>, AdapterError>;
+    fn find(&self, root: &Path, pattern: &str, limit: usize) -> Result<Vec<PathBuf>, AdapterError>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandRequest {
+    pub executable: String,
+    pub args: Vec<String>,
+    pub stdin: Option<Vec<u8>>,
+    pub timeout: Duration,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandOutput {
+    pub exit_code: Option<i32>,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionRequest {
+    pub executable: String,
+    pub args: Vec<String>,
+    pub stdin: bool,
+    pub merge_stderr: bool,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct HttpRequest {
+    pub port: u16,
+    pub path: String,
+    pub bearer: String,
+    pub timeout: Duration,
+}
+
+pub struct SystemEnvironment;
+
+impl Environment for SystemEnvironment {
+    fn var(&self, name: &str) -> Option<String> {
+        std::env::var(name).ok()
+    }
+
+    fn home(&self) -> Option<PathBuf> {
+        user_home()
+    }
+
+    fn now(&self) -> DateTime<Utc> {
+        Utc::now()
+    }
+}
+
+pub struct SystemFiles;
+
+impl FileReader for SystemFiles {
+    fn read(&self, path: &Path, max_bytes: u64) -> Result<Vec<u8>, AdapterError> {
+        let mut bytes = Vec::new();
+        File::open(path)
+            .and_then(|file| file.take(max_bytes).read_to_end(&mut bytes))
+            .map_err(|error| AdapterError::Unavailable(error.to_string()))?;
+        Ok(bytes)
+    }
+
+    fn find(&self, root: &Path, pattern: &str, limit: usize) -> Result<Vec<PathBuf>, AdapterError> {
+        let root = root
+            .to_str()
+            .ok_or_else(|| AdapterError::InvalidRequest("ruta no UTF-8".into()))?;
+        let paths = glob::glob(&format!("{}/{pattern}", glob::Pattern::escape(root)))
+            .map_err(|error| AdapterError::InvalidRequest(error.to_string()))?;
+        Ok(paths.filter_map(Result::ok).take(limit).collect())
+    }
+}
+
+pub struct UreqLoopback;
+
+impl LoopbackHttp for UreqLoopback {
+    fn get(&self, request: &HttpRequest) -> Result<Vec<u8>, AdapterError> {
+        if !request.path.starts_with('/') {
+            return Err(AdapterError::InvalidRequest(format!(
+                "ruta HTTP local no válida: {}",
+                request.path
+            )));
+        }
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .proxy(None)
+            .timeout_global(Some(request.timeout))
+            .build()
+            .into();
+        agent
+            .get(format!("http://127.0.0.1:{}{}", request.port, request.path))
+            .header("Authorization", format!("Bearer {}", request.bearer))
+            .header("Accept", "application/json")
+            .call()
+            .and_then(|mut response| response.body_mut().read_to_vec())
+            .map_err(|error| AdapterError::Unavailable(error.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    use super::*;
+
+    #[test]
+    fn provider_contract_system_files_escape_the_root_and_bound_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("perfil [1]");
+        let session = root.join("sessions").join("w").join("s-1");
+        std::fs::create_dir_all(&session).unwrap();
+        std::fs::write(session.join("wire.jsonl"), "0123456789").unwrap();
+        let found = SystemFiles
+            .find(&root, "sessions/*/s-1/wire.jsonl", 5)
+            .unwrap();
+        assert_eq!(found, [session.join("wire.jsonl")]);
+        assert_eq!(SystemFiles.read(&found[0], 4).unwrap(), b"0123");
+        assert!(matches!(
+            SystemFiles.read(&root.join("ausente"), 4),
+            Err(AdapterError::Unavailable(_))
+        ));
+    }
+
+    #[test]
+    fn provider_contract_loopback_http_sends_bearer_to_local_path_only() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0; 1024];
+            while !request.ends_with(b"\r\n\r\n") {
+                let read = stream.read(&mut buffer).unwrap();
+                request.extend_from_slice(&buffer[..read]);
+            }
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"code\":0}\n")
+                .unwrap();
+            String::from_utf8(request).unwrap().to_lowercase()
+        });
+        let request = |path: &str| HttpRequest {
+            port,
+            path: path.into(),
+            bearer: "secreto".into(),
+            timeout: Duration::from_secs(5),
+        };
+        assert!(matches!(
+            UreqLoopback.get(&request("@ejemplo.com/")),
+            Err(AdapterError::InvalidRequest(_))
+        ));
+        assert_eq!(
+            UreqLoopback.get(&request("/api/v1/models")).unwrap(),
+            b"{\"code\":0}\n"
+        );
+        let received = server.join().unwrap();
+        assert!(
+            received.starts_with("get /api/v1/models http/1.1\r\n"),
+            "{received}"
+        );
+        assert!(
+            received.contains("\r\nauthorization: bearer secreto\r\n"),
+            "{received}"
+        );
+        assert!(
+            received.contains(&format!("\r\nhost: 127.0.0.1:{port}\r\n")),
+            "{received}"
+        );
+    }
+}
