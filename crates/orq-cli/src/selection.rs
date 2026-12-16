@@ -5,10 +5,8 @@ use orq_engine::selection_queries::{self as queries, FlowFilter, FlowMetrics, Se
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::args::{
-    Cli, CliCommand, HistoryArgs, MetricsArgs, ModelAction, ModelArgs, SelectArgs, StatsArgs,
-};
-use crate::context::{load_context, read_json_argument};
+use crate::args::{HistoryArgs, MetricsArgs, ModelAction, ModelArgs, SelectArgs, StatsArgs};
+use crate::context::read_json_argument;
 use crate::error::CliError;
 use crate::output::{print_json, print_text, table};
 
@@ -71,19 +69,7 @@ const REGISTERED_COLUMNS: [&str; 7] = [
 ];
 const PENDING_COLUMNS: [&str; 5] = ["ref", "version", "gama", "esfuerzo", "cuota"];
 
-pub fn run(cli: &Cli) -> Result<(), CliError> {
-    let context = load_context(cli)?;
-    match &cli.command {
-        CliCommand::Select(args) => select(&context, args),
-        CliCommand::Stats(args) => stats(&context, args),
-        CliCommand::History(args) => history(&context, args),
-        CliCommand::Metrics(args) => metrics(&context, args),
-        CliCommand::Model(args) => model(&context, args),
-        _ => Err(CliError::not_implemented()),
-    }
-}
-
-fn select(context: &CommandContext, args: &SelectArgs) -> Result<(), CliError> {
+pub fn select(context: &CommandContext, args: &SelectArgs) -> Result<(), CliError> {
     let Value::Object(mut task) = read_json_argument(&args.task, "--tarea")? else {
         return Err(CliError::runtime("error: --tarea debe ser un objeto JSON"));
     };
@@ -149,7 +135,7 @@ fn parse_failure(failure: &str) -> Result<FailedModel, CliError> {
     })
 }
 
-fn stats(context: &CommandContext, args: &StatsArgs) -> Result<(), CliError> {
+pub fn stats(context: &CommandContext, args: &StatsArgs) -> Result<(), CliError> {
     let rows = queries::model_statistics(
         context,
         args.provider.as_deref(),
@@ -165,7 +151,7 @@ fn stats(context: &CommandContext, args: &StatsArgs) -> Result<(), CliError> {
     ))
 }
 
-fn history(context: &CommandContext, args: &HistoryArgs) -> Result<(), CliError> {
+pub fn history(context: &CommandContext, args: &HistoryArgs) -> Result<(), CliError> {
     let recent = queries::recent_assignments(context, args.last)?;
     if args.json {
         return print_json(&recent.rows);
@@ -177,7 +163,7 @@ fn history(context: &CommandContext, args: &HistoryArgs) -> Result<(), CliError>
     print_text(&text)
 }
 
-fn metrics(context: &CommandContext, args: &MetricsArgs) -> Result<(), CliError> {
+pub fn metrics(context: &CommandContext, args: &MetricsArgs) -> Result<(), CliError> {
     let filter = FlowFilter::parse(
         args.since.as_deref(),
         args.until.as_deref(),
@@ -249,7 +235,7 @@ fn metrics_row(execution: &str, day: &str, metrics: &FlowMetrics) -> Value {
     })
 }
 
-fn model(context: &CommandContext, args: &ModelArgs) -> Result<(), CliError> {
+pub fn model(context: &CommandContext, args: &ModelArgs) -> Result<(), CliError> {
     match args.action {
         ModelAction::List => listing(
             &queries::registered_models(context)?,

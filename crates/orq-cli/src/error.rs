@@ -37,10 +37,6 @@ impl CliError {
         }
     }
 
-    pub fn not_implemented() -> Self {
-        Self::runtime("error: esta orden aún no está implementada")
-    }
-
     fn prefixed_runtime(error: impl fmt::Display) -> Self {
         Self::runtime(format!("error: {error}"))
     }
