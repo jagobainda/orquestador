@@ -127,8 +127,12 @@ fn access(path: &Path) -> impl Fn(io::Error) -> LaunchError + '_ {
     }
 }
 
+fn cancel_marker(meta: &Path) -> PathBuf {
+    meta.with_extension("cancelar")
+}
+
 pub fn cancel(meta: &Path) -> io::Result<Value> {
-    fs::write(meta.with_extension("cancelar"), "cancelar")?;
+    fs::write(cancel_marker(meta), "cancelar")?;
     Ok(json!({"solicitado": true, "meta": meta.display().to_string()}))
 }
 
@@ -304,7 +308,7 @@ impl Worker<'_> {
         deadline: Instant,
         spawned: &mut bool,
     ) -> Result<(), LaunchError> {
-        let marker = self.meta_path.with_extension("cancelar");
+        let marker = cancel_marker(self.meta_path);
         remove_marker(&marker)?;
         let at_executable = access(&command.executable);
         let mut process = spawn_files(
