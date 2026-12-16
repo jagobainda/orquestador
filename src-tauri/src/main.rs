@@ -12,11 +12,13 @@ use tauri::{
     App, AppHandle, Manager, RunEvent, Theme, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+use windows_sys::Win32::Foundation::COLORREF;
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DwmSetWindowAttribute};
+use windows_sys::core::HRESULT;
 
 const APP_NAME: &str = "Orquestador Desktop";
 const MAIN_WINDOW: &str = "main";
-const TITLE_BAR_COLOR: u32 = 0x001F_1F1F;
+const TITLE_BAR_COLOR: COLORREF = 0x001F_1F1F;
 const WEBVIEW_PROFILE_ENV: &str = "WEBVIEW2_USER_DATA_FOLDER";
 const WINDOW_ERROR: &str =
     "No se pudo abrir la ventana. Comprueba que WebView2 Runtime está instalado.";
@@ -93,14 +95,15 @@ fn open_window(app: &App, launch: Url) -> tauri::Result<()> {
 
 fn paint_title_bar(window: &WebviewWindow) -> tauri::Result<()> {
     let hwnd = window.hwnd()?;
-    unsafe {
+    let color = TITLE_BAR_COLOR;
+    let _: HRESULT = unsafe {
         DwmSetWindowAttribute(
             hwnd.0,
-            DWMWA_CAPTION_COLOR as u32,
-            ptr::from_ref(&TITLE_BAR_COLOR).cast(),
-            size_of::<u32>() as u32,
-        );
-    }
+            DWMWA_CAPTION_COLOR.cast_unsigned(),
+            ptr::from_ref(&color).cast(),
+            size_of::<COLORREF>() as u32,
+        )
+    };
     Ok(())
 }
 
