@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::Router;
 use axum::extract::{Query, Request, State};
@@ -24,6 +24,7 @@ pub struct Auth {
     host: String,
     origin: String,
     session: String,
+    session_location: HeaderValue,
     launch_token: Mutex<Option<String>>,
 }
 
@@ -35,10 +36,14 @@ struct LaunchQuery {
 impl Auth {
     pub fn new(port: u16) -> (Arc<Self>, String) {
         let launch_token = random_secret();
+        let session = random_secret();
+        let session_location =
+            HeaderValue::from_str(&format!("/#session={session}")).expect("valid location header");
         let auth = Self {
             host: format!("127.0.0.1:{port}"),
             origin: format!("http://127.0.0.1:{port}"),
-            session: random_secret(),
+            session,
+            session_location,
             launch_token: Mutex::new(Some(launch_token.clone())),
         };
         (Arc::new(auth), launch_token)
@@ -76,24 +81,31 @@ impl Auth {
     }
 
     fn exchange(&self, request: &Request) -> Response {
+        if request.method() != Method::GET {
+            return unauthenticated(request);
+        }
         let Ok(Query(query)) = Query::<LaunchQuery>::try_from_uri(request.uri()) else {
             return unauthenticated(request);
         };
-        let mut launch_token = self.launch_token.lock().expect("launch token lock");
-        let matches = launch_token
-            .as_deref()
-            .is_some_and(|expected| secrets_equal(expected, &query.token));
-        if !matches || request.method() != Method::GET {
+        let exchanged = {
+            let mut launch_token = self
+                .launch_token
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let matches = launch_token
+                .as_deref()
+                .is_some_and(|expected| secrets_equal(expected, &query.token));
+            if matches {
+                launch_token.take();
+            }
+            matches
+        };
+        if !exchanged {
             return unauthenticated(request);
         }
-        launch_token.take();
-        let location = format!("/#session={}", self.session);
         let mut response = StatusCode::SEE_OTHER.into_response();
         let headers = response.headers_mut();
-        headers.insert(
-            LOCATION,
-            HeaderValue::from_str(&location).expect("valid location header"),
-        );
+        headers.insert(LOCATION, self.session_location.clone());
         headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
         response
     }
@@ -192,4 +204,40 @@ fn secrets_equal(expected: &str, candidate: &str) -> bool {
 
 fn random_secret() -> String {
     Uuid::new_v4().simple().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    use axum::body::Body;
+
+    use super::*;
+
+    #[test]
+    fn exchange_recovers_from_a_poisoned_launch_token_mutex() {
+        let (auth, token) = Auth::new(4317);
+        let poisoned = catch_unwind(AssertUnwindSafe(|| {
+            let _guard = auth.launch_token.lock().unwrap();
+            panic!("poison");
+        }));
+        assert!(poisoned.is_err());
+
+        let request = Request::builder()
+            .method(Method::GET)
+            .uri(format!("/auth?token={token}"))
+            .body(Body::empty())
+            .unwrap();
+        let response = auth.exchange(&request);
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        assert_eq!(response.headers()[LOCATION], auth.session_location);
+        assert_eq!(response.headers()[CACHE_CONTROL], "no-store");
+
+        let replay = Request::builder()
+            .method(Method::GET)
+            .uri(format!("/auth?token={token}"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(auth.exchange(&replay).status(), StatusCode::UNAUTHORIZED);
+    }
 }

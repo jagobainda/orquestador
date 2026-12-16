@@ -166,6 +166,31 @@ async fn launch_token_is_single_use() {
     .await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_launch_exchanges_consume_the_token_once() {
+    let (app, token) = app();
+    let uri = launch(&token);
+    let mut handles = Vec::new();
+    for _ in 0..8 {
+        let app = app.clone();
+        let uri = uri.clone();
+        handles.push(tokio::spawn(async move {
+            send(&app, request(Method::GET, &uri)).await.status()
+        }));
+    }
+    let mut succeeded = 0;
+    let mut rejected = 0;
+    for handle in handles {
+        match handle.await.unwrap() {
+            StatusCode::SEE_OTHER => succeeded += 1,
+            StatusCode::UNAUTHORIZED => rejected += 1,
+            other => panic!("unexpected status {other}"),
+        }
+    }
+    assert_eq!(succeeded, 1);
+    assert_eq!(rejected, 7);
+}
+
 #[tokio::test]
 async fn invalid_launch_requests_keep_the_token_unused() {
     let (app, token) = app();
