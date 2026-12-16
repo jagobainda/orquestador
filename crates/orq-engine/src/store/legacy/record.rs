@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use orq_core::config::{Config, same_model, validate_task_taxonomy};
+use orq_core::config::{CRITICALITIES, Config, same_model, validate_task_taxonomy};
 use orq_core::python::{python_text, python_truth};
 use orq_core::secrets::contains_secret;
 use rusqlite::types::Value as SqlValue;
@@ -79,43 +79,8 @@ impl History {
         taxonomy: &BTreeMap<String, Vec<Value>>,
         criticalities: &[&str],
     ) -> Result<(), HistoryError> {
-        let subcategory = field(data, "subcategoria");
-        let categories = validate_task_taxonomy(taxonomy, field(data, "categorias"), subcategory)
-            .map_err(rejected)?;
-        if !field(data, "criticidad")
-            .as_str()
-            .is_some_and(|criticality| criticalities.contains(&criticality))
-        {
-            return Err(rejected(format!(
-                "tarea.criticidad: una de {}",
-                tuple(criticalities)
-            )));
-        }
-        let complexity = field(data, "complejidad")
-            .as_i64()
-            .filter(|complexity| (1..=5).contains(complexity))
-            .ok_or_else(|| rejected("tarea.complejidad: entero 1-5"))?;
-        let execution = sql(required(data, "ejecucion_id")?)?;
-        let id = sql(required(data, "id")?)?;
-        let role = sql(required(data, "rol")?)?;
-        let description =
-            checked_text(field(data, "descripcion"), "descripcion", DESCRIPTION_LIMIT)?;
         let tx = self.conn.transaction()?;
-        tx.execute(
-            "INSERT INTO tareas VALUES (?,?,?,?,?,?,?,?) ON CONFLICT (ejecucion_id, id) DO UPDATE SET \
-             rol=excluded.rol, categorias=excluded.categorias, subcategoria=excluded.subcategoria, \
-             complejidad=excluded.complejidad, criticidad=excluded.criticidad, descripcion=excluded.descripcion",
-            params![
-                execution,
-                id,
-                role,
-                dumps(categories, true),
-                sql(subcategory)?,
-                complexity,
-                sql(&data["criticidad"])?,
-                description,
-            ],
-        )?;
+        insert_task(&tx, data, taxonomy, criticalities)?;
         Ok(tx.commit()?)
     }
 
@@ -125,58 +90,24 @@ impl History {
         task_id: &Value,
         result: &Row,
     ) -> Result<i64, HistoryError> {
-        self.record_selection_with_reason_limit(execution_id, task_id, result, Some(REASON_LIMIT))
+        let tx = self.conn.transaction()?;
+        let id = insert_selection(&tx, execution_id, task_id, result, Some(REASON_LIMIT))?;
+        tx.commit()?;
+        Ok(id)
     }
 
-    pub(crate) fn record_selection_with_reason_limit(
+    pub fn record_task_selection(
         &mut self,
+        task: &Row,
+        taxonomy: &BTreeMap<String, Vec<Value>>,
         execution_id: &str,
-        task_id: &Value,
         result: &Row,
-        limit: Option<usize>,
+        limit_reason: bool,
     ) -> Result<i64, HistoryError> {
-        let chosen = field(result, "elegido");
-        let chosen_field = |key: &str| chosen.get(key).unwrap_or(&Value::Null);
-        let candidates: Vec<Value> = field(result, "candidatos")
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|candidate| {
-                ["ref", "clase", "media", "lcb", "n_eff", "excluido"]
-                    .into_iter()
-                    .map(|key| {
-                        let value = candidate.get(key).cloned().unwrap_or(Value::Null);
-                        (key.to_owned(), value)
-                    })
-                    .collect::<Map<_, _>>()
-                    .into()
-            })
-            .collect();
-        let reason = field(result, "motivo").as_str().unwrap_or_default();
-        let limit = limit.unwrap_or(usize::MAX);
-        let end = reason
-            .char_indices()
-            .nth(limit)
-            .map_or(reason.len(), |(index, _)| index);
-        let reason = checked_str(&reason[..end], "motivo", limit)?;
         let tx = self.conn.transaction()?;
-        tx.execute(
-            "INSERT INTO selecciones (ejecucion_id, tarea_id, fecha, proveedor, modelo, accion, exploracion, \
-             confianza, motivo, candidatos) VALUES (?,?,?,?,?,?,?,?,?,?)",
-            params![
-                execution_id,
-                sql(task_id)?,
-                now(),
-                sql(chosen_field("proveedor"))?,
-                sql(chosen_field("modelo"))?,
-                sql(field(result, "accion"))?,
-                i64::from(python_truth(field(result, "exploracion"))),
-                sql(field(result, "confianza"))?,
-                reason,
-                dumps(&Value::Array(candidates), false),
-            ],
-        )?;
-        let id = tx.last_insert_rowid();
+        insert_task(&tx, task, taxonomy, CRITICALITIES)?;
+        let limit = limit_reason.then_some(REASON_LIMIT);
+        let id = insert_selection(&tx, execution_id, field(task, "id"), result, limit)?;
         tx.commit()?;
         Ok(id)
     }
@@ -555,6 +486,100 @@ impl History {
         tx.commit()?;
         Ok(removed)
     }
+}
+
+fn insert_task(
+    tx: &rusqlite::Transaction<'_>,
+    data: &Row,
+    taxonomy: &BTreeMap<String, Vec<Value>>,
+    criticalities: &[&str],
+) -> Result<(), HistoryError> {
+    let subcategory = field(data, "subcategoria");
+    let categories = validate_task_taxonomy(taxonomy, field(data, "categorias"), subcategory)
+        .map_err(rejected)?;
+    if !field(data, "criticidad")
+        .as_str()
+        .is_some_and(|criticality| criticalities.contains(&criticality))
+    {
+        return Err(rejected(format!(
+            "tarea.criticidad: una de {}",
+            tuple(criticalities)
+        )));
+    }
+    let complexity = field(data, "complejidad")
+        .as_i64()
+        .filter(|complexity| (1..=5).contains(complexity))
+        .ok_or_else(|| rejected("tarea.complejidad: entero 1-5"))?;
+    let execution = sql(required(data, "ejecucion_id")?)?;
+    let id = sql(required(data, "id")?)?;
+    let role = sql(required(data, "rol")?)?;
+    let description = checked_text(field(data, "descripcion"), "descripcion", DESCRIPTION_LIMIT)?;
+    tx.execute(
+        "INSERT INTO tareas VALUES (?,?,?,?,?,?,?,?) ON CONFLICT (ejecucion_id, id) DO UPDATE SET \
+         rol=excluded.rol, categorias=excluded.categorias, subcategoria=excluded.subcategoria, \
+         complejidad=excluded.complejidad, criticidad=excluded.criticidad, descripcion=excluded.descripcion",
+        params![
+            execution,
+            id,
+            role,
+            dumps(categories, true),
+            sql(subcategory)?,
+            complexity,
+            sql(&data["criticidad"])?,
+            description,
+        ],
+    )?;
+    Ok(())
+}
+
+fn insert_selection(
+    tx: &rusqlite::Transaction<'_>,
+    execution_id: &str,
+    task_id: &Value,
+    result: &Row,
+    limit: Option<usize>,
+) -> Result<i64, HistoryError> {
+    let chosen = field(result, "elegido");
+    let chosen_field = |key: &str| chosen.get(key).unwrap_or(&Value::Null);
+    let candidates: Vec<Value> = field(result, "candidatos")
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|candidate| {
+            ["ref", "clase", "media", "lcb", "n_eff", "excluido"]
+                .into_iter()
+                .map(|key| {
+                    let value = candidate.get(key).cloned().unwrap_or(Value::Null);
+                    (key.to_owned(), value)
+                })
+                .collect::<Map<_, _>>()
+                .into()
+        })
+        .collect();
+    let reason = field(result, "motivo").as_str().unwrap_or_default();
+    let limit = limit.unwrap_or(usize::MAX);
+    let end = reason
+        .char_indices()
+        .nth(limit)
+        .map_or(reason.len(), |(index, _)| index);
+    let reason = checked_str(&reason[..end], "motivo", limit)?;
+    tx.execute(
+        "INSERT INTO selecciones (ejecucion_id, tarea_id, fecha, proveedor, modelo, accion, exploracion, \
+         confianza, motivo, candidatos) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        params![
+            execution_id,
+            sql(task_id)?,
+            now(),
+            sql(chosen_field("proveedor"))?,
+            sql(chosen_field("modelo"))?,
+            sql(field(result, "accion"))?,
+            i64::from(python_truth(field(result, "exploracion"))),
+            sql(field(result, "confianza"))?,
+            reason,
+            dumps(&Value::Array(candidates), false),
+        ],
+    )?;
+    Ok(tx.last_insert_rowid())
 }
 
 fn upsert_decision(

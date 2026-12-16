@@ -5,7 +5,7 @@ use std::path::Path;
 
 use chrono::Utc;
 use orq_core::config::{
-    CRITICALITIES, Config, LookupError, Policy, find_model, prohibition, validate_task_taxonomy,
+    Config, LookupError, Policy, find_model, prohibition, validate_task_taxonomy,
 };
 use orq_core::secrets::contains_secret;
 use orq_core::selection::{
@@ -340,13 +340,8 @@ fn record_selection(
 ) -> Result<i64, HistoryError> {
     let mut row = task.clone();
     row.insert("ejecucion_id".into(), execution.into());
-    history.record_task(&row, &policy.taxonomy, CRITICALITIES)?;
     let result: Row = serde_json::from_value(serde_json::to_value(result)?)?;
-    if forced {
-        history.record_selection_with_reason_limit(execution, &task["id"], &result, None)
-    } else {
-        history.record_selection(execution, &task["id"], &result)
-    }
+    history.record_task_selection(&row, &policy.taxonomy, execution, &result, !forced)
 }
 
 fn configured_model(

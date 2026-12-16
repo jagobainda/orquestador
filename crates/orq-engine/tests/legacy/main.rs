@@ -1129,3 +1129,48 @@ fn only_a_confirmed_absence_reads_as_an_empty_history() {
         Err(HistoryError::Io(_))
     ));
 }
+
+#[test]
+fn a_rejected_selection_leaves_its_task_unrecorded() {
+    let mut fixture = Fixture::new();
+    execution(&mut fixture, "E", "claude", "opus");
+    let task = data(json!({
+        "ejecucion_id": "E", "id": "T", "rol": "implementacion",
+        "categorias": ["testing"], "complejidad": 2, "criticidad": "baja"
+    }));
+    let taxonomy = fixture.policy.taxonomy.clone();
+    let secret = data(json!({"motivo": format!("clave sk-{}", "a".repeat(30))}));
+    rejected(
+        fixture
+            .history
+            .record_task_selection(&task, &taxonomy, "E", &secret, true),
+    );
+    let count = |fixture: &Fixture, table: &str| -> i64 {
+        fixture
+            .raw()
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap()
+    };
+    assert_eq!(
+        (count(&fixture, "tareas"), count(&fixture, "selecciones")),
+        (0, 0)
+    );
+
+    let reason = data(json!({"motivo": "m".repeat(700)}));
+    let selection = fixture
+        .history
+        .record_task_selection(&task, &taxonomy, "E", &reason, true)
+        .unwrap();
+    let stored: String = fixture
+        .raw()
+        .query_row(
+            "SELECT motivo FROM selecciones WHERE id=? AND tarea_id='T'",
+            [selection],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(stored, "m".repeat(600));
+    assert_eq!(count(&fixture, "tareas"), 1);
+}
