@@ -179,9 +179,52 @@ impl LoopbackHttp for UreqLoopback {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{Read, Write};
+    use std::io::{ErrorKind, Read, Write};
+    use std::net::TcpStream;
+    use std::thread::JoinHandle;
+    use std::time::Instant;
 
     use super::*;
+
+    const SERVER_WAIT: Duration = Duration::from_secs(5);
+
+    fn serve_once(listener: TcpListener, response: &[u8]) -> JoinHandle<String> {
+        listener.set_nonblocking(true).unwrap();
+        let response = response.to_vec();
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + SERVER_WAIT;
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                        assert!(Instant::now() < deadline, "sin conexión entrante");
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(error) => panic!("{error}"),
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream.set_read_timeout(Some(SERVER_WAIT)).unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0; 1024];
+            while !request.ends_with(b"\r\n\r\n") {
+                let read = stream.read(&mut buffer).unwrap();
+                assert_ne!(read, 0, "EOF antes de completar la cabecera");
+                request.extend_from_slice(&buffer[..read]);
+            }
+            stream.write_all(&response).unwrap();
+            String::from_utf8(request).unwrap().to_lowercase()
+        })
+    }
+
+    #[test]
+    fn loopback_fixture_fails_on_eof_before_the_header() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = serve_once(listener, b"");
+        TcpStream::connect(address).unwrap();
+        assert!(server.join().is_err());
+    }
 
     #[test]
     fn provider_contract_system_files_escape_the_root_and_bound_reads() {
@@ -205,19 +248,10 @@ mod tests {
     fn provider_contract_loopback_http_sends_bearer_to_local_path_only() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut request = Vec::new();
-            let mut buffer = [0; 1024];
-            while !request.ends_with(b"\r\n\r\n") {
-                let read = stream.read(&mut buffer).unwrap();
-                request.extend_from_slice(&buffer[..read]);
-            }
-            stream
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"code\":0}\n")
-                .unwrap();
-            String::from_utf8(request).unwrap().to_lowercase()
-        });
+        let server = serve_once(
+            listener,
+            b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"code\":0}\n",
+        );
         let request = |path: &str| HttpRequest {
             port,
             path: path.into(),
