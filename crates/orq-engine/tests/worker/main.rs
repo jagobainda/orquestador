@@ -468,6 +468,15 @@ fn wait_for(mut ready: impl FnMut() -> bool) {
     }
 }
 
+fn wait_for_pid(meta: &Path) {
+    wait_for(|| {
+        fs::read(meta)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Map<String, Value>>(&bytes).ok())
+            .is_some_and(|meta| meta.contains_key("pid"))
+    });
+}
+
 #[test]
 fn utf8_logs_and_exit_codes() {
     let case = Case::new();
@@ -545,7 +554,7 @@ fn file_cancellation_stops_worker_and_removes_marker() {
     let case = Case::new();
     let meta = case.meta();
     let requester = thread::spawn(move || {
-        thread::sleep(Duration::from_millis(1500));
+        wait_for_pid(&meta);
         cancel(&meta).unwrap()
     });
     let outcome = case.run("DORMIR=60");
