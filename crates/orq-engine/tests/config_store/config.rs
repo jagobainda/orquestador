@@ -109,6 +109,16 @@ fn revision_is_a_strong_etag_over_both_documents() {
 }
 
 #[test]
+fn revision_bytes_are_the_lowercase_padded_sha256_of_both_documents() {
+    let store = Store::new("{}");
+    fs::write(&store.files.policy, "[]").unwrap();
+    assert_eq!(
+        read(&store.files).unwrap().revision.etag(),
+        "\"48e495deeb74e24c056811e3b9c1b18cddd3d837eb1666706dd6efc663f898bd\""
+    );
+}
+
+#[test]
 fn missing_document_is_an_io_error() {
     let store = Store::new(DEFAULT_PROVIDERS);
     fs::remove_file(&store.files.policy).unwrap();
