@@ -194,7 +194,10 @@ impl History {
         if let Some(parent) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
             fs::create_dir_all(parent)?;
         }
-        let mut conn = Connection::open(path)?;
+        let mut conn = open_literal(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
+        )?;
         configure(&conn)?;
         let version = user_version(&conn)?;
         check_supported(version)?;
@@ -210,10 +213,7 @@ impl History {
         if !path.exists() {
             return Ok(None);
         }
-        let conn = Connection::open_with_flags(
-            path,
-            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
+        let conn = open_literal(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         conn.pragma_update(None, "query_only", "ON")?;
         match readable(conn)? {
             (0, _) => Ok(None),
@@ -286,10 +286,7 @@ impl History {
             }
         })?;
         reject_pending_journal(path, copy)?;
-        let conn = Connection::open_with_flags(
-            copy,
-            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
+        let conn = open_literal(copy, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         match readable(conn)? {
             (0, _) => Ok(None),
             (SCHEMA_VERSION, conn) => read(&Self { conn }).map(Some),
@@ -359,6 +356,13 @@ fn reject_pending_journal(path: &Path, database: &Path) -> Result<(), HistoryErr
         });
     }
     Ok(())
+}
+
+fn open_literal(path: &Path, flags: OpenFlags) -> Result<Connection, HistoryError> {
+    Ok(Connection::open_with_flags(
+        std::path::absolute(path)?,
+        flags | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?)
 }
 
 fn readable(conn: Connection) -> Result<(i64, Connection), HistoryError> {

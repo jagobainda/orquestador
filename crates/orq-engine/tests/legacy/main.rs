@@ -1086,3 +1086,14 @@ fn queries_keep_python_row_shapes() {
         ["baneado permanentemente por el usuario"]
     );
 }
+
+#[cfg(windows)]
+#[test]
+fn a_file_prefix_is_opened_as_a_literal_path_and_not_as_an_sqlite_uri() {
+    let dir = tempfile::tempdir_in(".").unwrap();
+    let name = dir.path().file_name().unwrap().to_str().unwrap();
+    let path = PathBuf::from(format!("file:x/../{name}/h.sqlite3#literal"));
+    drop(History::open(&path).unwrap());
+    assert!(dir.path().join("h.sqlite3#literal").exists());
+    assert!(!dir.path().join("h.sqlite3").exists());
+}
