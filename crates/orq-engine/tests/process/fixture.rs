@@ -1,7 +1,7 @@
 use std::env;
 use std::fs;
 use std::io::{self, BufRead, Read, Write};
-use std::os::windows::io::AsRawHandle;
+use std::os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{self, Child, Command, Stdio};
@@ -110,11 +110,9 @@ fn fake_cli() {
             process::exit(3);
         }
         "detach" => {
-            for handle in [io::stdout().as_raw_handle(), io::stderr().as_raw_handle()] {
-                assert_ne!(
-                    unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) },
-                    0
-                );
+            let (stdout, stderr) = (io::stdout(), io::stderr());
+            for handle in [stdout.as_handle(), stderr.as_handle()] {
+                stop_inheriting(handle).unwrap();
             }
             descendant(root, "leaf")
                 .stdin(Stdio::null())
@@ -135,6 +133,13 @@ fn fake_cli() {
         }
         mode => panic!("{mode}"),
     }
+}
+
+fn stop_inheriting(handle: BorrowedHandle<'_>) -> io::Result<()> {
+    if unsafe { SetHandleInformation(handle.as_raw_handle(), HANDLE_FLAG_INHERIT, 0) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 fn target() -> Option<(PathBuf, String)> {
