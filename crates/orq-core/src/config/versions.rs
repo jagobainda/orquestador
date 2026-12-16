@@ -5,7 +5,7 @@ use regex::{Regex, escape};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Model, Policy, Provider, prohibition};
+use super::{Model, Policy, ProhibitionMatcher, Provider};
 use crate::python::{python_text, python_truth};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -59,6 +59,7 @@ pub fn detect_new_versions<'a>(
         }
     }
 
+    let prohibitions = ProhibitionMatcher::new(policy);
     let mut notices = Vec::new();
     for (model, current_key) in families {
         let current_version = python_text(&model.version);
@@ -77,7 +78,7 @@ pub fn detect_new_versions<'a>(
             if let Some(key) = version_key(&version)
                 && key > current_key
                 && best.as_ref().is_none_or(|(best_key, _, _)| key > *best_key)
-                && prohibition(policy, &provider.id, id).is_none_or(str::is_empty)
+                && prohibitions.reason(&provider.id, id).is_none()
             {
                 best = Some((key, id, version));
             }

@@ -8,7 +8,7 @@ mod types;
 use chrono::{DateTime, Utc};
 use serde_json::{Number, Value};
 
-use crate::config::{Config, Model, Policy, Provider, prohibition};
+use crate::config::{Config, Policy, ProhibitionMatcher};
 use crate::provider::ProviderDescriptor;
 use crate::python::{python_number, python_string_repr, python_truth};
 
@@ -160,6 +160,7 @@ pub fn select_with_override(
     let eligibility = Eligibility {
         config,
         policy,
+        prohibitions: ProhibitionMatcher::new(policy),
         task,
         capacity,
         descriptors,
@@ -673,14 +674,6 @@ fn same_legacy_text(left: Option<&str>, right: &Value) -> bool {
         Some(text) => right.as_str() == Some(text),
         None => right.is_null(),
     }
-}
-
-fn nonempty_prohibition<'a>(
-    policy: &'a Policy,
-    provider: &Provider,
-    model: &Model,
-) -> Option<&'a str> {
-    prohibition(policy, &provider.id, &model.id).filter(|reason| !reason.is_empty())
 }
 
 fn required_truth(value: Option<&Value>, key: &'static str) -> Result<bool, SelectionError> {

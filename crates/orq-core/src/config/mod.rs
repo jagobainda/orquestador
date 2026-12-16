@@ -9,8 +9,7 @@ use std::fmt;
 use serde_json::Value;
 
 use crate::python::{python_repr, python_string_repr, python_text, python_truth};
-use prohibition::first_prohibition;
-pub use prohibition::prohibition;
+pub use prohibition::{ProhibitionMatcher, prohibition};
 pub use types::{
     Budget, ClaudeTier, Config, EscalationPolicy, ExplorationPolicy, Integration, Model, Object,
     Policy, Prohibition, Provider, SelectionPolicy,
@@ -94,6 +93,7 @@ pub fn validate_configuration(
         .into_iter()
         .flatten()
         .filter_map(|rule| Some((rule["patron"].as_str()?, rule["motivo"].as_str()?)));
+    let prohibitions = ProhibitionMatcher::from_rules(rules);
     for provider in providers["proveedores"].as_array().into_iter().flatten() {
         let provider_id = python_text(&provider["id"]);
         for model in provider["modelos"].as_array().into_iter().flatten() {
@@ -101,9 +101,7 @@ pub fn validate_configuration(
                 continue;
             }
             let model_id = python_text(&model["id"]);
-            if let Some(reason) = first_prohibition(rules.clone(), &provider_id, &model_id)
-                .filter(|reason| !reason.is_empty())
-            {
+            if let Some(reason) = prohibitions.reason(&provider_id, &model_id) {
                 errors.push(format!(
                     "proveedores[{provider_id}].modelos[{model_id}]: habilitado pero prohibido ({reason})"
                 ));

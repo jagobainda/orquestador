@@ -3,7 +3,8 @@ use std::cmp::Ordering;
 use chrono::{DateTime, Utc};
 
 use crate::config::{
-    Config, Integration, Model, Policy, Provider, TIERS, resolve_effort, same_model,
+    Config, Integration, Model, Policy, ProhibitionMatcher, Provider, TIERS, resolve_effort,
+    same_model,
 };
 use crate::provider::ProviderDescriptor;
 use crate::rounding::round_half_even;
@@ -11,7 +12,7 @@ use crate::rounding::round_half_even;
 use super::evidence::{EvidenceProfile, numeric};
 use super::{
     CandidateSummary, Capacity, Confidence, ModelState, PendingModel, QuotaAssessment, QuotaState,
-    SelectionError, Task, assess_quota, nonempty_prohibition, numeric_value,
+    SelectionError, Task, assess_quota, numeric_value,
 };
 
 const READ_ONLY_ORDER: &[&str] = &["forzada", "parcial", "no_verificada", "no"];
@@ -148,6 +149,7 @@ impl<'a> Candidate<'a> {
 pub(super) struct Eligibility<'a> {
     pub config: &'a Config,
     pub policy: &'a Policy,
+    pub prohibitions: ProhibitionMatcher<'a>,
     pub task: &'a Task,
     pub capacity: &'a Capacity,
     pub descriptors: &'a [ProviderDescriptor],
@@ -190,7 +192,7 @@ impl<'a> Eligibility<'a> {
                 return Ok(Some("mismo modelo que un autor de la tarea".into()));
             }
         }
-        if let Some(reason) = nonempty_prohibition(self.policy, provider, model) {
+        if let Some(reason) = self.prohibitions.reason(&provider.id, &model.id) {
             return Ok(Some(format!("prohibido: {reason}")));
         }
         if !provider.enabled || provider.verification_state != "verificado" {
@@ -537,6 +539,7 @@ pub fn pending_models(input: PendingModelsInput<'_>) -> Result<Vec<PendingModel>
             .get(criticality)
             .ok_or_else(|| SelectionError::MissingKey(criticality.into()))?,
     ));
+    let prohibitions = ProhibitionMatcher::new(policy);
     let mut models = Vec::new();
     for provider in &config.providers {
         if provider_filter.is_some_and(|id| !id.is_empty() && id != provider.id)
@@ -555,7 +558,7 @@ pub fn pending_models(input: PendingModelsInput<'_>) -> Result<Vec<PendingModel>
         for model in &provider.models {
             if !model.enabled
                 || tier_rank(model.tier.as_deref()) < minimum_tier
-                || nonempty_prohibition(policy, provider, model).is_some()
+                || prohibitions.reason(&provider.id, &model.id).is_some()
                 || state
                     .ban_reason(&provider.id, &model.id, &model.version)
                     .is_some()

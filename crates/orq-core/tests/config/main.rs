@@ -538,6 +538,10 @@ fn prohibition_uses_python_glob_classes_crosses_slashes_and_takes_the_first_matc
     let (_, mut policy) = config();
     policy.prohibited_models = Some(vec![
         Prohibition {
+            pattern: "P/**[Á]2z".into(),
+            reason: String::new(),
+        },
+        Prohibition {
             pattern: "P/**[!0-9][1-3]?".into(),
             reason: "first".into(),
         },
@@ -562,6 +566,7 @@ fn prohibition_uses_python_glob_classes_crosses_slashes_and_takes_the_first_matc
     assert_eq!(prohibition(&policy, "P", "nested/42z"), Some("fallback"));
     assert_eq!(prohibition(&policy, "q", "literal["), Some("literal"));
     assert_eq!(prohibition(&policy, "r", "x"), Some("negated empty range"));
+    assert_eq!(prohibition(&policy, "p", "Nested/Á2Z"), None);
 }
 
 #[test]

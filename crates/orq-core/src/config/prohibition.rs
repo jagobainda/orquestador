@@ -1,34 +1,68 @@
+use std::cell::OnceCell;
+
 use regex::{Regex, escape};
 
 use super::Policy;
 
 pub fn prohibition<'a>(policy: &'a Policy, provider: &str, model: &str) -> Option<&'a str> {
-    first_prohibition(
-        policy
-            .prohibited_models
-            .iter()
-            .flatten()
-            .map(|rule| (rule.pattern.as_str(), rule.reason.as_str())),
-        provider,
-        model,
-    )
+    ProhibitionMatcher::new(policy).reason(provider, model)
 }
 
-pub(super) fn first_prohibition<'a>(
-    rules: impl IntoIterator<Item = (&'a str, &'a str)>,
-    provider: &str,
-    model: &str,
-) -> Option<&'a str> {
-    let reference = format!("{provider}/{model}").to_lowercase();
-    rules.into_iter().find_map(|(pattern, reason)| {
-        let pattern = pattern.to_lowercase();
-        let matched = if pattern.contains(['*', '?', '[']) {
-            compile_pattern(&pattern).is_some_and(|pattern| pattern.is_match(&reference))
-        } else {
-            pattern == reference
-        };
-        matched.then_some(reason)
-    })
+pub struct ProhibitionMatcher<'a> {
+    rules: Vec<(Pattern, &'a str)>,
+}
+
+impl<'a> ProhibitionMatcher<'a> {
+    pub fn new(policy: &'a Policy) -> Self {
+        Self::from_rules(
+            policy
+                .prohibited_models
+                .iter()
+                .flatten()
+                .map(|rule| (rule.pattern.as_str(), rule.reason.as_str())),
+        )
+    }
+
+    pub(super) fn from_rules(rules: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
+        let rules = rules
+            .into_iter()
+            .map(|(pattern, reason)| {
+                let pattern = pattern.to_lowercase();
+                let pattern = if pattern.contains(['*', '?', '[']) {
+                    Pattern::Wildcard(pattern, OnceCell::new())
+                } else {
+                    Pattern::Literal(pattern)
+                };
+                (pattern, reason)
+            })
+            .collect();
+        Self { rules }
+    }
+
+    pub fn reason(&self, provider: &str, model: &str) -> Option<&'a str> {
+        let reference = format!("{provider}/{model}").to_lowercase();
+        self.rules
+            .iter()
+            .find_map(|(pattern, reason)| pattern.matches(&reference).then_some(*reason))
+            .filter(|reason| !reason.is_empty())
+    }
+}
+
+enum Pattern {
+    Literal(String),
+    Wildcard(String, OnceCell<Option<Regex>>),
+}
+
+impl Pattern {
+    fn matches(&self, reference: &str) -> bool {
+        match self {
+            Self::Literal(pattern) => pattern == reference,
+            Self::Wildcard(pattern, regex) => regex
+                .get_or_init(|| compile_pattern(pattern))
+                .as_ref()
+                .is_some_and(|regex| regex.is_match(reference)),
+        }
+    }
 }
 
 fn compile_pattern(pattern: &str) -> Option<Regex> {
@@ -68,14 +102,14 @@ fn add_class(target: &mut String, mut members: &[char], negated: bool) -> Option
         match members {
             [start, '-', end, rest @ ..] => {
                 if start <= end {
-                    contents.push_str(&escape(&start.to_string()));
+                    contents.push_str(&escape(start.encode_utf8(&mut [0; 4])));
                     contents.push('-');
-                    contents.push_str(&escape(&end.to_string()));
+                    contents.push_str(&escape(end.encode_utf8(&mut [0; 4])));
                 }
                 members = rest;
             }
             [literal, rest @ ..] => {
-                contents.push_str(&escape(&literal.to_string()));
+                contents.push_str(&escape(literal.encode_utf8(&mut [0; 4])));
                 members = rest;
             }
             [] => unreachable!(),
