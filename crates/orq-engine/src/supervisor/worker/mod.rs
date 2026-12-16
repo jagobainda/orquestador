@@ -1,4 +1,6 @@
+mod assignment;
 mod legacy;
+mod outcome;
 mod progress;
 mod resources;
 mod tail;
@@ -6,7 +8,6 @@ mod tail;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::ExitStatus;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -15,34 +16,26 @@ use chrono::{DateTime, Utc};
 use orq_core::config::Integration;
 use orq_core::python::python_text_mode;
 use orq_core::rounding::round_half_even;
-use rusqlite::types::Value as SqlValue;
 use serde_json::{Map, Value, json};
 
+pub use assignment::{Assignment, close_unstarted};
 pub use progress::{ProgressSink, one_line};
 
+use self::assignment::Tracked;
 use self::legacy::{iso, now, path_text, read_briefs, suffixed, write_meta};
+use self::outcome::{classify, exit_code, exit_state};
 use self::progress::Progress;
-use super::process::{CommandSpec, StopReason, resolve_executable, spawn_files, validate_argv};
+use super::process::{CommandSpec, FileProcess, resolve_executable, spawn_files, validate_argv};
 use crate::providers::{
     AdapterError, LaunchRequest, LaunchSpec, ObservedRun, ProviderAdapter, ProviderIo, QUOTA_CAUSE,
     SessionMetadata, WorkerExit, WorkerOutcome, error_text, quota_reset,
 };
 use crate::store::config::ConfigStoreError;
-use crate::store::legacy::{History, HistoryError, normalized_tokens};
+use crate::store::legacy::HistoryError;
 use crate::store::paths::DataRoot;
-use crate::store::portable;
 
 const REPORT_ORIGIN: &str = "último mensaje del trabajador";
-const INFRASTRUCTURE_CAUSE: &str = "infraestructura";
 const ERROR_DETAIL_CHARS: usize = 300;
-const CLOSE_KEYS: [&str; 5] = [
-    "estado",
-    "causa_fallo",
-    "codigo_salida",
-    "duracion_s",
-    "fin",
-];
-const MERGED_METRICS: [&str; 2] = ["aviso", "reset_cuota"];
 
 pub struct WorkerLaunch<'a> {
     pub adapter: &'a dyn ProviderAdapter,
@@ -55,41 +48,6 @@ pub struct WorkerLaunch<'a> {
     pub assignment: Option<Assignment<'a>>,
     pub data_root: &'a DataRoot,
     pub progress: Option<ProgressSink<'a>>,
-}
-
-#[derive(Clone, Copy)]
-pub struct Assignment<'a> {
-    pub id: i64,
-    pub history: &'a Path,
-    pub causes: &'a [&'a str],
-}
-
-impl Assignment<'_> {
-    fn with_history<T>(
-        &self,
-        root: &DataRoot,
-        work: impl FnOnce(&mut History) -> Result<T, HistoryError>,
-    ) -> Result<T, LaunchError> {
-        let _lock = (self.history == root.history())
-            .then(|| portable::lock_shared(root).map_err(access(&root.data_lock())))
-            .transpose()?;
-        Ok(work(&mut History::open(self.history)?)?)
-    }
-}
-
-pub fn close_unstarted(assignment: &Assignment<'_>, root: &DataRoot) -> Result<(), LaunchError> {
-    let id = Value::from(assignment.id);
-    let closure = Map::from_iter([
-        ("estado".into(), json!(WorkerExit::Fallido)),
-        ("causa_fallo".into(), INFRASTRUCTURE_CAUSE.into()),
-        ("duracion_s".into(), 0.0.into()),
-        ("codigo_salida".into(), Value::Null),
-    ]);
-    assignment.with_history(root, |history| {
-        history
-            .close_if_launched(&id, &closure, assignment.causes)
-            .map(drop)
-    })
 }
 
 #[derive(Debug)]
@@ -138,15 +96,22 @@ pub fn cancel(meta: &Path) -> io::Result<Value> {
 
 pub fn launch(launch: WorkerLaunch<'_>) -> Result<LaunchOutcome, LaunchError> {
     let (assignment, data_root) = (launch.assignment, launch.data_root);
-    let mut spawned = false;
-    start(launch, &mut spawned).inspect_err(|_| {
-        if let Some(assignment) = assignment.filter(|_| !spawned) {
-            let _ = close_unstarted(&assignment, data_root);
+    let unstarted = |error| {
+        if let Some(assignment) = &assignment {
+            let _ = close_unstarted(assignment, data_root);
         }
+        error
+    };
+    let mut worker = prepare(launch).map_err(unstarted)?;
+    let process = worker.spawn().map_err(unstarted)?;
+    worker.supervise(process)?;
+    Ok(LaunchOutcome {
+        meta: worker.meta,
+        history_warning: worker.assignment.warning,
     })
 }
 
-fn start(launch: WorkerLaunch<'_>, spawned: &mut bool) -> Result<LaunchOutcome, LaunchError> {
+fn prepare(launch: WorkerLaunch<'_>) -> Result<Worker<'_>, LaunchError> {
     let WorkerLaunch {
         adapter,
         integration,
@@ -159,15 +124,7 @@ fn start(launch: WorkerLaunch<'_>, spawned: &mut bool) -> Result<LaunchOutcome, 
         data_root,
         progress,
     } = launch;
-    let mut identity = None;
-    if let Some(assignment) = &assignment {
-        let found = assignment.with_history(data_root, |history| {
-            history.assignment_identity(assignment.id)
-        })?;
-        identity = Some(found.ok_or_else(|| {
-            LaunchError::Rejected(format!("asignación {} inexistente", assignment.id))
-        })?);
-    }
+    let assignment = Tracked::open(assignment, data_root)?;
     let by_file = adapter
         .descriptor()
         .integrations
@@ -233,27 +190,24 @@ fn start(launch: WorkerLaunch<'_>, spawned: &mut bool) -> Result<LaunchOutcome, 
         .map(|(key, value)| (key.into(), value.into()))
         .collect();
 
-    let mut worker = Worker {
+    Ok(Worker {
         adapter,
         io,
         integration: &integration.adaptador,
-        request: &request,
-        meta_path: &meta_path,
-        data_root,
-        assignment: assignment.as_ref().zip(identity),
         provider,
         progress,
-        history_warning: None,
+        request,
+        meta_path,
+        command,
+        input,
+        assignment,
+        started,
+        deadline,
         started_at,
         report_before,
         stdout,
         stderr,
         meta,
-    };
-    worker.supervise(&command, input, started, deadline, spawned)?;
-    Ok(LaunchOutcome {
-        meta: worker.meta,
-        history_warning: worker.history_warning,
     })
 }
 
@@ -261,13 +215,15 @@ struct Worker<'a> {
     adapter: &'a dyn ProviderAdapter,
     io: &'a ProviderIo,
     integration: &'a str,
-    request: &'a LaunchRequest,
-    meta_path: &'a Path,
-    data_root: &'a DataRoot,
-    assignment: Option<(&'a Assignment<'a>, Vec<SqlValue>)>,
     provider: &'a str,
     progress: Option<ProgressSink<'a>>,
-    history_warning: Option<String>,
+    request: LaunchRequest,
+    meta_path: PathBuf,
+    command: CommandSpec,
+    input: Vec<u8>,
+    assignment: Tracked<'a>,
+    started: Instant,
+    deadline: Instant,
     started_at: DateTime<Utc>,
     report_before: Option<SystemTime>,
     stdout: PathBuf,
@@ -276,52 +232,23 @@ struct Worker<'a> {
 }
 
 impl Worker<'_> {
-    fn record(
-        &mut self,
-        write: impl FnOnce(&mut History, &Assignment<'_>) -> Result<(), HistoryError>,
-    ) -> Result<bool, LaunchError> {
-        let Some((assignment, identity)) = &self.assignment else {
-            return Ok(false);
-        };
-        let current = assignment.with_history(self.data_root, |history| {
-            if history.assignment_identity(assignment.id)?.as_ref() != Some(identity) {
-                return Ok(false);
-            }
-            write(history, assignment).map(|()| true)
-        })?;
-        if !current {
-            self.history_warning = Some(format!(
-                "aviso: el histórico {} cambió durante el trabajo; no se registra la asignación {}",
-                assignment.history.display(),
-                assignment.id
-            ));
-            self.assignment = None;
-        }
-        Ok(current)
-    }
-
-    fn supervise(
-        &mut self,
-        command: &CommandSpec,
-        input: Vec<u8>,
-        started: Instant,
-        deadline: Instant,
-        spawned: &mut bool,
-    ) -> Result<(), LaunchError> {
-        let marker = cancel_marker(self.meta_path);
-        remove_marker(&marker)?;
-        let at_executable = access(&command.executable);
-        let mut process = spawn_files(
-            command,
+    fn spawn(&self) -> Result<FileProcess, LaunchError> {
+        remove_marker(&cancel_marker(&self.meta_path))?;
+        spawn_files(
+            &self.command,
             File::create(&self.stdout).map_err(access(&self.stdout))?,
             File::create(&self.stderr).map_err(access(&self.stderr))?,
         )
-        .map_err(&at_executable)?;
-        *spawned = true;
+        .map_err(access(&self.command.executable))
+    }
+
+    fn supervise(&mut self, mut process: FileProcess) -> Result<(), LaunchError> {
+        let marker = cancel_marker(&self.meta_path);
         let pid = process.pid();
         self.meta.insert("pid".into(), pid.into());
-        if !command.env_set.is_empty() {
-            let env: Map<String, Value> = command
+        if !self.command.env_set.is_empty() {
+            let env: Map<String, Value> = self
+                .command
                 .env_set
                 .iter()
                 .map(|(key, value)| {
@@ -333,17 +260,18 @@ impl Worker<'_> {
                 .collect();
             self.meta.insert("entorno".into(), env.into());
         }
-        write_meta(self.meta_path, &self.meta)?;
-        self.record(|history, assignment| {
-            history.update_assignment_pid(assignment.id, pid.into())
-        })?;
-        process.write_stdin(input).map_err(&at_executable)?;
+        write_meta(&self.meta_path, &self.meta)?;
+        self.assignment.record_pid(pid)?;
+        process
+            .write_stdin(std::mem::take(&mut self.input))
+            .map_err(access(&self.command.executable))?;
+        let (started, deadline) = (self.started, self.deadline);
         let exit = thread::scope(|scope| {
             let (stop, stopped) = mpsc::channel::<()>();
             let follower = self.progress.map(|sink| {
                 let run = self.observed_run(None);
                 let (adapter, io, provider, request) =
-                    (self.adapter, self.io, self.provider, self.request);
+                    (self.adapter, self.io, self.provider, &self.request);
                 scope.spawn(move || {
                     Progress::new(adapter, io, &run, provider, request, started, sink)
                         .follow(&stopped);
@@ -356,16 +284,11 @@ impl Worker<'_> {
             }
             exit
         })
-        .map_err(&at_executable)?;
+        .map_err(access(&self.command.executable))?;
         let elapsed = started.elapsed();
         let finished = now();
         let exit_code = exit.status.and_then(exit_code);
-        let state = match exit.reason {
-            StopReason::TimedOut => WorkerExit::Timeout,
-            StopReason::Cancelled => WorkerExit::Cancelado,
-            StopReason::Exited if exit_code == Some(0) => WorkerExit::Terminado,
-            StopReason::Exited => WorkerExit::Fallido,
-        };
+        let state = exit_state(exit.reason, exit_code);
         self.meta.insert("fin".into(), iso(finished).into());
         self.meta.insert(
             "duracion_s".into(),
@@ -377,7 +300,7 @@ impl Worker<'_> {
             self.meta
                 .insert("salida_existe".into(), report.exists().into());
         }
-        let concluded = write_meta(self.meta_path, &self.meta)
+        let concluded = write_meta(&self.meta_path, &self.meta)
             .and_then(|()| self.conclude(state, exit_code, finished));
         concluded.and(remove_marker(&marker))
     }
@@ -388,8 +311,8 @@ impl Worker<'_> {
         exit_code: Option<i64>,
         finished: DateTime<Utc>,
     ) -> Result<(), LaunchError> {
-        let mut outcome = WorkerOutcome { state, cause: None };
-        let run = self.observed_run(Some(outcome.clone()));
+        let observed = WorkerOutcome { state, cause: None };
+        let run = self.observed_run(Some(observed.clone()));
         let metadata = self
             .adapter
             .metadata(&run, self.io)
@@ -410,35 +333,10 @@ impl Worker<'_> {
             .ok()
             .flatten()
             .filter(|text| !text.is_empty());
-        if !matches!(state, WorkerExit::Timeout | WorkerExit::Cancelado)
-            && let Some(classified) =
-                self.adapter
-                    .classify_result(&outcome, metadata.as_ref(), report.as_deref())
-        {
-            outcome = classified;
-        }
-        if matches!(outcome.state, WorkerExit::Timeout | WorkerExit::Cancelado)
-            && outcome.cause.is_none()
-        {
-            outcome.cause = Some(INFRASTRUCTURE_CAUSE.into());
-        }
-        if outcome.state == WorkerExit::Fallido
-            && outcome.cause.is_none()
-            && is_external_termination(exit_code)
-        {
-            outcome.cause = Some(INFRASTRUCTURE_CAUSE.into());
-        }
-        let mut warning = None;
-        if outcome.state == WorkerExit::Fallido
-            && outcome.cause.as_deref() == Some(QUOTA_CAUSE)
-            && self.delivered()
-        {
-            outcome = WorkerOutcome {
-                state: WorkerExit::Terminado,
-                cause: None,
-            };
-            warning = Some(QUOTA_CAUSE);
-        }
+        let verdict = self
+            .adapter
+            .classify_result(&observed, metadata.as_ref(), report.as_deref());
+        let (outcome, warning) = classify(state, exit_code, verdict, self.delivered());
         self.meta.insert("estado".into(), json!(outcome.state));
         if let Some(cause) = &outcome.cause {
             self.meta
@@ -463,8 +361,8 @@ impl Worker<'_> {
             self.meta.insert("reset_cuota".into(), iso(reset).into());
         }
         let written = self.write_report(report.as_deref());
-        self.close()?;
-        write_meta(self.meta_path, &self.meta)?;
+        self.assignment.close(&mut self.meta)?;
+        write_meta(&self.meta_path, &self.meta)?;
         written
     }
 
@@ -487,38 +385,6 @@ impl Worker<'_> {
             self.meta.insert("salida_existe".into(), true.into());
             self.meta
                 .insert("salida_origen".into(), REPORT_ORIGIN.into());
-        }
-        Ok(())
-    }
-
-    fn close(&mut self) -> Result<(), LaunchError> {
-        let Some(id) = self
-            .assignment
-            .as_ref()
-            .map(|(assignment, _)| assignment.id)
-        else {
-            return Ok(());
-        };
-        let outcome = CLOSE_KEYS.into_iter().map(|key| {
-            let value = self.meta.get(key).cloned().unwrap_or(Value::Null);
-            (key.to_owned(), value)
-        });
-        let merged = MERGED_METRICS.into_iter().filter_map(|key| {
-            self.meta
-                .get(key)
-                .map(|value| (key.to_owned(), value.clone()))
-        });
-        let tokens = self
-            .meta
-            .get("metadatos")
-            .and_then(|metadata| metadata.get("tokens"))
-            .and_then(|tokens| normalized_tokens(tokens).ok())
-            .map(|tokens| ("tokens".to_owned(), tokens));
-        let closure = outcome.chain(merged).chain(tokens).collect();
-        if self.record(|history, assignment| {
-            history.close_assignment(&id.into(), &closure, assignment.causes)
-        })? {
-            self.meta.insert("asignacion_id".into(), id.into());
         }
         Ok(())
     }
@@ -551,23 +417,4 @@ fn rejected(path: &Path) -> impl Fn(io::Error) -> LaunchError + '_ {
         }
         _ => access(path)(error),
     }
-}
-
-fn is_external_termination(exit_code: Option<i64>) -> bool {
-    matches!(exit_code, Some(code) if code < 0 || code == 0xFFFF_FFFF || code == 0xC000_013A)
-}
-
-#[cfg(windows)]
-fn exit_code(status: ExitStatus) -> Option<i64> {
-    status.code().map(|code| code.cast_unsigned().into())
-}
-
-#[cfg(unix)]
-fn exit_code(status: ExitStatus) -> Option<i64> {
-    use std::os::unix::process::ExitStatusExt;
-
-    status
-        .code()
-        .or_else(|| status.signal().map(|signal| -signal))
-        .map(Into::into)
 }
