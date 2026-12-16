@@ -513,6 +513,51 @@ fn an_interrupted_replacement_is_recovered_before_the_next_command() {
     assert_eq!(sandbox.root_marker().as_deref(), Some("primero"));
 }
 
+#[test]
+fn an_interrupted_replacement_with_missing_config_recovers_and_empty_root_creates_no_lock() {
+    let empty = Sandbox::new();
+    let mut validate_empty = empty.command();
+    validate_empty.arg("validar");
+    let stderr = fail(validate_empty, 1);
+    assert!(
+        stderr.starts_with("error: no hay configuración en "),
+        "{stderr}"
+    );
+    assert!(!empty.root().join("data.lock").exists());
+
+    let sandbox = Sandbox::new();
+    seed(&sandbox.legacy(), "primero");
+    succeed(sandbox.migrate());
+    fs::remove_file(sandbox.legacy()).unwrap();
+    seed(&sandbox.legacy(), "segundo");
+    let mut command = sandbox.migrate();
+    command.arg("--sobrescribir");
+    let result = succeed(command);
+    let notice = result["avisos"][0].as_str().unwrap();
+    let backup = PathBuf::from(notice.strip_prefix(BACKUP_NOTICE).unwrap());
+    let intent = sandbox.root().join("backups").join("replace.json");
+    let generation = backup.file_name().unwrap().to_str().unwrap();
+    fs::write(&intent, json!({"generation": generation}).to_string()).unwrap();
+    fs::remove_file(sandbox.root().join("proveedores.json")).unwrap();
+    fs::remove_file(sandbox.root().join("politica.json")).unwrap();
+
+    let mut command = sandbox.command();
+    command.arg("validar");
+    let validated = succeed(command);
+
+    assert_eq!(validated["ok"], true);
+    assert!(!intent.exists());
+    assert_eq!(
+        sandbox.installed()["proveedores.json"],
+        DEFAULT_PROVIDERS.as_bytes()
+    );
+    assert_eq!(
+        sandbox.installed()["politica.json"],
+        DEFAULT_POLICY.as_bytes()
+    );
+    assert_eq!(sandbox.root_marker().as_deref(), Some("primero"));
+}
+
 fn verbatim_upper(path: &Path) -> PathBuf {
     PathBuf::from(format!(r"\\?\{}", path.display()).to_uppercase())
 }

@@ -11,19 +11,24 @@ use serde_json::Value;
 use crate::args::Cli;
 use crate::error::CliError;
 
+const REPLACE_INTENT: &str = "replace.json";
+
 pub fn load_context(cli: &Cli) -> Result<CommandContext, CliError> {
     let root = DataRoot::resolve(&PathEnv::current())?;
-    let missing_default = [
-        (cli.config.is_none(), root.providers()),
-        (cli.policy.is_none(), root.policy()),
-    ]
-    .into_iter()
-    .any(|(default, path)| default && !path.exists());
+    let pending_recovery = root
+        .backups()
+        .join(REPLACE_INTENT)
+        .try_exists()
+        .unwrap_or(true);
+    let missing_default = !pending_recovery
+        && [
+            (cli.config.is_none(), root.providers()),
+            (cli.policy.is_none(), root.policy()),
+        ]
+        .into_iter()
+        .any(|(default, path)| default && !path.exists());
     if missing_default {
-        return Err(CliError::runtime(format!(
-            "error: no hay configuración en {}; impórtala con 'orq migrar --desde <carpeta de la skill>' o abre la aplicación",
-            root.path().display()
-        )));
+        return Err(missing_default_error(&root));
     }
     let overrides = Overrides {
         config: cli.config.as_deref(),
@@ -43,8 +48,22 @@ pub fn load_context(cli: &Cli) -> Result<CommandContext, CliError> {
             })
             .into()
         }
+        ConfigStoreError::Io { path, source }
+            if source.kind() == io::ErrorKind::NotFound
+                && ((cli.config.is_none() && path == root.providers())
+                    || (cli.policy.is_none() && path == root.policy())) =>
+        {
+            missing_default_error(&root)
+        }
         error => error.into(),
     })
+}
+
+fn missing_default_error(root: &DataRoot) -> CliError {
+    CliError::runtime(format!(
+        "error: no hay configuración en {}; impórtala con 'orq migrar --desde <carpeta de la skill>' o abre la aplicación",
+        root.path().display()
+    ))
 }
 
 pub fn read_stdin(flag: &str) -> Result<String, CliError> {
