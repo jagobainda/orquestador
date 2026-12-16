@@ -166,3 +166,46 @@ fn concurrent_first_opens_create_a_single_schema() {
     assert_eq!(version(&path), SCHEMA_VERSION);
     assert_eq!(schema(&path), fresh_schema(dir.path()));
 }
+
+#[test]
+fn an_uncopyable_legacy_history_keeps_its_io_cause() {
+    use std::error::Error;
+    use std::io;
+
+    use orq_engine::providers::REGISTRY;
+    use orq_engine::store::config::{DEFAULT_POLICY, DEFAULT_PROVIDERS};
+    use orq_engine::store::migrate::{MigrateError, Sources, import_legacy};
+    use orq_engine::store::paths::{DataRoot, PathEnv};
+
+    let dir = TempDir::new().unwrap();
+    let skill = dir.path().join("skill");
+    fs::create_dir(&skill).unwrap();
+    fs::write(skill.join("proveedores.json"), DEFAULT_PROVIDERS).unwrap();
+    fs::write(skill.join("politica.json"), DEFAULT_POLICY).unwrap();
+    let history = dir.path().join("ausente.sqlite3");
+    let sources = Sources {
+        skill,
+        clones: Vec::new(),
+        history: history.clone(),
+    };
+    let root = DataRoot::resolve(&PathEnv {
+        data_dir: Some(dir.path().join("datos").into()),
+        ..PathEnv::default()
+    })
+    .unwrap();
+    let lock = root.lock_exclusive().unwrap();
+    let error = import_legacy(&lock, &root, &sources, false, &REGISTRY.validation()).unwrap_err();
+    assert!(matches!(error, MigrateError::Snapshot { .. }), "{error:?}");
+    let cause = error
+        .source()
+        .and_then(|source| source.downcast_ref::<io::Error>())
+        .unwrap();
+    assert_eq!(cause.kind(), io::ErrorKind::NotFound);
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "no se puede copiar con seguridad el histórico {}: {cause}",
+            history.display()
+        )
+    );
+}

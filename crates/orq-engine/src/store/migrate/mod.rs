@@ -1,6 +1,7 @@
 mod history;
 
 use std::collections::BTreeSet;
+use std::error::Error;
 use std::fs;
 use std::io;
 use std::iter;
@@ -67,8 +68,11 @@ pub enum MigrateError {
     Existing(PathBuf),
     #[error("no se encuentra el histórico de origen; indícalo con --historico")]
     NoHistorySource,
-    #[error("no se puede copiar con seguridad el histórico {}: {reason}", path.display())]
-    Snapshot { path: PathBuf, reason: String },
+    #[error("no se puede copiar con seguridad el histórico {}: {source}", path.display())]
+    Snapshot {
+        path: PathBuf,
+        source: Box<dyn Error + Send + Sync>,
+    },
     #[error("no se pudo leer {}: {source}", path.display())]
     Read { path: PathBuf, source: io::Error },
     #[error(transparent)]
