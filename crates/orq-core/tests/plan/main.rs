@@ -5,7 +5,7 @@ fn task(id: &str, phase: &str, state: &str, files: &[&str]) -> Value {
     json!({ "id": id, "fase": phase, "estado": state, "archivos": files })
 }
 
-fn check(tasks: Vec<Value>) -> PlanValidation {
+fn check(tasks: &[Value]) -> PlanValidation {
     let text = json!({"tareas": tasks}).to_string();
     validate_plan(&Plan::from_text(&text).unwrap())
 }
@@ -22,7 +22,7 @@ fn test_plan_valido() {
         "pendiente",
         &["src/Header.tsx", "src/Footer.tsx"],
     );
-    let result = check(vec![exploration, first, second, integration]);
+    let result = check(&[exploration, first, second, integration]);
     assert_eq!(
         serde_json::to_string(&result).unwrap(),
         r#"{"errores":[],"avisos":[]}"#
@@ -31,7 +31,7 @@ fn test_plan_valido() {
 
 #[test]
 fn test_propiedad_exclusiva_y_directorios_solapados() {
-    let result = check(vec![
+    let result = check(&[
         task("P1", "pistas", "en_curso", &["src/"]),
         task("P2", "pistas", "en_curso", &[r"SRC\theme.ts"]),
     ]);
@@ -43,12 +43,7 @@ fn test_propiedad_exclusiva_y_directorios_solapados() {
 
 #[test]
 fn test_comodines_prohibidos() {
-    let result = check(vec![task(
-        "P1",
-        "pistas",
-        "en_curso",
-        &["src/**", "test?.rs"],
-    )]);
+    let result = check(&[task("P1", "pistas", "en_curso", &["src/**", "test?.rs"])]);
     assert_eq!(
         result.errors,
         [
@@ -65,12 +60,12 @@ fn test_integracion_serial() {
         task("I1", "integracion", "en_curso", &["b.ts"]),
     ];
     assert_eq!(
-        check(tasks.clone()).errors,
+        check(&tasks).errors,
         ["I1: integración iniciada con escritores sin terminar: ['P1']"]
     );
     tasks.push(task("I2", "integracion", "en_curso", &["c.ts"]));
     assert_eq!(
-        check(tasks).errors,
+        check(&tasks).errors,
         [
             "más de un integrador activo: la integración es serial",
             "I1: integración iniciada con escritores sin terminar: ['P1']",
@@ -82,7 +77,7 @@ fn test_integracion_serial() {
 #[test]
 fn test_revision_independiente_de_solo_lectura() {
     let author = json!({"id": "P1", "fase": "pistas", "estado": "terminado", "archivos": ["a.ts"], "modelo": "codex/gpt-6.1-sol", "sesion": "s1"});
-    let check_review = |review| check(vec![author.clone(), review]);
+    let check_review = |review| check(&[author.clone(), review]);
     let writable_review = json!({"id": "R1", "fase": "revision", "estado": "en_curso", "solo_lectura": false, "archivos": ["a.ts"]});
     assert_eq!(
         check_review(writable_review).errors,
@@ -114,14 +109,14 @@ fn test_relevo_solo_tras_confirmar_fin() {
         json!({"id": "P1b", "fase": "pistas", "estado": "lanzado", "archivos": ["src/Header.tsx"], "reasignada_desde": "P1"}),
     ];
     assert_eq!(
-        check(tasks.clone()).errors,
+        check(&tasks).errors,
         [
             "P1b: relevo de P1 antes de confirmar que el escritor anterior terminó",
             "P1 y P1b escriben a la vez sobre 'src/Header.tsx' / 'src/Header.tsx'"
         ]
     );
     tasks[0]["estado"] = json!("fallido");
-    assert!(check(tasks).errors.is_empty());
+    assert!(check(&tasks).errors.is_empty());
 }
 
 #[test]
@@ -133,7 +128,7 @@ fn missing_task_id_has_the_legacy_cli_diagnostic() {
 
 #[test]
 fn plan_paths_preserve_posix_roots_and_parent_segments() {
-    let result = check(vec![
+    let result = check(&[
         task(
             "P1",
             "pistas",
@@ -151,7 +146,7 @@ fn plan_paths_preserve_posix_roots_and_parent_segments() {
         result.errors,
         ["P1 y P2 escriben a la vez sobre './src/.//theme/' / 'SRC/theme/x'"]
     );
-    let result = check(vec![
+    let result = check(&[
         task("P1", "pistas", "en_curso", &["."]),
         task("P2", "pistas", "en_curso", &["/abs/x", "relative/x"]),
     ]);
@@ -163,7 +158,7 @@ fn plan_paths_preserve_posix_roots_and_parent_segments() {
 
 #[test]
 fn pending_handoff_unknown_track_state_and_absent_review_model_follow_legacy() {
-    let result = check(vec![
+    let result = check(&[
         json!({"id": "P1", "fase": "pistas"}),
         json!({"id": "P2", "fase": "pistas", "estado": "pendiente", "reasignada_desde": "missing"}),
         task("I1", "integracion", "lanzado", &[]),
@@ -185,7 +180,7 @@ fn plan_defaults_falsy_task_lists_and_treats_read_only_as_a_truth_value() {
         let plan = Plan::from_text(&format!(r#"{{"tareas":{tasks}}}"#)).unwrap();
         assert_eq!(validate_plan(&plan), PlanValidation::default());
     }
-    let result = check(vec![
+    let result = check(&[
         json!({"id": "E1", "fase": "exploracion", "solo_lectura": null}),
         json!({"id": "R1", "fase": "revision", "solo_lectura": 1}),
     ]);

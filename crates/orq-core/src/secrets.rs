@@ -35,82 +35,82 @@ pub fn bounded_text(text: &str, limit: usize) -> String {
 mod tests {
     use super::{bounded_text, contains_secret, redact_secrets};
 
-    fn case(text: String, secret: bool, redacted: &str) {
-        assert_eq!(contains_secret(&text), secret, "{text}");
-        assert_eq!(redact_secrets(&text), redacted, "{text}");
+    fn case(text: &str, secret: bool, redacted: &str) {
+        assert_eq!(contains_secret(text), secret, "{text}");
+        assert_eq!(redact_secrets(text), redacted, "{text}");
     }
 
     #[test]
     fn matches_python_pattern_boundaries() {
         let a = |n| "a".repeat(n);
         let upper = |n| "A".repeat(n);
-        case(format!("sk-{}", a(15)), false, &format!("sk-{}", a(15)));
-        case(format!("sk-{}", a(16)), true, "[redactado]");
+        case(&format!("sk-{}", a(15)), false, &format!("sk-{}", a(15)));
+        case(&format!("sk-{}", a(16)), true, "[redactado]");
         case(
-            "clave sk-ABCDEFGHIJKLMNOP_-x fin".into(),
+            "clave sk-ABCDEFGHIJKLMNOP_-x fin",
             true,
             "clave [redactado] fin",
         );
         case(
-            format!("ghp_{}", upper(19)),
+            &format!("ghp_{}", upper(19)),
             false,
             &format!("ghp_{}", upper(19)),
         );
-        case(format!("ghp_{}", upper(20)), true, "[redactado]");
+        case(&format!("ghp_{}", upper(20)), true, "[redactado]");
         case(
-            format!("github_pat_{}", a(19)),
+            &format!("github_pat_{}", a(19)),
             false,
             &format!("github_pat_{}", a(19)),
         );
         case(
-            format!("github_pat_{}", "ñ".repeat(20)),
+            &format!("github_pat_{}", "ñ".repeat(20)),
             true,
             "[redactado]",
         );
         case(
-            format!("AKIA{}", upper(15)),
+            &format!("AKIA{}", upper(15)),
             false,
             &format!("AKIA{}", upper(15)),
         );
-        case("AKIAABCDEFGHIJ123456".into(), true, "[redactado]");
+        case("AKIAABCDEFGHIJ123456", true, "[redactado]");
         case(
-            format!("akia{}", upper(16)),
+            &format!("akia{}", upper(16)),
             false,
             &format!("akia{}", upper(16)),
         );
-        case(format!("xoxb-{}", a(9)), false, &format!("xoxb-{}", a(9)));
-        case("xoxp-a-b_ca-b_c".into(), true, "[redactado]");
-        case(format!("xoxa-{}", a(10)), false, &format!("xoxa-{}", a(10)));
+        case(&format!("xoxb-{}", a(9)), false, &format!("xoxb-{}", a(9)));
+        case("xoxp-a-b_ca-b_c", true, "[redactado]");
         case(
-            "-----BEGIN RSA PRIVATE KEY-----".into(),
-            true,
-            "[redactado]",
+            &format!("xoxa-{}", a(10)),
+            false,
+            &format!("xoxa-{}", a(10)),
         );
-        case("-----BEGIN PRIVATE KEY-----".into(), true, "[redactado]");
+        case("-----BEGIN RSA PRIVATE KEY-----", true, "[redactado]");
+        case("-----BEGIN PRIVATE KEY-----", true, "[redactado]");
         case(
-            "-----BEGIN PUBLIC KEY-----".into(),
+            "-----BEGIN PUBLIC KEY-----",
             false,
             "-----BEGIN PUBLIC KEY-----",
         );
         case(
-            format!("eyJ{}.{}", a(20), "b".repeat(20)),
+            &format!("eyJ{}.{}", a(20), "b".repeat(20)),
             true,
             "[redactado]",
         );
         let short_header = format!("eyJ{}.{}", a(19), "b".repeat(20));
-        case(short_header.clone(), false, &short_header);
+        case(&short_header, false, &short_header);
         let short_payload = format!("eyJ{}.{}", a(20), "b".repeat(19));
-        case(short_payload.clone(), false, &short_payload);
-        case("texto normal".into(), false, "texto normal");
-        case(String::new(), false, "");
+        case(&short_payload, false, &short_payload);
+        case("texto normal", false, "texto normal");
+        case("", false, "");
     }
 
     #[test]
     fn recognizes_google_api_keys() {
         let key = format!("AIza{}-_9", "a".repeat(32));
-        case(format!("clave {key} fin"), true, "clave [redactado] fin");
+        case(&format!("clave {key} fin"), true, "clave [redactado] fin");
         for text in [&key[..key.len() - 1], &key.replacen("AIza", "aiza", 1)] {
-            case(text.into(), false, text);
+            case(text, false, text);
         }
     }
 

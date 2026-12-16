@@ -237,11 +237,14 @@ pub fn build_evidence<'a>(rows: &'a [HistoricalAssignment], policy: &Policy) -> 
         });
         groups[*position].push(row);
     }
-    evidence.samples = groups.into_iter().filter_map(sample_group).collect();
+    evidence.samples = groups
+        .into_iter()
+        .filter_map(|attempts| sample_group(&attempts))
+        .collect();
     evidence
 }
 
-fn sample_group(attempts: Vec<&HistoricalAssignment>) -> Option<Sample<'_>> {
+fn sample_group<'a>(attempts: &[&'a HistoricalAssignment]) -> Option<Sample<'a>> {
     let evaluated = attempts
         .iter()
         .rev()
