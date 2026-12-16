@@ -20,6 +20,7 @@ use std::os::fd::OwnedFd as OwnedPipe;
 use std::os::windows::io::OwnedHandle as OwnedPipe;
 
 pub const CAPTURE_LIMIT: u64 = 4 * 1024 * 1024;
+pub const LINE_LIMIT: usize = 16 << 20;
 
 static RUNTIME: LazyLock<io::Result<Runtime>> = LazyLock::new(|| {
     Builder::new_multi_thread()
@@ -184,18 +185,41 @@ async fn write_all(stdin: &mut ChildStdin, bytes: &[u8]) -> io::Result<()> {
 }
 
 async fn forward_lines(output: ChildStdout, lines: mpsc::UnboundedSender<String>) {
-    let mut segments = BufReader::new(output).split(b'\n');
-    while let Ok(Some(mut line)) = segments.next_segment().await {
-        if line.last() == Some(&b'\r') {
-            line.pop();
-        }
-        if lines
-            .send(String::from_utf8_lossy(&line).into_owned())
-            .is_err()
-        {
+    let mut reader = BufReader::new(output);
+    let mut line = Vec::new();
+    let mut overlong = false;
+    while let Ok(buffer) = reader.fill_buf().await {
+        if buffer.is_empty() {
+            if !overlong && !line.is_empty() {
+                send_line(&lines, &line);
+            }
             return;
         }
+        let newline = buffer.iter().position(|&byte| byte == b'\n');
+        let piece = &buffer[..newline.unwrap_or(buffer.len())];
+        overlong |= line.len() + piece.len() > LINE_LIMIT;
+        if overlong {
+            line.clear();
+        } else {
+            line.extend_from_slice(piece);
+        }
+        let consumed = piece.len() + usize::from(newline.is_some());
+        reader.consume(consumed);
+        if newline.is_some() {
+            if !overlong && !send_line(&lines, &line) {
+                return;
+            }
+            line.clear();
+            overlong = false;
+        }
     }
+}
+
+fn send_line(lines: &mpsc::UnboundedSender<String>, line: &[u8]) -> bool {
+    let line = line.strip_suffix(b"\r").unwrap_or(line);
+    lines
+        .send(String::from_utf8_lossy(line).into_owned())
+        .is_ok()
 }
 
 fn adapter_error(error: io::Error) -> AdapterError {

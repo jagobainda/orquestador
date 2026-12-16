@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use orq_engine::providers::{
     AdapterError, CommandRequest, CommandRunner, ProcessSession, SessionRequest,
 };
-use orq_engine::supervisor::process::{CAPTURE_LIMIT, SystemCommands, pid_is_alive};
+use orq_engine::supervisor::process::{CAPTURE_LIMIT, LINE_LIMIT, SystemCommands, pid_is_alive};
 
 use super::{STARTUP_TIMEOUT, assert_gone, fixture, wait_pid};
 
@@ -150,6 +150,28 @@ fn session_reads_rpc_lines_across_timeouts_until_eof() {
         }
         rpc.close(STARTUP_TIMEOUT);
     }
+}
+
+#[test]
+fn session_skips_lines_over_the_limit_and_keeps_reading() {
+    let data = tempfile::tempdir().unwrap();
+    let mut output = session(data.path(), "long_lines", false, false);
+    lines_before(output.as_mut(), "antes");
+    let mut next = || output.read_line(STARTUP_TIMEOUT).unwrap();
+    let longest = next().unwrap();
+    assert!(
+        longest.len() == LINE_LIMIT && longest.bytes().all(|byte| byte == b'x'),
+        "{}",
+        longest.len()
+    );
+    let after = next();
+    assert!(
+        after.as_deref() == Some("despues"),
+        "{:?}",
+        after.map(|line| line.len())
+    );
+    assert_eq!(next(), None);
+    output.close(STARTUP_TIMEOUT);
 }
 
 #[test]

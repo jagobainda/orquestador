@@ -8,7 +8,9 @@ use std::process::{self, Child, Command, Stdio};
 use std::thread;
 use std::time::Duration;
 
-use orq_engine::supervisor::process::{CommandSpec, StopReason, pid_is_alive, resolve_executable};
+use orq_engine::supervisor::process::{
+    CommandSpec, LINE_LIMIT, StopReason, pid_is_alive, resolve_executable,
+};
 use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
@@ -126,6 +128,7 @@ fn fake_cli() {
         "nested" => nested(root),
         "capture" => capture(),
         "rpc" => rpc(),
+        "long_lines" => long_lines(),
         "close" => {
             io::copy(&mut io::stdin(), &mut io::sink()).unwrap();
             fs::write(root.join("stdin.eof"), "1").unwrap();
@@ -200,6 +203,18 @@ fn rpc() {
     stdout.flush().unwrap();
     assert_eq!(input.next().unwrap().unwrap(), "segunda");
     stdout.write_all(b"\xb1\r\n\nfinal\xff").unwrap();
+    stdout.flush().unwrap();
+    process::exit(0);
+}
+
+fn long_lines() {
+    let mut stdout = io::stdout().lock();
+    stdout.write_all(b"antes\n").unwrap();
+    for length in [LINE_LIMIT, LINE_LIMIT + 1] {
+        stdout.write_all(&vec![b'x'; length]).unwrap();
+        stdout.write_all(b"\n").unwrap();
+    }
+    stdout.write_all(b"despues").unwrap();
     stdout.flush().unwrap();
     process::exit(0);
 }

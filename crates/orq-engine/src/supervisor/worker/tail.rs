@@ -3,8 +3,8 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 
 use crate::providers::{RecordPayload, TranscriptRecord};
+use crate::supervisor::process::LINE_LIMIT;
 
-const LINE_LIMIT: usize = 16 << 20;
 const BATCH_LIMIT: u64 = 4 << 20;
 
 pub(super) struct Tail {
