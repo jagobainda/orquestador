@@ -157,15 +157,25 @@ impl LoopbackHttp for UreqLoopback {
         }
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .proxy(None)
+            .max_redirects(0)
             .timeout_global(Some(request.timeout))
             .build()
             .into();
-        agent
+        let mut response = agent
             .get(format!("http://127.0.0.1:{}{}", request.port, request.path))
             .header("Authorization", format!("Bearer {}", request.bearer))
             .header("Accept", "application/json")
             .call()
-            .and_then(|mut response| response.body_mut().read_to_vec())
+            .map_err(|error| AdapterError::Unavailable(error.to_string()))?;
+        if response.status().is_redirection() {
+            return Err(AdapterError::Unavailable(format!(
+                "redirección HTTP no permitida: {}",
+                response.status()
+            )));
+        }
+        response
+            .body_mut()
+            .read_to_vec()
             .map_err(|error| AdapterError::Unavailable(error.to_string()))
     }
 
@@ -224,6 +234,33 @@ mod tests {
         let server = serve_once(listener, b"");
         TcpStream::connect(address).unwrap();
         assert!(server.join().is_err());
+    }
+
+    #[test]
+    fn provider_contract_loopback_http_refuses_redirects() {
+        let first = TcpListener::bind("127.0.0.1:0").unwrap();
+        let second = TcpListener::bind("127.0.0.1:0").unwrap();
+        second.set_nonblocking(true).unwrap();
+        let port = first.local_addr().unwrap().port();
+        let redirect = format!(
+            "HTTP/1.1 302 Found\r\nLocation: http://{}/api/v1/models\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            second.local_addr().unwrap()
+        );
+        let server = serve_once(first, redirect.as_bytes());
+        let result = UreqLoopback.get(&HttpRequest {
+            port,
+            path: "/api/v1/usages".into(),
+            bearer: "secreto".into(),
+            timeout: SERVER_WAIT,
+        });
+        assert_eq!(
+            result,
+            Err(AdapterError::Unavailable(
+                "redirección HTTP no permitida: 302 Found".into()
+            ))
+        );
+        assert!(server.join().unwrap().starts_with("get /api/v1/usages "));
+        assert_eq!(second.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
     }
 
     #[test]
