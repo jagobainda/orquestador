@@ -66,14 +66,17 @@ pub(crate) struct AppState {
 }
 
 pub async fn bind(options: ServerOptions) -> Result<BoundServer, StartError> {
-    let root = match options.data_root {
-        Some(root) => root,
-        None => DataRoot::resolve(&PathEnv::current()).map_err(StartError::data)?,
-    };
-    let prepared = root.clone();
-    let server_lock = tokio::task::spawn_blocking(move || prepare(&prepared))
-        .await
-        .map_err(StartError::data)??;
+    let data_root = options.data_root;
+    let (root, server_lock) = tokio::task::spawn_blocking(move || {
+        let root = match data_root {
+            Some(root) => root,
+            None => DataRoot::resolve(&PathEnv::current()).map_err(StartError::data)?,
+        };
+        let server_lock = prepare(&root)?;
+        Ok::<_, StartError>((root, server_lock))
+    })
+    .await
+    .map_err(StartError::data)??;
     let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, options.port)).await {
         Err(error) if error.kind() == ErrorKind::AddrInUse && options.fall_back_to_free_port => {
             TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await
