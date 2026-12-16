@@ -4,6 +4,8 @@ use crate::providers::{QUOTA_CAUSE, WorkerExit, WorkerOutcome};
 use crate::supervisor::process::StopReason;
 
 pub(super) const INFRASTRUCTURE_CAUSE: &str = "infraestructura";
+const WINDOWS_MINUS_ONE: i64 = 0xFFFF_FFFF;
+const STATUS_CONTROL_C_EXIT: i64 = 0xC000_013A;
 
 pub(super) fn exit_state(reason: StopReason, exit_code: Option<i64>) -> WorkerExit {
     match reason {
@@ -51,7 +53,10 @@ pub(super) fn classify(
 }
 
 fn is_external_termination(exit_code: Option<i64>) -> bool {
-    matches!(exit_code, Some(code) if code < 0 || code == 0xFFFF_FFFF || code == 0xC000_013A)
+    matches!(
+        exit_code,
+        Some(i64::MIN..0 | WINDOWS_MINUS_ONE | STATUS_CONTROL_C_EXIT)
+    )
 }
 
 #[cfg(windows)]
@@ -132,7 +137,7 @@ mod tests {
 
     #[test]
     fn only_an_external_termination_makes_a_failure_infrastructure() {
-        for code in [-9, 0xFFFF_FFFF, 0xC000_013A] {
+        for code in [-9, WINDOWS_MINUS_ONE, STATUS_CONTROL_C_EXIT] {
             assert_eq!(
                 classify(WorkerExit::Fallido, Some(code), None, false),
                 (failed(INFRASTRUCTURE_CAUSE), None),
@@ -142,7 +147,7 @@ mod tests {
         assert_eq!(
             classify(
                 WorkerExit::Fallido,
-                Some(0xC000_013A),
+                Some(STATUS_CONTROL_C_EXIT),
                 Some(failed("permisos")),
                 false
             ),

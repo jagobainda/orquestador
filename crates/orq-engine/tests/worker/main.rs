@@ -516,6 +516,22 @@ fn utf8_logs_and_exit_codes() {
 }
 
 #[test]
+fn only_a_terminado_state_counts_as_completed() {
+    let outcome = |meta: Value| LaunchOutcome {
+        meta: data(meta),
+        history_warning: None,
+    };
+    assert!(outcome(json!({"estado": "terminado"})).completed());
+    for meta in [
+        json!({"estado": "fallido"}),
+        json!({"estado": 0}),
+        json!({}),
+    ] {
+        assert!(!outcome(meta).completed());
+    }
+}
+
+#[test]
 fn timeout_kills_own_tree_without_reclassifying() {
     let case = Case::new();
     let integration = integration("prueba-cli");

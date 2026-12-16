@@ -16,6 +16,7 @@ use chrono::{DateTime, Utc};
 use orq_core::config::Integration;
 use orq_core::python::python_text_mode;
 use orq_core::rounding::round_half_even;
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 pub use assignment::{Assignment, close_unstarted};
@@ -58,7 +59,10 @@ pub struct LaunchOutcome {
 
 impl LaunchOutcome {
     pub fn completed(&self) -> bool {
-        self.meta["estado"] == "terminado"
+        self.meta
+            .get("estado")
+            .and_then(|state| WorkerExit::deserialize(state).ok())
+            == Some(WorkerExit::Terminado)
     }
 }
 
