@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use orq_engine::supervisor::process::pid_is_alive;
 use serde_json::{Value, json};
+use support::{ChildGuard, text};
 use tempfile::TempDir;
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -209,10 +210,6 @@ fn fake_worker() -> &'static Path {
     })
 }
 
-fn text(bytes: &[u8]) -> String {
-    String::from_utf8(bytes.to_vec()).unwrap()
-}
-
 fn wait_for(mut ready: impl FnMut() -> bool) {
     let until = Instant::now() + WAIT;
     while !ready() {
@@ -224,7 +221,8 @@ fn wait_for(mut ready: impl FnMut() -> bool) {
 fn assert_tree_is_gone(flow: &Flow, meta: &Value) {
     let grandchild = flow.grandchild().unwrap();
     wait_for(|| !pid_is_alive(grandchild));
-    assert!(!pid_is_alive(meta["pid"].as_u64().unwrap() as u32));
+    let pid = u32::try_from(meta["pid"].as_u64().unwrap()).unwrap();
+    assert!(!pid_is_alive(pid));
 }
 
 #[test]
@@ -444,17 +442,18 @@ fn test_timeout_mata_el_arbol_propio() {
 fn test_cancelacion_por_archivo() {
     let flow = Flow::new();
     let assignment = flow.assignment();
-    let worker = flow
-        .launch_command("HIJO\nDORMIR=60", &["--asignacion", &assignment])
-        .spawn()
-        .unwrap();
+    let worker = ChildGuard::new(
+        flow.launch_command("HIJO\nDORMIR=60", &["--asignacion", &assignment])
+            .spawn()
+            .unwrap(),
+    );
     wait_for(|| flow.grandchild().is_some());
     let meta_path = flow.text_path("meta.json");
     assert_eq!(
         flow.json(&["cancelar", "--meta", &meta_path]),
         json!({"solicitado": true, "meta": meta_path})
     );
-    let output = worker.wait_with_output().unwrap();
+    let output = worker.into_inner().wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
     let meta: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(meta["estado"], "cancelado");

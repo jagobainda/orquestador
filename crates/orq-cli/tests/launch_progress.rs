@@ -2,12 +2,15 @@ mod support;
 
 use std::env;
 use std::fs;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::OnceLock;
+use std::sync::{OnceLock, mpsc};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use support::{ChildGuard, text};
 use tempfile::TempDir;
 
 const FAKE_SOURCE: &str = r#"
@@ -29,8 +32,12 @@ fn main() {
     if let Ok(stderr) = fs::read(dir.join(format!("{name}.stderr"))) {
         io::stderr().write_all(&stderr).unwrap();
     }
-    if let Ok(seconds) = fs::read_to_string(dir.join(format!("{name}.dormir"))) {
-        std::thread::sleep(std::time::Duration::from_secs(seconds.trim().parse().unwrap()));
+    if let Ok(wait_path) = fs::read_to_string(dir.join(format!("{name}.esperar"))) {
+        let sentinel = PathBuf::from(wait_path.trim());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !sentinel.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
     }
     let transcript = fs::read(dir.join(format!("{name}.jsonl"))).unwrap();
     io::stdout().write_all(&transcript).unwrap();
@@ -256,10 +263,6 @@ fn fake() -> &'static Path {
     FAKE.get_or_init(|| {
         support::compile_fake_source("orq-launch-progress-fake", "fake", FAKE_SOURCE)
     })
-}
-
-fn text(bytes: &[u8]) -> String {
-    String::from_utf8(bytes.to_vec()).unwrap()
 }
 
 fn meta(output: &Output) -> Value {
@@ -796,10 +799,11 @@ fn codex_launch_persists_tokens_in_meta_and_history() {
 fn progreso_emits_heartbeat_lines_while_silent_worker_runs() {
     let orq = Orq::new();
     let codex = &PROVIDERS[0];
-    orq.fake(codex, "dormir", "3");
+    let sentinel = orq.path("continuar");
+    orq.fake(codex, "esperar", &sentinel.display().to_string());
     orq.fake(codex, "jsonl", "");
     let path = |name: &str| orq.path(name).display().to_string();
-    let run = |extra: &[&str]| {
+    let spawn = |extra: &[&str]| {
         let mut command = orq.command();
         command
             .env("ORQ_LATIDO_S", "1")
@@ -816,20 +820,44 @@ fn progreso_emits_heartbeat_lines_while_silent_worker_runs() {
                 "--brief=-".into(),
             ])
             .args(extra);
-        let mut child = command.spawn().unwrap();
-        child.stdin.take().unwrap().write_all(b"Pista").unwrap();
-        child.wait_with_output().unwrap()
+        let mut child = ChildGuard::new(command.spawn().unwrap());
+        child
+            .as_mut()
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"Pista")
+            .unwrap();
+        child
     };
 
-    let with_progress = run(&["--progreso"]);
+    let mut child = spawn(&["--progreso"]);
+    let stderr = BufReader::new(child.as_mut().stderr.take().unwrap());
+    let (sender, receiver) = mpsc::channel();
+    let reader = thread::spawn(move || {
+        for line in stderr.lines() {
+            if sender.send(line.unwrap()).is_err() {
+                break;
+            }
+        }
+    });
+    let mut lines = Vec::new();
+    while lines.len() < 2 {
+        let line = receiver
+            .recv_timeout(Duration::from_secs(15))
+            .expect("heartbeat line before timeout");
+        lines.push(line);
+    }
+    fs::write(&sentinel, "ok").unwrap();
+    lines.extend(receiver);
+    reader.join().unwrap();
+
+    let with_progress = child.into_inner().wait_with_output().unwrap();
     assert_eq!(with_progress.status.code(), Some(0));
     let meta_with = meta(&with_progress);
-    assert!(!orq_engine::supervisor::process::pid_is_alive(
-        meta_with["pid"].as_u64().unwrap() as u32
-    ));
-    let stderr = text(&with_progress.stderr);
-    let lines: Vec<&str> = stderr.lines().collect();
-    assert!(lines.len() >= 2, "{stderr}");
+    let pid = u32::try_from(meta_with["pid"].as_u64().unwrap()).unwrap();
+    assert!(!orq_engine::supervisor::process::pid_is_alive(pid));
+    assert!(lines.len() >= 2, "{lines:?}");
     for line in &lines {
         let seconds = line
             .strip_prefix("latido: ")
@@ -841,7 +869,20 @@ fn progreso_emits_heartbeat_lines_while_silent_worker_runs() {
         }
     }
 
-    let without_progress = run(&[]);
+    fs::remove_file(&sentinel).unwrap();
+    let brief_marker = orq
+        .path("falso")
+        .join(format!("{}.brief", codex.executable));
+    let _ = fs::remove_file(&brief_marker);
+    let child = spawn(&[]);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !brief_marker.exists() {
+        assert!(Instant::now() < deadline, "worker did not start");
+        thread::sleep(Duration::from_millis(50));
+    }
+    thread::sleep(Duration::from_millis(1500));
+    fs::write(&sentinel, "ok").unwrap();
+    let without_progress = child.into_inner().wait_with_output().unwrap();
     assert_eq!(without_progress.status.code(), Some(0));
     assert_eq!(text(&without_progress.stderr), "");
 }

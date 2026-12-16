@@ -23,17 +23,35 @@ const DEFAULT_PORT: u16 = 4317;
 const LOCKED: &str =
     "Otra instancia de Orquestador Desktop ya usa esta carpeta de datos. Usa la instancia abierta.";
 
-struct Launched {
-    child: Child,
-    port: u16,
-    path: String,
+struct ChildGuard(Option<Child>);
+
+impl ChildGuard {
+    fn new(child: Child) -> Self {
+        Self(Some(child))
+    }
+
+    fn as_mut(&mut self) -> &mut Child {
+        self.0.as_mut().expect("child guard still owns child")
+    }
+
+    fn into_inner(mut self) -> Child {
+        self.0.take().expect("child guard still owns child")
+    }
 }
 
-impl Drop for Launched {
+impl Drop for ChildGuard {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
+}
+
+struct Launched {
+    _child: ChildGuard,
+    port: u16,
+    path: String,
 }
 
 fn server(data: &Path) -> Command {
@@ -48,8 +66,8 @@ fn server(data: &Path) -> Command {
 }
 
 fn launch(mut command: Command) -> Launched {
-    let mut child = command.spawn().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut child = ChildGuard::new(command.spawn().unwrap());
+    let mut stdout = BufReader::new(child.as_mut().stdout.take().unwrap());
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
         let mut line = String::new();
@@ -57,7 +75,6 @@ fn launch(mut command: Command) -> Launched {
         let _ = sender.send(line);
     });
     let Ok(line) = receiver.recv_timeout(WAIT) else {
-        let _ = child.kill();
         panic!("the server did not print its launch line");
     };
     let address = line
@@ -69,7 +86,7 @@ fn launch(mut command: Command) -> Launched {
     assert_eq!(token.len(), 32);
     assert!(token.bytes().all(|byte| byte.is_ascii_hexdigit()));
     Launched {
-        child,
+        _child: child,
         port: port.parse().unwrap(),
         path: format!("/{path}"),
     }
@@ -89,17 +106,15 @@ fn exchange(port: u16, path: &str) -> String {
 }
 
 fn refused(command: &mut Command, code: i32) -> Output {
-    let mut child = command.spawn().unwrap();
+    let mut child = ChildGuard::new(command.spawn().unwrap());
     let deadline = Instant::now() + WAIT;
-    while child.try_wait().unwrap().is_none() {
+    while child.as_mut().try_wait().unwrap().is_none() {
         if Instant::now() > deadline {
-            let _ = child.kill();
-            let _ = child.wait();
             panic!("the server kept running instead of refusing to start");
         }
         thread::sleep(Duration::from_millis(20));
     }
-    let output = child.wait_with_output().unwrap();
+    let output = child.into_inner().wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(code));
     assert!(output.stdout.is_empty());
     assert!(!output.stderr.is_empty());

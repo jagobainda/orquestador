@@ -671,7 +671,6 @@ fn check_reports_catalog_differences_in_order() {
             "no_disponible"
         );
     }
-    println!("comprobar {}", antigravity["avisos_catalogo"]);
 
     let no_flag = orq.json(&["comprobar"]);
     assert!(no_flag["antigravity"].get("avisos_catalogo").is_none());
@@ -726,10 +725,6 @@ fn quota_reports_missing_antigravity_meter_only_for_current_automatic_reading() 
         json!([
             "antigravity: el presupuesto antigravity-argon no coincide con ningún medidor de esta lectura (limit_id gemini-4-argon): restante desconocido; el grupo puede no existir en el plan de la cuenta o el modelo puede haber cambiado de id"
         ])
-    );
-    println!(
-        "cuota {}",
-        json!({"presupuestos": {"antigravity-argon": argon}, "avisos": missing["avisos"]})
     );
     for path in [orq.path("capacidad.json"), orq.root().join("capacity.json")] {
         let saved: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
