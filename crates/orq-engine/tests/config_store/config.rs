@@ -372,3 +372,50 @@ fn disabled_automatic_quota_never_calls_the_provider_runner() {
         if message == "codex está deshabilitado en proveedores.json: no se consulta su cuota")
     );
 }
+
+#[test]
+fn explicit_files_of_the_active_root_take_the_data_lock() {
+    use std::fs::File;
+
+    use orq_engine::commands::context::CommandContext;
+
+    let store = Store::new(DEFAULT_PROVIDERS);
+    let probe = || File::open(store.root.data_lock()).unwrap();
+    let aliased = |name: &str| store.root.path().join(".").join(name);
+    let (providers, policy, history) = (
+        aliased("proveedores.json"),
+        aliased("politica.json"),
+        aliased("historico.sqlite3"),
+    );
+    let rooted = Overrides {
+        config: Some(&providers),
+        policy: Some(&policy),
+        db: Some(&history),
+    };
+    let context = CommandContext::load(&store.root, rooted, &REGISTRY).unwrap();
+    assert!(probe().try_lock().is_err());
+    drop(context);
+    assert!(probe().try_lock().is_ok());
+
+    let external = store.dir.path().join("externo");
+    fs::create_dir(&external).unwrap();
+    for (source, name) in [
+        (&store.files.providers, "proveedores.json"),
+        (&store.files.policy, "politica.json"),
+    ] {
+        fs::copy(source, external.join(name)).unwrap();
+    }
+    let (providers, policy, history) = (
+        external.join("proveedores.json"),
+        external.join("politica.json"),
+        external.join("historico.sqlite3"),
+    );
+    let independent = Overrides {
+        config: Some(&providers),
+        policy: Some(&policy),
+        db: Some(&history),
+    };
+    let context = CommandContext::load(&store.root, independent, &REGISTRY).unwrap();
+    assert!(probe().try_lock().is_ok());
+    drop(context);
+}

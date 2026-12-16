@@ -27,8 +27,10 @@ impl CommandContext {
         overrides: Overrides<'_>,
         registry: &Registry<'static>,
     ) -> Result<Self, ConfigStoreError> {
-        let uses_root =
-            overrides.config.is_none() || overrides.policy.is_none() || overrides.db.is_none();
+        let files = root.files(&overrides);
+        let uses_root = [&files.providers, &files.policy, &files.history]
+            .into_iter()
+            .any(|path| root.holds(path));
         let lock = uses_root
             .then(|| portable::lock_shared(root))
             .transpose()
@@ -36,7 +38,6 @@ impl CommandContext {
                 path: root.data_lock(),
                 source,
             })?;
-        let files = root.files(&overrides);
         let document = read(&files)?;
         let (config, policy) = load(
             &document.providers,

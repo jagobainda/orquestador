@@ -171,6 +171,13 @@ impl DataRoot {
         }
     }
 
+    pub fn holds(&self, path: &Path) -> bool {
+        let path = comparable(path);
+        [self.providers(), self.policy(), self.history()]
+            .iter()
+            .any(|file| comparable(file) == path)
+    }
+
     pub fn lock_shared(&self) -> io::Result<SharedLock> {
         let file = self.open_lock()?;
         file.lock_shared()?;
