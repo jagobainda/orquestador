@@ -54,7 +54,11 @@ async fn main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             },
-            Err(_) => None,
+            Err(std::env::VarError::NotPresent) => None,
+            Err(std::env::VarError::NotUnicode(_)) => {
+                eprintln!("{PORT_ENV} no es un puerto válido.");
+                return ExitCode::from(2);
+            }
         },
     };
     let server = match bind(ServerOptions {

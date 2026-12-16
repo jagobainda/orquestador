@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
@@ -105,6 +106,21 @@ fn refused(command: &mut Command, code: i32) -> Output {
     output
 }
 
+#[cfg(windows)]
+fn non_utf8_os_string() -> OsString {
+    use std::os::windows::ffi::OsStringExt;
+
+    OsString::from_wide(&[0xD800])
+}
+
+#[cfg(unix)]
+fn non_utf8_os_string() -> OsString {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    OsStr::from_bytes(&[0xFF]).to_os_string()
+}
+
 #[test]
 fn binary_prints_one_launch_line_and_serves_the_bound_port() {
     let dir = tempfile::tempdir().unwrap();
@@ -182,6 +198,7 @@ fn binary_rejects_an_invalid_port_with_code_two() {
     for value in ["no-es-un-puerto", "70000", "-1"] {
         refused(server(&data).env(PORT_ENV, value), 2);
     }
+    refused(server(&data).env(PORT_ENV, non_utf8_os_string()), 2);
     assert!(!data.exists());
 }
 
