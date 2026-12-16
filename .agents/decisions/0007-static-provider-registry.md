@@ -12,4 +12,4 @@ Use one object-safe provider trait, one compile-time registry list with one decl
 
 ## Consequences
 
-Adding modules reuses the existing wire and config envelopes. Unknown historical IDs remain visible. Unknown configured launch integrations fail strict validation.
+Adding modules reuses the existing wire and config envelopes. Unknown historical IDs remain visible. Unknown configured launch integrations fail strict validation. The supervisor resolves npm shims only from the entries the registered adapters declare.

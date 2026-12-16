@@ -124,6 +124,10 @@ pub trait ProviderAdapter: Send + Sync {
         record: &TranscriptRecord,
         context: &mut TranscriptContext,
     ) -> Result<Vec<ObservedEvent>, AdapterError>;
+
+    fn npm_shim(&self) -> Option<NpmShim> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -478,6 +482,12 @@ impl ProviderResource {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NpmShim {
+    Native(&'static str),
+    Node(&'static str),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StdinKind {
     Brief,
     StreamJson,
@@ -644,6 +654,29 @@ mod tests {
             assert!(REGISTRY.find(id).is_some(), "{id}");
         }
         assert!(REGISTRY.find("desconocido").is_none());
+    }
+
+    #[test]
+    fn provider_contract_npm_shims_are_declared_by_their_adapters() {
+        let shims: Vec<_> = REGISTRY
+            .adapters()
+            .iter()
+            .filter_map(|adapter| Some((adapter.descriptor().id, adapter.npm_shim()?)))
+            .collect();
+        assert_eq!(
+            shims,
+            [
+                (
+                    "claude",
+                    NpmShim::Native(r"@anthropic-ai\claude-code\bin\claude.exe")
+                ),
+                ("codex", NpmShim::Node(r"@openai\codex\bin\codex.js")),
+                (
+                    "kimi",
+                    NpmShim::Node(r"@moonshot-ai\kimi-code\dist\main.mjs")
+                ),
+            ]
+        );
     }
 
     #[test]

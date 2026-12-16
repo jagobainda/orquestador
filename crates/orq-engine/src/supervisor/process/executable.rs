@@ -2,6 +2,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::CommandSpec;
+#[cfg(windows)]
+use crate::providers::{NpmShim, REGISTRY};
 
 pub fn resolve_executable(name: impl AsRef<Path>) -> io::Result<PathBuf> {
     find_executable(name.as_ref(), is_supported)
@@ -85,16 +87,12 @@ fn is_batch(path: &Path) -> bool {
 
 #[cfg(windows)]
 fn npm_target(shim: PathBuf) -> io::Result<(PathBuf, Option<PathBuf>)> {
-    if has_stem(&shim, "claude") {
-        return npm_entry(&shim, r"@anthropic-ai\claude-code\bin\claude.exe")
-            .map(|program| (program, None));
-    }
-    let entry = if has_stem(&shim, "codex") {
-        r"@openai\codex\bin\codex.js"
-    } else if has_stem(&shim, "kimi") {
-        r"@moonshot-ai\kimi-code\dist\main.mjs"
-    } else {
-        return Err(unrecognized_shim(&shim));
+    let entry = match declared_npm_shim(&shim) {
+        Some(NpmShim::Native(program)) => {
+            return npm_entry(&shim, program).map(|program| (program, None));
+        }
+        Some(NpmShim::Node(entry)) => entry,
+        None => return Err(unrecognized_shim(&shim)),
     };
     let entry = npm_entry(&shim, entry)?;
     let local_node = shim.with_file_name("node.exe");
@@ -104,6 +102,20 @@ fn npm_target(shim: PathBuf) -> io::Result<(PathBuf, Option<PathBuf>)> {
         find_executable(Path::new("node.exe"), |path| has_extension(path, "exe"))?
     };
     Ok((node, Some(entry)))
+}
+
+#[cfg(windows)]
+fn declared_npm_shim(shim: &Path) -> Option<NpmShim> {
+    REGISTRY.adapters().iter().find_map(|adapter| {
+        adapter.npm_shim().filter(|_| {
+            adapter
+                .descriptor()
+                .integrations
+                .iter()
+                .flat_map(|integration| integration.executables)
+                .any(|executable| has_stem(shim, executable))
+        })
+    })
 }
 
 #[cfg(windows)]

@@ -13,7 +13,7 @@ use orq_core::python::{python_text, python_truth};
 use serde_json::{Map, Value, json};
 
 use super::{
-    AdapterError, Availability, CatalogModel, LaunchRequest, LaunchSpec, ObservedEvent,
+    AdapterError, Availability, CatalogModel, LaunchRequest, LaunchSpec, NpmShim, ObservedEvent,
     ObservedRun, ProbeRequest, ProcessSpec, ProviderAdapter, ProviderIo, ProviderResource,
     QuotaSnapshot, SessionMetadata, StdinKind, TranscriptContext, TranscriptRecord,
     TranscriptSource, WorkerOutcome, append_add_dirs, executable, probe_version, quota_failure,
@@ -288,5 +288,9 @@ impl ProviderAdapter for Adapter {
         context: &mut TranscriptContext,
     ) -> Result<Vec<ObservedEvent>, AdapterError> {
         Ok(transcript::normalize(record, context))
+    }
+
+    fn npm_shim(&self) -> Option<NpmShim> {
+        Some(NpmShim::Node(r"@moonshot-ai\kimi-code\dist\main.mjs"))
     }
 }

@@ -16,7 +16,7 @@ use serde_json::{Map, Value, json};
 
 use self::app_server::AppServer;
 use super::{
-    AdapterError, Availability, CatalogModel, LaunchRequest, LaunchSpec, ObservedEvent,
+    AdapterError, Availability, CatalogModel, LaunchRequest, LaunchSpec, NpmShim, ObservedEvent,
     ObservedRun, ProbeRequest, ProcessSpec, ProviderAdapter, ProviderIo, QuotaSnapshot,
     SessionMetadata, StdinKind, TranscriptContext, TranscriptRecord, TranscriptSource,
     WorkerOutcome, executable, probe_version, quota_failure, remaining, utf8,
@@ -345,5 +345,9 @@ impl ProviderAdapter for Adapter {
         context: &mut TranscriptContext,
     ) -> Result<Vec<ObservedEvent>, AdapterError> {
         Ok(transcript::normalize(record, context))
+    }
+
+    fn npm_shim(&self) -> Option<NpmShim> {
+        Some(NpmShim::Node(r"@openai\codex\bin\codex.js"))
     }
 }

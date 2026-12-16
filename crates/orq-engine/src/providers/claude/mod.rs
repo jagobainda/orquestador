@@ -12,7 +12,12 @@ use orq_core::provider::{
 };
 use serde_json::{Map, Value, json};
 
-use super::{AdapterError, Availability, CommandRequest, LaunchRequest, LaunchSpec, NativeSpec, ObservedEvent, ObservedRun, ProbeRequest, ProcessSpec, ProviderAdapter, ProviderIo, QuotaSnapshot, SessionMetadata, StdinKind, TranscriptContext, TranscriptRecord, TranscriptSource, executable, json_lines, probe_version, remaining};
+use super::{
+    AdapterError, Availability, CommandRequest, LaunchRequest, LaunchSpec, NativeSpec, NpmShim,
+    ObservedEvent, ObservedRun, ProbeRequest, ProcessSpec, ProviderAdapter, ProviderIo,
+    QuotaSnapshot, SessionMetadata, StdinKind, TranscriptContext, TranscriptRecord,
+    TranscriptSource, executable, json_lines, probe_version, remaining,
+};
 
 pub struct Adapter;
 
@@ -284,5 +289,9 @@ impl ProviderAdapter for Adapter {
         context: &mut TranscriptContext,
     ) -> Result<Vec<ObservedEvent>, AdapterError> {
         Ok(transcript::normalize(record, context))
+    }
+
+    fn npm_shim(&self) -> Option<NpmShim> {
+        Some(NpmShim::Native(r"@anthropic-ai\claude-code\bin\claude.exe"))
     }
 }
