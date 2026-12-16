@@ -1035,6 +1035,21 @@ fn progress_streams_each_transcript_event_once_while_the_worker_runs() {
     assert_eq!(received.into_inner().unwrap(), ["asistente: al salir"]);
 }
 
+fn failing_sink(line: &str) {
+    panic!("sink: {line}");
+}
+
+#[test]
+fn a_panicking_progress_sink_does_not_lose_the_outcome() {
+    let case = Case::new();
+    let integration = integration("prueba-cli");
+    let mut worker = case.worker(&integration, "TEXTO=uno\nSALIDA=0");
+    worker.progress = Some(&failing_sink);
+    let outcome = launch(worker).unwrap();
+    assert!(outcome.completed());
+    assert_eq!(outcome.meta, read_meta(&case.meta()));
+}
+
 fn closed_row(history: &Path, assignment: i64) -> (String, Option<String>, Option<String>) {
     rusqlite::Connection::open(history)
         .unwrap()

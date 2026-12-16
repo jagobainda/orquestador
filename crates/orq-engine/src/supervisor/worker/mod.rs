@@ -340,17 +340,20 @@ impl Worker<'_> {
         process.write_stdin(input).map_err(&at_executable)?;
         let exit = thread::scope(|scope| {
             let (stop, stopped) = mpsc::channel::<()>();
-            if let Some(sink) = self.progress {
+            let follower = self.progress.map(|sink| {
                 let run = self.observed_run(None);
                 let (adapter, io, provider, request) =
                     (self.adapter, self.io, self.provider, self.request);
                 scope.spawn(move || {
                     Progress::new(adapter, io, &run, provider, request, started, sink)
                         .follow(&stopped);
-                });
-            }
+                })
+            });
             let exit = process.wait_until(deadline, || Ok(marker.exists()));
             drop(stop);
+            if let Some(follower) = follower {
+                let _ = follower.join();
+            }
             exit
         })
         .map_err(&at_executable)?;
