@@ -63,7 +63,11 @@ impl ApiError {
     }
 
     pub fn rejected(rejection: impl IntoResponse) -> Self {
-        if rejection.into_response().status() == StatusCode::PAYLOAD_TOO_LARGE {
+        Self::rejected_status(rejection.into_response().status())
+    }
+
+    pub(crate) fn rejected_status(status: StatusCode) -> Self {
+        if status == StatusCode::PAYLOAD_TOO_LARGE {
             Self::new(
                 StatusCode::PAYLOAD_TOO_LARGE,
                 "body_too_large",

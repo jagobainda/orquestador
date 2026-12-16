@@ -135,7 +135,8 @@ pub(crate) async fn blocking<T: Send + 'static>(
 }
 
 pub(crate) fn body<T>(body: JsonBody<T>) -> Result<T, ApiError> {
-    body.map(|Json(body)| body).map_err(ApiError::rejected)
+    body.map(|Json(body)| body)
+        .map_err(|rejection| ApiError::rejected_status(rejection.status()))
 }
 
 pub(crate) fn path<T>(path: PathParam<T>) -> Result<T, ApiError> {
