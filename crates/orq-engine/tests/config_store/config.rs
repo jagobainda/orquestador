@@ -441,3 +441,62 @@ fn toggling_a_document_whose_root_is_not_an_object_is_a_configuration_error() {
     }
     assert_eq!(store.providers(), "[]");
 }
+
+#[test]
+fn concurrent_quota_readings_keep_every_cached_budget() {
+    use std::sync::{Arc, Barrier};
+
+    use orq_engine::commands::context::CommandContext;
+    use orq_engine::commands::quota::{QuotaRequest, quota};
+    use orq_engine::providers::{
+        AdapterError, CommandOutput, CommandRequest, CommandRunner, ProcessSession, ProviderIo,
+        SessionRequest,
+    };
+
+    struct NoCommands;
+
+    impl CommandRunner for NoCommands {
+        fn run(&self, _: &CommandRequest) -> Result<CommandOutput, AdapterError> {
+            panic!("a manual reading ran a command")
+        }
+
+        fn spawn(&self, _: &SessionRequest) -> Result<Box<dyn ProcessSession>, AdapterError> {
+            panic!("a manual reading spawned a process")
+        }
+    }
+
+    let store = Store::new(DEFAULT_PROVIDERS);
+    let budgets = ["claude-suscripcion", "codex-suscripcion"];
+    for round in 0..40 {
+        let _ = fs::remove_file(store.root.capacity());
+        let start = Barrier::new(budgets.len());
+        thread::scope(|scope| {
+            for budget in budgets {
+                let (store, start) = (&store, &start);
+                scope.spawn(move || {
+                    let context =
+                        CommandContext::load(&store.root, Overrides::default(), &REGISTRY).unwrap();
+                    let io = ProviderIo::system(Arc::new(NoCommands));
+                    let request = QuotaRequest {
+                        provider: None,
+                        budget: Some(budget),
+                        remaining: Some(f64::from(round)),
+                        source: None,
+                        time: None,
+                        capacity: None,
+                    };
+                    start.wait();
+                    quota(&context, &io, request).unwrap();
+                });
+            }
+        });
+        let cache: Value = parsed(&fs::read_to_string(store.root.capacity()).unwrap());
+        for budget in budgets {
+            assert_eq!(
+                cache["presupuestos"][budget]["restante_pct"],
+                f64::from(round),
+                "{round}: {cache}"
+            );
+        }
+    }
+}

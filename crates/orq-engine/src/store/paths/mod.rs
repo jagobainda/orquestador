@@ -161,6 +161,10 @@ impl DataRoot {
         self.0.join("server.lock")
     }
 
+    pub fn capacity_lock(&self) -> PathBuf {
+        self.0.join("capacity.lock")
+    }
+
     pub fn files(&self, overrides: &Overrides<'_>) -> DataFiles {
         let pick =
             |explicit: Option<&Path>, default: PathBuf| explicit.map_or(default, Path::to_path_buf);
@@ -179,25 +183,31 @@ impl DataRoot {
     }
 
     pub fn lock_shared(&self) -> io::Result<SharedLock> {
-        let file = self.open_lock()?;
+        let file = self.open_lock(self.data_lock())?;
         file.lock_shared()?;
         Ok(SharedLock { _file: file })
     }
 
     pub fn lock_exclusive(&self) -> io::Result<ExclusiveLock> {
-        let file = self.open_lock()?;
+        let file = self.open_lock(self.data_lock())?;
         file.lock()?;
         Ok(ExclusiveLock { _file: file })
     }
 
-    fn open_lock(&self) -> io::Result<File> {
+    pub fn lock_capacity(&self) -> io::Result<File> {
+        let file = self.open_lock(self.capacity_lock())?;
+        file.lock()?;
+        Ok(file)
+    }
+
+    fn open_lock(&self, path: PathBuf) -> io::Result<File> {
         fs::create_dir_all(&self.0)?;
         OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
-            .open(self.data_lock())
+            .open(path)
     }
 }
 

@@ -274,6 +274,7 @@ fn update_cache(
     observations: &[(String, Value)],
 ) -> Result<(), CommandError> {
     let path = context.root.capacity();
+    let _lock = context.root.lock_capacity()?;
     let mut budgets = match capacity::read(Some(&path))
         .ok()
         .and_then(|mut cache| cache.remove("presupuestos"))
