@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 
 use super::paths::{DataFiles, DataRoot, Overrides};
 
-pub use replace::{lock_shared, recover, replace};
+pub use replace::{has_pending_recovery, lock_shared, recover, replace};
 
 const PROVIDERS: &str = "proveedores.json";
 const POLICY: &str = "politica.json";

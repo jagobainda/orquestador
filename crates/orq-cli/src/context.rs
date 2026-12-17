@@ -7,20 +7,15 @@ use orq_engine::commands::context::CommandContext;
 use orq_engine::providers::REGISTRY;
 use orq_engine::store::config::ConfigStoreError;
 use orq_engine::store::paths::{DataRoot, Overrides, PathEnv};
+use orq_engine::store::portable::has_pending_recovery;
 use serde_json::Value;
 
 use crate::args::Cli;
 use crate::error::CliError;
 
-const REPLACE_INTENT: &str = "replace.json";
-
 pub fn load_context(cli: &Cli) -> Result<CommandContext, CliError> {
     let root = DataRoot::resolve(&PathEnv::current())?;
-    let pending_recovery = root
-        .backups()
-        .join(REPLACE_INTENT)
-        .try_exists()
-        .unwrap_or(true);
+    let pending_recovery = has_pending_recovery(&root).unwrap_or(true);
     let missing_default = !pending_recovery
         && [
             (cli.config.is_none(), root.providers()),

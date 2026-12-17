@@ -58,10 +58,14 @@ pub fn replace(
     Ok(generation)
 }
 
+pub fn has_pending_recovery(root: &DataRoot) -> io::Result<bool> {
+    root.backups().join(INTENT).try_exists()
+}
+
 pub fn lock_shared(root: &DataRoot) -> io::Result<SharedLock> {
     loop {
         let shared = root.lock_shared()?;
-        if !root.backups().join(INTENT).try_exists()? {
+        if !has_pending_recovery(root)? {
             return Ok(shared);
         }
         drop(shared);
