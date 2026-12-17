@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.9.13"
+  #define AppVersion "0.9.14"
 #endif
 
 #ifndef RepoRoot
