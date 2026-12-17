@@ -10,7 +10,7 @@ Each ADR records one non-obvious decision. Add the next number and a row here wh
 | [0004](0004-local-data-root.md) | Local data root |  |
 | [0005](0005-sqlite-legacy-schema.md) | SQLite legacy schema | [0038](0038-providers-only-interface.md) in part |
 | [0006](0006-portable-zip-snapshots.md) | Portable ZIP snapshots | [0038](0038-providers-only-interface.md) in part |
-| [0007](0007-static-provider-registry.md) | Static provider registry | [0038](0038-providers-only-interface.md) in part |
+| [0007](0007-static-provider-registry.md) | Static provider registry | [0038](0038-providers-only-interface.md) and [0050](0050-provider-modules-outside-macros.md) in part |
 | [0008](0008-claude-worker-stream.md) | Claude CLI worker stream | [0038](0038-providers-only-interface.md) in part |
 | [0009](0009-owned-process-jobs.md) | Owned process Jobs | [0038](0038-providers-only-interface.md) in part |
 | [0010](0010-jsonl-tail-and-correlation.md) | JSONL tail and source correlation | [0038](0038-providers-only-interface.md) in part |
@@ -53,3 +53,4 @@ Each ADR records one non-obvious decision. Add the next number and a row here wh
 | [0047](0047-worker-token-usage.md) | Worker token usage |  |
 | [0048](0048-reviewer-model-identity.md) | Reviewer model identity |  |
 | [0049](0049-unsafe-inventory-and-lints.md) | Unsafe inventory and lints |  |
+| [0050](0050-provider-modules-outside-macros.md) | Provider modules outside macros |  |
