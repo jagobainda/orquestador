@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use orq_core::config::{Provider, detect_new_versions, prohibition};
+use orq_core::config::{ProhibitionMatcher, Provider, detect_new_versions};
 use serde_json::{Map, Value, json};
 
 use super::CommandError;
@@ -64,6 +64,7 @@ fn check_catalog(
     entry: &mut Map<String, Value>,
     capacity: &mut CapacityDocument,
 ) -> Result<(), CommandError> {
+    let prohibitions = ProhibitionMatcher::new(&context.policy);
     let mut catalog_warnings = Vec::new();
     for integration in &provider.integrations {
         let adapter = context.registry.find_or_generic(&integration.adaptador);
@@ -101,7 +102,7 @@ fn check_catalog(
                 .models
                 .iter()
                 .any(|configured| &configured.id == id)
-                && prohibition(&context.policy, &provider.id, id).is_none_or(str::is_empty)
+                && prohibitions.reason(&provider.id, id).is_none()
             {
                 catalog_warnings.push(json!({
                     "tipo": "catalogo_sin_configurar",
