@@ -8,9 +8,8 @@ use std::process::{self, Child, Command, Stdio};
 use std::thread;
 use std::time::Duration;
 
-use orq_engine::supervisor::process::{
-    CommandSpec, LINE_LIMIT, StopReason, pid_is_alive, resolve_executable,
-};
+use orq_engine::providers::RECORD_LIMIT;
+use orq_engine::supervisor::process::{CommandSpec, StopReason, pid_is_alive, resolve_executable};
 use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
@@ -210,7 +209,7 @@ fn rpc() {
 fn long_lines() {
     let mut stdout = io::stdout().lock();
     stdout.write_all(b"antes\n").unwrap();
-    for length in [LINE_LIMIT, LINE_LIMIT + 1] {
+    for length in [RECORD_LIMIT, RECORD_LIMIT + 1] {
         stdout.write_all(&vec![b'x'; length]).unwrap();
         stdout.write_all(b"\n").unwrap();
     }

@@ -17,7 +17,7 @@ mod system;
 
 pub use executable::{resolve_executable, validate_argv};
 pub use files::{FileExit, FileProcess, StopReason, spawn_files};
-pub use system::{CAPTURE_LIMIT, LINE_LIMIT, SystemCommands};
+pub use system::{CAPTURE_LIMIT, SystemCommands};
 
 #[derive(Debug, Clone)]
 pub struct CommandSpec {

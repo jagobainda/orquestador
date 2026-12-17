@@ -4,9 +4,9 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use orq_engine::providers::{
-    AdapterError, CommandRequest, CommandRunner, ProcessSession, SessionRequest,
+    AdapterError, CommandRequest, CommandRunner, ProcessSession, RECORD_LIMIT, SessionRequest,
 };
-use orq_engine::supervisor::process::{CAPTURE_LIMIT, LINE_LIMIT, SystemCommands, pid_is_alive};
+use orq_engine::supervisor::process::{CAPTURE_LIMIT, SystemCommands, pid_is_alive};
 
 use super::{STARTUP_TIMEOUT, assert_gone, fixture, wait_pid};
 
@@ -160,7 +160,7 @@ fn session_skips_lines_over_the_limit_and_keeps_reading() {
     let mut next = || output.read_line(STARTUP_TIMEOUT).unwrap();
     let longest = next().unwrap();
     assert!(
-        longest.len() == LINE_LIMIT && longest.bytes().all(|byte| byte == b'x'),
+        longest.len() == RECORD_LIMIT && longest.bytes().all(|byte| byte == b'x'),
         "{}",
         longest.len()
     );

@@ -2,8 +2,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 
-use crate::providers::{RecordPayload, TranscriptRecord};
-use crate::supervisor::process::LINE_LIMIT;
+use crate::providers::{RECORD_LIMIT, RecordPayload, TranscriptRecord};
 
 const BATCH_LIMIT: u64 = 4 << 20;
 
@@ -42,7 +41,7 @@ impl Tail {
             self.position += piece.len() as u64;
             if !self.discarding {
                 self.line.extend_from_slice(piece);
-                if self.line.len() > LINE_LIMIT + 1 {
+                if self.line.len() > RECORD_LIMIT + 1 {
                     self.line.clear();
                     self.discarding = true;
                 }
@@ -61,7 +60,7 @@ impl Tail {
 
     pub fn finish(&mut self) -> Option<TranscriptRecord> {
         let line = std::mem::take(&mut self.line);
-        if self.discarding || line.is_empty() || line.len() > LINE_LIMIT {
+        if self.discarding || line.is_empty() || line.len() > RECORD_LIMIT {
             return None;
         }
         let record = record(&self.identity, self.line_start, &line);

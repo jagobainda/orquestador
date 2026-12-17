@@ -11,7 +11,7 @@ use tokio::sync::mpsc;
 use super::{CommandSpec, OwnedChild, spawn_with_stdio};
 use crate::providers::{
     AdapterError, CommandOutput, CommandRequest, CommandRunner, ProcessSession, ProviderIo,
-    SessionRequest,
+    RECORD_LIMIT, SessionRequest,
 };
 
 #[cfg(unix)]
@@ -20,7 +20,6 @@ use std::os::fd::OwnedFd as OwnedPipe;
 use std::os::windows::io::OwnedHandle as OwnedPipe;
 
 pub const CAPTURE_LIMIT: u64 = 4 * 1024 * 1024;
-pub const LINE_LIMIT: usize = 16 << 20;
 
 static RUNTIME: LazyLock<io::Result<Runtime>> = LazyLock::new(|| {
     Builder::new_multi_thread()
@@ -197,7 +196,7 @@ async fn forward_lines(output: ChildStdout, lines: mpsc::UnboundedSender<String>
         }
         let newline = buffer.iter().position(|&byte| byte == b'\n');
         let piece = &buffer[..newline.unwrap_or(buffer.len())];
-        overlong |= line.len() + piece.len() > LINE_LIMIT;
+        overlong |= line.len() + piece.len() > RECORD_LIMIT;
         if overlong {
             line.clear();
         } else {

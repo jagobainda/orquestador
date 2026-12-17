@@ -48,7 +48,7 @@ pub const QUOTA_CAUSE: &str = "cuota";
 const VERSION_TIMEOUT: Duration = Duration::from_secs(20);
 const VERSION_DETAIL_CHARS: usize = 300;
 const STDERR_LIMIT: u64 = 64 << 20;
-const RECORD_LIMIT: usize = 16 << 20;
+pub const RECORD_LIMIT: usize = 16 << 20;
 
 static QUOTA_ERROR: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(individual quota reached|quota\b.*(reached|exceeded|exhausted)|rate.?limit|usage[ _]limit|RESOURCE_EXHAUSTED|\b429\b)")
