@@ -77,7 +77,7 @@ impl AppServer {
             let Ok(mut response) = serde_json::from_str::<Value>(&line) else {
                 continue;
             };
-            if response["id"].as_u64() != Some(id) {
+            if response["id"].as_u64() != Some(id) || response.get("method").is_some() {
                 continue;
             }
             if let Some(error) = response.get("error") {

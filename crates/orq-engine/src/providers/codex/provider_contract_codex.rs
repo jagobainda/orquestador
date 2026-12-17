@@ -388,6 +388,14 @@ fn quota_deadline_is_unknown_and_other_rpc_failures_are_errors() {
         ),
         (
             cli(),
+            server(&[
+                INITIALIZED,
+                r#"{"id":2,"method":"item/tool/requestUserInput"}"#,
+            ]),
+            AdapterError::Unavailable("app-server terminó antes de responder".into()),
+        ),
+        (
+            cli(),
             server(&[INITIALIZED, failure]),
             AdapterError::Protocol(
                 r#"account/rateLimits/read: {"code":-32600,"message":"no autenticado"}"#.into(),
