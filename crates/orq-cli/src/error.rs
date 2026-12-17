@@ -1,6 +1,7 @@
 use std::fmt::{self, Write};
 
 use clap::error::{ContextKind, ContextValue, ErrorKind};
+use orq_core::schedule::ScheduleError;
 use orq_core::selection::SelectionError;
 use orq_engine::commands::CommandError;
 use orq_engine::selection_queries::QueryError;
@@ -53,6 +54,12 @@ impl fmt::Display for CliError {
 }
 
 impl std::error::Error for CliError {}
+
+impl From<ScheduleError> for CliError {
+    fn from(error: ScheduleError) -> Self {
+        Self::prefixed_rejected(error)
+    }
+}
 
 impl From<PathError> for CliError {
     fn from(error: PathError) -> Self {

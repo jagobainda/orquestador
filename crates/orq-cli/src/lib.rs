@@ -33,5 +33,7 @@ pub fn run(cli: &Cli) -> Result<(), CliError> {
         CliCommand::History(args) => selection::history(&load_context(cli)?, args),
         CliCommand::Metrics(args) => selection::metrics(&load_context(cli)?, args),
         CliCommand::Model(args) => selection::model(&load_context(cli)?, args),
+        CliCommand::Wait(args) => commands::wait(args),
+        CliCommand::Awake(args) => commands::awake(&load_context(cli)?, args),
     }
 }

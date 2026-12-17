@@ -12,8 +12,11 @@ const RECORD_HELP: &str = "Campos de --datos por tipo:
 
   ejecucion
     Obligatorios: id, orquestador_proveedor, orquestador_modelo.
-    Opcionales: orquestador_version, fecha (ahora), scratchpad (hasta 300 caracteres).
-    Si ya existe, se conserva la ejecución registrada.
+    Opcionales: orquestador_version, fecha (ahora), scratchpad (hasta 300 caracteres),
+    modo: normal|noche (por defecto normal).
+    Si ya existe, se conserva la ejecución registrada; un modo distinto del registrado se rechaza.
+    En modo noche, seleccionar, asignacion, comando --asignacion y lanzar --asignacion rechazan
+    las familias con confirmación por lanzamiento y los modelos sin autorizar ni probar.
 
   fin-ejecucion
     Obligatorio: id.
@@ -30,7 +33,8 @@ const RECORD_HELP: &str = "Campos de --datos por tipo:
     Opcionales: version_modelo y familia (por defecto, desde la configuración), esfuerzo,
     exploracion (booleano), escalado_desde y seleccion_id (ID existente, entero > 0),
     inicio (ahora), pid (entero > 0).
-    La ejecución y la tarea deben existir. Rechaza modelos baneados. Estado inicial: lanzado.
+    La ejecución y la tarea deben existir. Rechaza modelos baneados y, si la ejecución está en
+    modo noche, los que el modo noche excluye. Estado inicial: lanzado.
 
   cierre
     Obligatorios: asignacion_id o tarea_id y proveedor, y estado: terminado|fallido|timeout|cancelado.
@@ -47,6 +51,25 @@ const RECORD_HELP: &str = "Campos de --datos por tipo:
     iteraciones (1), correcciones (0), intervenciones_humanas (0), notas (hasta 500 caracteres)
     y evidencias (hasta 20, de hasta 300 caracteres cada una).
     La asignación debe estar cerrada.
+";
+
+const WAIT_HELP: &str = "Formatos de --hasta:
+  HH:MM o H:MM                    próxima vez que llega esa hora local (hoy o mañana)
+  AAAA-MM-DDTHH:MM[:SS]           fecha y hora local
+  AAAA-MM-DDTHH:MM[:SS]Z o ±HH:MM instante exacto
+
+Una hora local que no existe por el cambio de horario pasa al primer minuto válido
+posterior; una hora repetida usa la primera. El instante debe ser posterior a ahora y
+estar a 7 días como máximo.
+Mientras espera impide que el equipo se suspenda (la pantalla puede apagarse) y compara
+con el reloj del sistema cada 30 s como máximo. No lee la configuración ni el histórico.
+Salida, en una línea: {\"hasta\",\"hasta_local\",\"esperado_s\"}.
+";
+
+const AWAKE_HELP: &str = "Impide que el equipo se suspenda (la pantalla puede apagarse) mientras la
+ejecución sigue en_curso. Lee su estado cada 30 s y termina cuando deja de estar en_curso
+o al cumplirse --max-horas.
+Salida, en una línea: {\"ejecucion\",\"motivo\":\"fin_ejecucion\"|\"max_horas\",\"despierto_s\"}.
 ";
 
 #[derive(Debug, Parser)]
@@ -135,6 +158,18 @@ pub enum CliCommand {
         about = "activa o desactiva un proveedor configurado"
     )]
     Provider(ProviderArgs),
+    #[command(
+        name = "esperar",
+        about = "espera hasta una hora sin dejar que el equipo se suspenda",
+        after_help = WAIT_HELP
+    )]
+    Wait(WaitArgs),
+    #[command(
+        name = "despierto",
+        about = "mantiene el equipo despierto mientras la ejecución está en curso",
+        after_help = AWAKE_HELP
+    )]
+    Awake(AwakeArgs),
 }
 
 #[derive(Debug, Args)]
@@ -213,6 +248,11 @@ pub struct LaunchArgs {
         help = "solo si ese es el modo autorizado del entorno"
     )]
     pub unsandboxed_authorized: bool,
+    #[arg(
+        long = "asignacion",
+        help = "ID de asignación en histórico: aplica el modo de su ejecución; lanzar guarda el PID y la cierra al terminar"
+    )]
+    pub assignment: Option<i64>,
 }
 
 #[derive(Debug, Args)]
@@ -229,11 +269,6 @@ pub struct LaunchWorkerArgs {
     pub meta: PathBuf,
     #[arg(long = "timeout")]
     pub timeout: Option<i64>,
-    #[arg(
-        long = "asignacion",
-        help = "ID de asignación en histórico: guarda PID y cierra al terminar"
-    )]
-    pub assignment: Option<i64>,
     #[arg(
         long = "progreso",
         help = "escribe en stderr una línea por mensaje del trabajador o llamada a herramienta"
@@ -386,6 +421,33 @@ pub enum ProviderAction {
 #[derive(Debug, Args)]
 pub struct ProviderIdArgs {
     pub id: String,
+}
+
+#[derive(Debug, Args)]
+pub struct WaitArgs {
+    #[arg(
+        long = "hasta",
+        help = "HH:MM local o fecha y hora ISO 8601, con o sin zona"
+    )]
+    pub until: String,
+    #[arg(
+        long = "comprobar",
+        help = "valida la hora e imprime el JSON sin esperar"
+    )]
+    pub check: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct AwakeArgs {
+    #[arg(long = "ejecucion")]
+    pub execution: String,
+    #[arg(
+        long = "max-horas",
+        default_value_t = 12,
+        value_parser = clap::value_parser!(u8).range(1..=48),
+        help = "horas máximas despierto, de 1 a 48 (por defecto 12)"
+    )]
+    pub max_hours: u8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -651,7 +713,7 @@ mod tests {
         assert_eq!(args.launch.role, Role::Review);
         assert_eq!(args.launch.add_dirs.len(), 2);
         assert_eq!(args.briefs, ["1.md", "2.md", "-"].map(PathBuf::from));
-        assert_eq!(args.assignment, Some(7));
+        assert_eq!(args.launch.assignment, Some(7));
         assert!(args.launch.read_only && args.progress);
         assert!(
             parse_from([

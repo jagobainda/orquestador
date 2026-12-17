@@ -1,21 +1,27 @@
 mod launch;
 
+use std::time::Duration;
+
+use orq_engine::commands::awake::{self, AwakeRequest};
 use orq_engine::commands::check::{self, CheckRequest};
 use orq_engine::commands::context::CommandContext;
 use orq_engine::commands::quota::{self, QuotaRequest};
-use orq_engine::commands::{capacity, models, plan, provider, record, validate};
+use orq_engine::commands::{capacity, models, plan, provider, record, validate, wait};
 use orq_engine::providers::ProviderIo;
+use orq_engine::supervisor::power::KeepAwake;
 use orq_engine::supervisor::process::SystemCommands;
 use orq_engine::supervisor::worker::cancel as cancel_worker;
 use serde_json::Value;
 
 use crate::args::{
-    CancelArgs, CapacityArgs, CheckArgs, Cli, LaunchArgs, LaunchWorkerArgs, ModelsArgs,
-    ProviderAction, ProviderArgs, QuotaArgs, RecordArgs,
+    AwakeArgs, CancelArgs, CapacityArgs, CheckArgs, Cli, LaunchArgs, LaunchWorkerArgs, ModelsArgs,
+    ProviderAction, ProviderArgs, QuotaArgs, RecordArgs, WaitArgs,
 };
 use crate::context::read_json_argument;
 use crate::error::CliError;
-use crate::output::print_json;
+use crate::output::{print_diagnostic, print_json, print_json_line};
+
+const CLOCK_CHECK: Duration = Duration::from_secs(30);
 
 pub fn validate(context: &CommandContext) -> Result<(), CliError> {
     print_json(&validate::summary(context))
@@ -97,6 +103,33 @@ pub fn provider(context: &CommandContext, args: &ProviderArgs) -> Result<(), Cli
         ProviderAction::Disable(args) => (&args.id, false),
     };
     print_json(&provider::set_enabled(context, id, enabled)?)
+}
+
+pub fn wait(args: &WaitArgs) -> Result<(), CliError> {
+    let plan = wait::plan_wait(&args.until)?;
+    if !args.check {
+        let awake = KeepAwake::acquire()
+            .inspect_err(|error| {
+                print_diagnostic(&format!(
+                    "aviso: no se pudo impedir la suspensión del equipo: {error}\n"
+                ));
+            })
+            .ok();
+        wait::wait_until(plan.target, CLOCK_CHECK);
+        drop(awake);
+    }
+    print_json_line(&plan)
+}
+
+pub fn awake(context: &CommandContext, args: &AwakeArgs) -> Result<(), CliError> {
+    context.release_lock();
+    print_json_line(&awake::stay_awake(&AwakeRequest {
+        root: &context.root,
+        history: &context.files.history,
+        execution: &args.execution,
+        max: Duration::from_secs(u64::from(args.max_hours) * 3600),
+        poll: CLOCK_CHECK,
+    })?)
 }
 
 fn io() -> ProviderIo {

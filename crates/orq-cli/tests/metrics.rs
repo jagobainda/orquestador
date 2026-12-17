@@ -360,10 +360,10 @@ fn older_and_newer_schemas_are_refused_without_migration() {
     assert_eq!(version, 2);
 
     orq.connection()
-        .pragma_update(None, "user_version", 4)
+        .pragma_update(None, "user_version", 5)
         .unwrap();
     let newer = orq.run(&[]);
     assert_eq!(newer.status.code(), Some(2));
-    assert!(text(&newer.stderr).contains("esquema 4, más nuevo"));
+    assert!(text(&newer.stderr).contains("esquema 5, más nuevo"));
     assert_eq!(orq.files(), ["h.sqlite3"]);
 }

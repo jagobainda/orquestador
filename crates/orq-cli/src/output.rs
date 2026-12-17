@@ -10,6 +10,10 @@ pub fn print_json(value: &impl Serialize) -> Result<(), CliError> {
     print_text(&serde_json::to_string_pretty(value).map_err(serialization_error)?)
 }
 
+pub fn print_json_line(value: &impl Serialize) -> Result<(), CliError> {
+    print_text(&serde_json::to_string(value).map_err(serialization_error)?)
+}
+
 pub fn print_text(text: &str) -> Result<(), CliError> {
     writeln!(io::stdout().lock(), "{text}").map_err(|error| {
         CliError::runtime(format!("error: no se pudo escribir la salida: {error}"))

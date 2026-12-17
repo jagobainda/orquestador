@@ -40,7 +40,6 @@ pub(super) fn launch(cli: &Cli, io: &ProviderIo, args: &LaunchWorkerArgs) -> Res
         WorkerOptions {
             meta: &args.meta,
             timeout: args.timeout,
-            assignment: args.assignment,
             progress: args.progress.then_some(&progress as ProgressSink),
         },
     )?;
@@ -87,6 +86,7 @@ fn options<'a>(args: &'a LaunchArgs, role: &'a str, briefs: &'a [Brief]) -> Laun
         extra_dirs: &args.add_dirs,
         read_only: args.read_only,
         unsandboxed_authorized: args.unsandboxed_authorized,
+        assignment: args.assignment,
         briefs,
     }
 }

@@ -2651,6 +2651,7 @@ dependencies = [
 name = "orq-cli"
 version = "0.9.13"
 dependencies = [
+ "chrono",
  "clap",
  "orq-core",
  "orq-engine",
