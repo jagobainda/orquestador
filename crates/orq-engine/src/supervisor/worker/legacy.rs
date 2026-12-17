@@ -8,7 +8,6 @@ use serde_json::{Map, Value};
 
 use super::{LaunchError, access};
 use crate::providers::Brief;
-use crate::store::config::write_atomic;
 
 pub(super) fn now() -> DateTime<Utc> {
     Utc::now().trunc_subsecs(0)
@@ -42,5 +41,7 @@ pub(super) fn write_meta(path: &Path, meta: &Map<String, Value>) -> Result<(), L
     let json = serde_json::to_string_pretty(meta)
         .map_err(io::Error::other)
         .map_err(access(path))?;
-    write_atomic(path, python_text_mode(&json).as_bytes()).map_err(access(path))
+    let staging = path.with_extension("tmp");
+    fs::write(&staging, python_text_mode(&json)).map_err(access(&staging))?;
+    fs::rename(&staging, path).map_err(access(path))
 }
