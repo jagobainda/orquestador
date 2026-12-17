@@ -52,3 +52,4 @@ Each ADR records one non-obvious decision. Add the next number and a row here wh
 | [0046](0046-readable-skill-roots.md) | Readable skill roots |  |
 | [0047](0047-worker-token-usage.md) | Worker token usage |  |
 | [0048](0048-reviewer-model-identity.md) | Reviewer model identity |  |
+| [0049](0049-unsafe-inventory-and-lints.md) | Unsafe inventory and lints |  |

@@ -8,7 +8,7 @@ Configuration, execution and presentation need to recognize new integrations fro
 
 ## Decision
 
-Use one object-safe provider trait, one compile-time registry list with one declarative registration line per module, and a generic viewer fallback. Core receives plain descriptors. Run the same suite for every adapter and an injected fictional provider.
+Use one object-safe provider trait, one compile-time registry list with one module declaration and one registry entry per module, and a generic viewer fallback. Modules are declared outside any macro so `cargo fmt` reaches them. Core receives plain descriptors. Run the same suite for every adapter and an injected fictional provider.
 
 ## Consequences
 
