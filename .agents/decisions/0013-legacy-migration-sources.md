@@ -1,5 +1,7 @@
 # Legacy migration sources
 
+Superseded by [ADR 0051](0051-retire-python-prototype.md).
+
 ## Context
 
 The two installed skill clones carry old SQLite copies. The real legacy engine reads a different file.

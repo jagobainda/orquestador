@@ -1,5 +1,7 @@
 # Providers-only interface
 
+Partly superseded by [ADR 0051](0051-retire-python-prototype.md): keeping the replacement primitive for `orq migrar` no longer applies.
+
 ## Context
 
 Claude Code in the terminal, VS Code and the desktop app already hosts the orchestrator session, with native questions, permissions, interruption and an Agent map of subagents. The app duplicated that host: a stdio protocol client, a transcript viewer, a WebSocket timeline, interaction cards, pause, projects and its own run store. It depended on undocumented CLI protocol behavior and kept workers launched by `orq lanzar` outside Claude Code's own views. The [Claude Code plugin](0039-workers-as-native-subagents.md) now shows those workers as native subagents.

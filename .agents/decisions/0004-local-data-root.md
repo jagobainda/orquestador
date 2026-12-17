@@ -1,5 +1,7 @@
 # Local data root
 
+Partly superseded by [ADR 0051](0051-retire-python-prototype.md): rejecting overlap with the legacy Python directory no longer applies.
+
 ## Context
 
 Live Python history uses a distinct directory and must remain readable by the legacy tool. WebView2 creates its own profile.

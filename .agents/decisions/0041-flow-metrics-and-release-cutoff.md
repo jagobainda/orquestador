@@ -1,5 +1,7 @@
 # Flow metrics and release cutoff
 
+Partly superseded by [ADR 0051](0051-retire-python-prototype.md): reading the legacy Python history and migrating it with `orq migrar` no longer apply.
+
 ## Context
 
 Release 0.9.8 removes structure from the `orquestador` skill: mandatory delegated exploration, a mandatory integrator, intermediate reviews and pressure wording. Judging that change needs the same measurements before and after it, taken from the history without disturbing it while another `orq` process may be writing.

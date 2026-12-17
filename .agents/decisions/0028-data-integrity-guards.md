@@ -1,6 +1,6 @@
 # Data integrity guards
 
-Partly superseded by [ADR 0038](0038-providers-only-interface.md): the import base revision no longer exists.
+Partly superseded by [ADR 0038](0038-providers-only-interface.md): the import base revision no longer exists. Partly superseded by [ADR 0051](0051-retire-python-prototype.md): the foreign `--db` guard and the legacy history resolution no longer apply.
 
 ## Context
 

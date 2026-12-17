@@ -1,5 +1,7 @@
 # Quota transports
 
+Partly superseded by [ADR 0051](0051-retire-python-prototype.md): preserving the Python budget identifiers and the parity scope no longer apply.
+
 ## Context
 
 The widgets and Python sometimes use different transports or interpret absent meters differently. Selection depends on Python budget identifiers and statuses.

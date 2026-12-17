@@ -4,8 +4,8 @@
 
 | Location | Responsibility |
 | --- | --- |
-| `crates/orq-core` | Pure configuration and validation, selection and evidence scoring, quota calculations, plan validation, execution types, worker roles and normalized events. Shared helpers created once in phase 0: Python-compatible half-to-even decimal rounding (P-009) and the legacy secret pattern used for validation and redaction. Validation receives adapter descriptors as data. |
-| `crates/orq-engine` | Shared synchronous engine. `store` owns paths, config, SQLite, migration and the replacement and recovery of the data set. `providers` owns the provider trait, registry, resources, vendor protocols and transcript normalization. `supervisor` owns executable resolution, safe spawning, logs and cancellation. The crate composes use cases for both entry points. |
+| `crates/orq-core` | Pure configuration and validation, selection and evidence scoring, quota calculations, plan validation, execution types, worker roles and normalized events. Shared helpers: half-to-even decimal rounding, diagnostic text formatting (`text`), UTC RFC 3339 timestamps (`time`) and the secret pattern used for validation and redaction. Validation receives adapter descriptors as data. |
+| `crates/orq-engine` | Shared synchronous engine. `store` owns paths, config, SQLite history and the replacement and recovery of the data set. `providers` owns the provider trait, registry, resources, vendor protocols and transcript normalization. `supervisor` owns executable resolution, safe spawning, logs and cancellation. The crate composes use cases for both entry points. |
 | `crates/orq-cli` | Binary `orq`. Spanish clap surface, UTF-8 output and exit-code mapping. |
 | `crates/orq-server` | Library and web binary. Authentication, the providers API and routing. Axum serves the embedded Vite assets. |
 | `src-tauri` | Windows desktop binary: single instance, navigation lock and title bar. Closing the window quits. |
@@ -28,11 +28,11 @@ Phase 6 checks `cargo tree -p orq-core --target all -e normal,build,dev` for dir
 
 ## Startup and data
 
-- CLI from PATH: `orq --help` or `orq <command>`. This works without an app or Python runtime.
+- CLI from PATH: `orq --help` or `orq <command>`. This works standalone without starting the app.
 - Browser: `orq-server [--port <u16>]` tries `127.0.0.1:4317` when no port is configured and uses an ephemeral loopback port if occupied. It prints one line with the one-time launch link for the bound port. See the [server startup contract](contracts/http-api.md#server-startup). An installed machine runs `orq-server` from PATH. A cold source checkout first runs `npm --prefix web run build` then `cargo run --locked -p orq-server`.
 - Desktop: run the installed application or use `cargo run --locked -p orquestador-desktop` after building the web assets. Tauri starts the same server on an ephemeral port and creates a single external webview. Rebuild Vite assets for frontend changes. A server holds a separate lifetime lock for the selected data root, so a second server on the same root exits with an error before binding.
 - Plugin: add `claude-plugin` as a local marketplace and install `orquestador`, or name `claude-plugin/orquestador` in `CLAUDE_CODE_PLUGIN_DIRS`. Its `orqPath` option names the `orq` executable.
-- The standalone CLI and both app modes use `ORQ_DATA_DIR` or `%LOCALAPPDATA%\OrquestadorDesktop`. Binaries install to `%LOCALAPPDATA%\Programs\OrquestadorDesktop` and the WebView2 profile uses `com.orquestador.desktop`. CLI scratch paths remain explicit. Legacy source paths, cache, backup and replacement behavior are in the [data contract](contracts/data.md).
+- The standalone CLI and both app modes use `ORQ_DATA_DIR` or `%LOCALAPPDATA%\OrquestadorDesktop`. Binaries install to `%LOCALAPPDATA%\Programs\OrquestadorDesktop` and the WebView2 profile uses `com.orquestador.desktop`. CLI scratch paths remain explicit. Data root, cache, backup and replacement behavior are in the [data contract](contracts/data.md).
 
 ## Boundaries
 

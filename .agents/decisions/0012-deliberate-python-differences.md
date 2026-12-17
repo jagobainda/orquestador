@@ -1,6 +1,6 @@
 # Deliberate Python differences
 
-Partly superseded by [ADR 0038](0038-providers-only-interface.md): the hosted run handoff row no longer applies.
+Superseded by [ADR 0051](0051-retire-python-prototype.md). Earlier partly superseded by [ADR 0038](0038-providers-only-interface.md): the hosted run handoff row no longer applies.
 
 ## Context
 
