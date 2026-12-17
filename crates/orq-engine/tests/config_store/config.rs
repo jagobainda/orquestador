@@ -499,3 +499,126 @@ fn concurrent_quota_readings_keep_every_cached_budget() {
         }
     }
 }
+
+mod unanswered {
+    use std::time::Duration;
+
+    use orq_engine::providers::{
+        AdapterError, CommandOutput, CommandRequest, CommandRunner, ProcessSession, SessionRequest,
+    };
+
+    pub struct Unanswered;
+
+    struct Session {
+        initialized: bool,
+    }
+
+    fn timeout(after: Duration) -> AdapterError {
+        AdapterError::Timeout(format!("sin respuesta en {} s", after.as_secs()))
+    }
+
+    impl ProcessSession for Session {
+        fn write(&mut self, _: &[u8]) -> Result<(), AdapterError> {
+            Ok(())
+        }
+
+        fn read_line(&mut self, after: Duration) -> Result<Option<String>, AdapterError> {
+            if self.initialized {
+                return Err(timeout(after));
+            }
+            self.initialized = true;
+            Ok(Some(r#"{"id":1,"result":{}}"#.into()))
+        }
+
+        fn close(&mut self, _: Duration) {}
+    }
+
+    impl CommandRunner for Unanswered {
+        fn run(&self, request: &CommandRequest) -> Result<CommandOutput, AdapterError> {
+            Err(timeout(request.timeout))
+        }
+
+        fn spawn(&self, _: &SessionRequest) -> Result<Box<dyn ProcessSession>, AdapterError> {
+            Ok(Box::new(Session { initialized: false }))
+        }
+    }
+}
+
+#[test]
+fn automatic_quota_without_answer_keeps_every_budget_unknown() {
+    use std::sync::Arc;
+
+    use orq_engine::commands::context::CommandContext;
+    use orq_engine::commands::quota::{QuotaRequest, quota};
+    use orq_engine::providers::ProviderIo;
+
+    let store = Store::new(DEFAULT_PROVIDERS);
+    let context = CommandContext::load(&store.root, Overrides::default(), &REGISTRY).unwrap();
+    let io = ProviderIo::system(Arc::new(unanswered::Unanswered));
+    for (provider, budgets, warning) in [
+        (
+            "claude",
+            &[("claude-suscripcion", "scope null")][..],
+            "/usage: sin respuesta en 60 s; tratar la cuota como desconocida, no como libre",
+        ),
+        (
+            "codex",
+            &[("codex-suscripcion", "limit_id codex")],
+            "app-server sin respuesta a account/rateLimits/read: cuota desconocida, no libre",
+        ),
+        (
+            "antigravity",
+            &[
+                ("antigravity-gemini", "limit_id gemini-models"),
+                ("antigravity-argon", "limit_id gemini-4-argon"),
+                ("antigravity-3p", "limit_id claude-and-gpt-models"),
+            ],
+            "agy -p /usage: sin respuesta en 60 s; tratar la cuota como desconocida, no como libre",
+        ),
+    ] {
+        let request = QuotaRequest {
+            provider: Some(provider),
+            budget: None,
+            remaining: None,
+            source: None,
+            time: None,
+            capacity: None,
+        };
+        let reading = quota(&context, &io, request).unwrap();
+        assert_eq!(reading["lectura"]["medidores"], json!([]), "{provider}");
+        assert_eq!(reading["lectura"]["avisos"], json!([warning]), "{provider}");
+        let unmatched = budgets.iter().map(|(budget, matcher)| {
+            format!(
+                "{provider}: el presupuesto {budget} no coincide con ningún medidor de esta lectura ({matcher}): restante desconocido; el grupo puede no existir en el plan de la cuenta o el modelo puede haber cambiado de id"
+            )
+        });
+        let expected: Vec<String> = std::iter::once(warning.to_owned())
+            .chain(unmatched)
+            .collect();
+        assert_eq!(reading["avisos"], json!(expected), "{provider}");
+        for (budget, _) in budgets {
+            let observation = &reading["presupuestos"][budget];
+            assert_eq!(observation["restante_pct"], Value::Null, "{budget}");
+            assert_eq!(observation["ventanas"], json!([]), "{budget}");
+        }
+    }
+}
+
+#[test]
+fn catalog_without_answer_is_an_adapter_error() {
+    use std::sync::Arc;
+
+    use orq_engine::commands::CommandError;
+    use orq_engine::commands::context::CommandContext;
+    use orq_engine::commands::models::catalog;
+    use orq_engine::providers::{AdapterError, ProviderIo};
+
+    let store = Store::new(DEFAULT_PROVIDERS);
+    let context = CommandContext::load(&store.root, Overrides::default(), &REGISTRY).unwrap();
+    let io = ProviderIo::system(Arc::new(unanswered::Unanswered));
+    assert!(matches!(
+        catalog(&context, &io, "codex"),
+        Err(CommandError::Adapter(AdapterError::Timeout(message)))
+            if message == "app-server sin respuesta a model/list"
+    ));
+}

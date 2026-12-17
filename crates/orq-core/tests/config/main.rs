@@ -1,6 +1,3 @@
-use std::fs;
-use std::path::PathBuf;
-
 use orq_core::config::{
     Config, Policy, Prohibition, ValidationRegistry, detect_new_versions, find_model,
     find_provider, load, load_values, parse_document, prohibition, resolve_effort,
@@ -124,25 +121,6 @@ fn entry<'a>(items: &'a mut Value, id: &str) -> &'a mut Value {
         .iter_mut()
         .find(|item| item["id"] == id)
         .unwrap()
-}
-
-fn source_skill() -> PathBuf {
-    std::env::var_os("ORQ_PYTHON_SKILL_DIR")
-        .map(PathBuf::from)
-        .expect("ORQ_PYTHON_SKILL_DIR")
-}
-
-#[test]
-#[ignore = "requires an explicitly supplied read-only reference skill"]
-fn test_configuracion_real_valida() {
-    let source = source_skill();
-    let providers = fs::read_to_string(source.join("proveedores.json")).unwrap();
-    let policy = fs::read_to_string(source.join("politica.json")).unwrap();
-    let (typed_providers, typed_policy) = load(&providers, &policy, &registry()).unwrap();
-    assert!(
-        validate_providers(&serde_json::to_value(typed_providers).unwrap(), &registry()).is_empty()
-    );
-    assert!(validate_policy(&serde_json::to_value(typed_policy).unwrap()).is_empty());
 }
 
 #[test]
@@ -421,14 +399,6 @@ fn test_detectar_versiones_nuevas_en_catalogo() {
             .collect::<Vec<_>>(),
         [("claude-opus-5-5", "claude-opus-5-6")]
     );
-}
-
-#[test]
-#[ignore = "requires an explicitly supplied read-only reference skill"]
-fn test_plantilla_brief_incluye_dependencias_y_limite_informe() {
-    let brief = fs::read_to_string(source_skill().join("plantillas/brief.md")).unwrap();
-    assert!(brief.contains("Nunca reimplementes a mano"));
-    assert!(brief.contains("resumen ejecutivo de 10–15 líneas"));
 }
 
 #[test]

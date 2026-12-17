@@ -1110,3 +1110,91 @@ fn cli_select_marks_launch_confirmation_family_and_validates_policy_field() {
             .contains("familias_confirmacion_lanzamiento: lista de cadenas no vacías")
     );
 }
+
+#[test]
+fn seleccionar_help_documents_forced_choice() {
+    let output = Orq::new().run(&["seleccionar", "--help"]);
+    assert_eq!(output.status.code(), Some(0));
+    let help = text(&output.stdout);
+    for flag in ["--forzar", "--motivo", "--excluir"] {
+        assert!(help.contains(flag), "{flag}");
+    }
+}
+
+fn low_risk_task(id: Value) -> Value {
+    json!({"id": id, "rol": "implementacion", "complejidad": 1, "criticidad": "baja",
+           "categorias": ["documentacion"], "verificable": true, "reversible": true})
+}
+
+#[test]
+fn exploration_follows_recorded_selections_of_the_execution() {
+    let orq = Orq::new();
+    let mut config: Value = serde_json::from_str(&read_fixture("proveedores.json")).unwrap();
+    config["proveedores"][0]["modelos"][2]["gama"] = json!("ligero");
+    let config_path = orq.dir.path().join("proveedores.json");
+    fs::write(&config_path, config.to_string()).unwrap();
+    orq.apply(json!([["ejecucion", {"id": "E", "orquestador_proveedor": "sim", "orquestador_modelo": "a"}]]));
+    let capacity = orq.capacity();
+    let select = |task: Value, extra: &[&str]| {
+        let task = task.to_string();
+        let mut args = vec!["seleccionar", "--tarea", &task, "--capacidad", &capacity];
+        args.extend(extra);
+        let output = orq.run_with_config(&config_path, &args, None);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let selections: Vec<Value> = (0..5)
+        .map(|index| {
+            select(
+                low_risk_task(json!(format!("T{index}"))),
+                &["--ejecucion", "E", "--registrar"],
+            )
+        })
+        .collect();
+    let explorations: Vec<&Value> = selections
+        .iter()
+        .map(|selection| &selection["exploracion"])
+        .collect();
+    assert_eq!(explorations, [false, false, false, false, true]);
+    assert_eq!(chosen_model(&selections[4]), "c");
+    assert_eq!(
+        select(low_risk_task(json!("T5")), &[])["exploracion"],
+        false
+    );
+}
+
+#[test]
+fn task_numeric_id_and_decimal_complexity_follow_the_contract() {
+    let orq = Orq::new();
+    let numeric = orq.select(low_risk_task(json!(13)), &[]);
+    assert_eq!(numeric["tarea"], 13);
+    assert_eq!(numeric["autorizacion_pendiente"]["tarea_id"], 13);
+    let mut decimal = low_risk_task(json!("T"));
+    decimal["complejidad"] = json!(2.5);
+    let selection = orq.select(decimal, &[]);
+    assert!(
+        selection["explicacion"]
+            .as_str()
+            .unwrap()
+            .starts_with("Tarea: T (documentacion, complejidad 2.5, criticidad baja).\n"),
+        "{}",
+        selection["explicacion"]
+    );
+}
+
+#[test]
+fn read_queries_leave_no_sqlite_sidecars() {
+    let orq = Orq::seeded();
+    for args in [
+        &["historial", "--json"][..],
+        &["stats", "--json"],
+        &["modelo", "listar", "--json"],
+    ] {
+        orq.json(args);
+        for suffix in ["-wal", "-shm"] {
+            let mut sidecar = orq.db().into_os_string();
+            sidecar.push(suffix);
+            assert!(!Path::new(&sidecar).exists(), "{args:?}{suffix}");
+        }
+    }
+}

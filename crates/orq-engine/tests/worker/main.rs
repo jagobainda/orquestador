@@ -1261,3 +1261,39 @@ fn relative_resets_accept_spaces_between_units() {
     }
     assert_eq!(quota_reset("Resets in a while", finished), None);
 }
+
+#[test]
+fn closing_a_launch_keeps_existing_metrics_and_evidences() {
+    let case = Case::new();
+    let assignment = case.seed_assignment();
+    let history = case.history();
+    rusqlite::Connection::open(&history)
+        .unwrap()
+        .execute(
+            "UPDATE asignaciones SET metricas=?, evidencias=? WHERE id=?",
+            (r#"{"turnos":1}"#, r#"["x"]"#, assignment),
+        )
+        .unwrap();
+    let policy = policy();
+    let causes = causes(&policy);
+    let integration = integration("prueba-cli");
+    let mut worker = case.worker(&integration, "SALIDA=0");
+    worker.assignment = Some(Assignment {
+        id: assignment,
+        history: &history,
+        causes: &causes,
+    });
+    assert!(launch(worker).unwrap().completed());
+    let (state, cause, metrics) = closed_row(&history, assignment);
+    assert_eq!((state.as_str(), cause), ("terminado", None));
+    assert_eq!(metrics.as_deref(), Some(r#"{"turnos":1}"#));
+    let evidences: Option<String> = rusqlite::Connection::open(&history)
+        .unwrap()
+        .query_row(
+            "SELECT evidencias FROM asignaciones WHERE id=?",
+            [assignment],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(evidences.as_deref(), Some(r#"["x"]"#));
+}

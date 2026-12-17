@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 use std::env;
 use std::fs;
-use std::io::{self, BufRead, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process;
 use std::thread;
@@ -25,6 +26,9 @@ fn main() {
     }
     if name == "codex" && first == Some("app-server") {
         return app_server();
+    }
+    if name == "kimi" && first == Some("web") {
+        return web(&args);
     }
     if name == "claude" && args.iter().any(|arg| arg == "/usage") {
         print!("{}", response("claude-usage.jsonl").unwrap_or_default());
@@ -76,6 +80,44 @@ fn app_server() {
         writeln!(stdout, "{{\"id\":{id},\"result\":{}}}", result.trim()).unwrap();
         stdout.flush().unwrap();
     }
+}
+
+fn web(args: &[String]) {
+    let port = args
+        .iter()
+        .position(|arg| arg == "--port")
+        .and_then(|index| args.get(index + 1))
+        .unwrap();
+    let listener = TcpListener::bind(format!("127.0.0.1:{port}")).unwrap();
+    println!("Token: prueba");
+    io::stdout().flush().unwrap();
+    let (mut stream, _) = listener.accept().unwrap();
+    let mut request = String::new();
+    for line in BufReader::new(stream.try_clone().unwrap()).lines() {
+        let line = line.unwrap();
+        if line.is_empty() {
+            break;
+        }
+        request.push_str(&line);
+        request.push('\n');
+    }
+    let path = request.split_whitespace().nth(1).unwrap_or_default();
+    let authorized = request
+        .lines()
+        .any(|line| line.eq_ignore_ascii_case("authorization: Bearer prueba"));
+    let (status, body) = match authorized
+        .then(|| response(&format!("kimi{}.json", path.replace('/', "_"))))
+        .flatten()
+    {
+        Some(body) => ("200 OK", body),
+        None => ("404 Not Found", String::new()),
+    };
+    write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
 }
 
 fn number_after<'a>(line: &'a str, key: &str) -> Option<&'a str> {

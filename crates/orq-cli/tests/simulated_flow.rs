@@ -701,7 +701,7 @@ fn un_fallo_tras_arrancar_no_cierra_la_asignacion() {
         )
         .unwrap();
     let output = flow
-        .launch_command("SALIDA=0", &["--asignacion", &assignment])
+        .launch_command("HIJO\nDORMIR=60", &["--asignacion", &assignment])
         .output()
         .unwrap();
     let stderr = text(&output.stderr);
@@ -710,5 +710,44 @@ fn un_fallo_tras_arrancar_no_cierra_la_asignacion() {
     assert_eq!(
         flow.assignment_row(&assignment),
         json!(["lanzado", null, null, null])
+    );
+    let meta: Value =
+        serde_json::from_str(&fs::read_to_string(flow.path("meta.json")).unwrap()).unwrap();
+    assert_eq!(meta["estado"], "en_curso");
+    let pid = u32::try_from(meta["pid"].as_u64().unwrap()).unwrap();
+    assert!(pid > 0);
+    wait_for(|| !pid_is_alive(pid));
+    assert!(flow.grandchild().is_none());
+    assert!(!flow.path("informe.md").exists());
+}
+
+#[test]
+fn quota_warnings_name_unbudgeted_meters_with_unknown_remaining() {
+    let flow = Flow::new();
+    let reading = flow.write(
+        "cuota.json",
+        &json!({
+            "proveedor": "sim",
+            "fuente": "manual",
+            "hora": "2026-11-05T12:00:00+00:00",
+            "medidores": [
+                {"id": "sim:7d", "scope": null, "limit_id": "sim-7d", "restante_pct": null},
+                {"id": "sim:5h", "scope": {"modelo": "a"}, "restante_pct": 42.5}
+            ],
+            "avisos": []
+        })
+        .to_string(),
+    );
+    let mut command = flow.command(&["cuota", "--proveedor", "sim"]);
+    command.env("ORQUESTADOR_SIMULADO_CUOTA", reading);
+    let output = command.output().unwrap();
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let quota: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        quota["avisos"],
+        json!([
+            "sim: medidor sim:7d (scope/limit sim-7d) sin presupuesto en proveedores.json: restante desconocido",
+            r#"sim: medidor sim:5h (scope/limit {"modelo":"a"}) sin presupuesto en proveedores.json: 42.5 % restante"#
+        ])
     );
 }

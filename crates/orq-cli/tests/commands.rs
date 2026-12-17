@@ -162,6 +162,20 @@ impl Orq {
         fs::write(self.path(name), body).unwrap();
         self.text_path(name)
     }
+
+    fn change_provider(&self, id: &str, change: impl FnOnce(&mut Value)) -> Value {
+        let mut config: Value =
+            serde_json::from_str(&fs::read_to_string(&self.config).unwrap()).unwrap();
+        let provider = config["proveedores"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|provider| provider["id"] == id)
+            .unwrap();
+        change(provider);
+        fs::write(&self.config, config.to_string()).unwrap();
+        config
+    }
 }
 
 fn output(mut command: Command, stdin: Option<&str>) -> Output {
@@ -670,6 +684,27 @@ fn check_reports_catalog_differences_in_order() {
         );
     }
 
+    let catalog = orq.json(&["modelos", "--proveedor", "antigravity"]);
+    let ids: Vec<&str> = catalog
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|model| model["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "gemini-4-neon",
+            "gemini-4-hydrogen",
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "gemini-pro-orchestrator-neon",
+            "gemini-4-carbon",
+            "gemini-3.7-flash"
+        ]
+    );
+    assert_eq!(catalog[5]["esfuerzos"], json!(["high"]));
+
     let no_flag = orq.json(&["comprobar"]);
     assert!(no_flag["antigravity"].get("avisos_catalogo").is_none());
     assert!(check["claude"].get("avisos_catalogo").is_none());
@@ -864,15 +899,10 @@ fn proveedor_activar_y_desactivar_persisten_en_la_configuracion() {
 #[test]
 fn proveedor_sin_verificar_no_se_activa() {
     let orq = Orq::installed();
-    let mut config: Value =
-        serde_json::from_str(&fs::read_to_string(&orq.config).unwrap()).unwrap();
-    for provider in config["proveedores"].as_array_mut().unwrap() {
-        if provider["id"] == "kimi" {
-            provider["habilitado"] = json!(false);
-            provider["estado_verificacion"] = json!("pendiente");
-        }
-    }
-    fs::write(&orq.config, config.to_string()).unwrap();
+    let config = orq.change_provider("kimi", |kimi| {
+        kimi["habilitado"] = json!(false);
+        kimi["estado_verificacion"] = json!("pendiente");
+    });
     let stderr = orq.fails(&["proveedor", "activar", "kimi"], 2);
     assert!(stderr.starts_with("error: "));
     let stored: Value = serde_json::from_str(&fs::read_to_string(&orq.config).unwrap()).unwrap();
@@ -921,6 +951,20 @@ fn errores_de_argumentos_en_castellano() {
         "{invalid}"
     );
     assert!(invalid.contains("[valores posibles: "));
+    let not_a_number = output(orq.command(&["historial", "--ultimos", "x"]), None);
+    assert_eq!(not_a_number.status.code(), Some(2));
+    let not_a_number = text(&not_a_number.stderr);
+    assert!(
+        not_a_number.starts_with("error: valor no válido 'x' para '--ultimos"),
+        "{not_a_number}"
+    );
+    let without_command = output(orq.bare(), None);
+    assert_eq!(without_command.status.code(), Some(2));
+    let without_command = text(&without_command.stderr);
+    assert_eq!(
+        without_command,
+        "error: 'orq' necesita una orden\n\nPara más información, prueba '--help'.\n"
+    );
     let help = output(orq.command(&["--help"]), None);
     assert_eq!(help.status.code(), Some(0));
     assert!(help.stderr.is_empty());
@@ -1248,4 +1292,403 @@ fn comprobar_y_cuota_sustituyen_avisos_previos_del_proveedor() {
             .any(|w| w.as_str().unwrap().starts_with("codex: medidor "))
     );
     assert!(warnings.iter().any(|w| w == "aviso ajeno"));
+}
+
+#[test]
+fn cuota_manual_prevalece_sobre_el_proveedor_y_conserva_la_lectura() {
+    let orq = Orq::new();
+    let reading = orq.json(&[
+        "cuota",
+        "--proveedor",
+        "inexistente",
+        "--presupuesto",
+        "codex-suscripcion",
+        "--restante",
+        "105.25",
+        "--hora",
+        "arbitraria",
+    ]);
+    let observation = json!({"restante_pct": 105.25, "bloqueado": false, "fuente": "manual: usuario",
+                             "hora": "arbitraria", "ventanas": []});
+    assert_eq!(
+        reading,
+        json!({"lectura": observation, "presupuestos": {"codex-suscripcion": observation}, "avisos": []})
+    );
+}
+
+#[test]
+fn cancelar_valida_la_configuracion_antes_de_escribir() {
+    let orq = Orq::installed();
+    let mut policy: Value =
+        serde_json::from_str(&fs::read_to_string(&orq.policy).unwrap()).unwrap();
+    policy["seleccion"]["peso_fuente"]["trabajador"] = json!(1);
+    fs::write(&orq.policy, policy.to_string()).unwrap();
+    let meta = orq.path("m.json");
+    let stderr = orq.fails(&["cancelar", "--meta", &meta.display().to_string()], 2);
+    assert_eq!(
+        stderr,
+        "Configuración no válida:\n  - seleccion.peso_fuente: debe definir usuario, objetiva, revision y orquestador\n"
+    );
+    assert!(!orq.path("m.cancelar").exists());
+}
+
+#[test]
+fn comando_rechaza_add_dir_relativo() {
+    let orq = Orq::installed();
+    let relative = Path::new("relativo").join("sub");
+    let stderr = orq.fails(
+        &[
+            "comando",
+            "--proveedor",
+            "claude",
+            "--modelo",
+            "opus",
+            "--rol",
+            "implementacion",
+            "--orquestador",
+            "claude",
+            "--repo",
+            &orq.text_path("d"),
+            "--add-dir",
+            &relative.display().to_string(),
+        ],
+        2,
+    );
+    assert_eq!(
+        stderr,
+        format!(
+            "error: add_dir debe ser una ruta absoluta: {}\n",
+            relative.display()
+        )
+    );
+}
+
+#[test]
+fn solo_el_agente_nativo_no_tiene_cuota_ni_integracion_cli() {
+    let orq = Orq::installed();
+    orq.change_provider("claude", |claude| {
+        claude["integraciones"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|integration| integration["adaptador"] == "claude-agent");
+    });
+    assert_eq!(
+        orq.fails(&["cuota", "--proveedor", "claude"], 1),
+        "claude: sin consulta automática verificada; usa --presupuesto/--restante con la lectura del panel\n"
+    );
+    let command = |orchestrator: Option<&str>| {
+        let mut args = vec![
+            "comando",
+            "--proveedor",
+            "claude",
+            "--modelo",
+            "opus",
+            "--rol",
+            "implementacion",
+        ];
+        args.extend(
+            orchestrator
+                .map(|orchestrator| ["--orquestador", orchestrator])
+                .into_iter()
+                .flatten(),
+        );
+        let repo = orq.text_path("d");
+        args.extend(["--repo", &repo]);
+        orq.fails(&args, 2)
+    };
+    assert_eq!(
+        command(Some("codex")),
+        "error: claude: ninguna integración utilizable desde el orquestador codex\n"
+    );
+    assert_eq!(
+        command(None),
+        "error: claude: ninguna integración utilizable sin orquestador indicado\n"
+    );
+}
+
+#[test]
+fn comprobar_no_sondea_proveedores_deshabilitados() {
+    let orq = Orq::installed();
+    orq.change_provider("kimi", |kimi| kimi["habilitado"] = json!(false));
+    let check = orq.json(&["comprobar"]);
+    assert_eq!(
+        check["kimi"],
+        json!({"habilitado": false, "estado_verificacion": "verificado"})
+    );
+    assert_eq!(check["codex"]["codex-cli"]["ok"], true);
+}
+
+#[test]
+fn sin_ejecutables_las_consultas_lo_dicen() {
+    let orq = Orq::new();
+    assert_eq!(
+        orq.fails(&["modelos", "--proveedor", "codex"], 2),
+        "error: no se encuentra 'codex' en PATH\n"
+    );
+    assert_eq!(
+        orq.fails(&["cuota", "--proveedor", "kimi"], 2),
+        "error: no se encuentra 'kimi' en PATH\n"
+    );
+    let missing = |executable: &str| format!("no se encuentra '{executable}' en PATH");
+    let probe = |executable: &str| json!({"ok": false, "detalle": missing(executable)});
+    assert_eq!(
+        orq.json(&["comprobar", "--catalogo"]),
+        json!({
+            "claude": {
+                "claude-agent": {"ok": null, "detalle": "comprobar en la sesión: esquema real de la herramienta Agent"},
+                "claude-cli": probe("claude")
+            },
+            "codex": {"codex-cli": probe("codex"), "catalogo": format!("error: {}", missing("codex"))},
+            "kimi": {"kimi-cli": probe("kimi"), "catalogo": format!("error: {}", missing("kimi"))},
+            "antigravity": {"antigravity-cli": probe("agy"), "catalogo": format!("error: {}", missing("agy"))}
+        })
+    );
+}
+
+#[test]
+fn registrar_tarea_de_ejecucion_inexistente_falla_sin_escribir() {
+    let orq = Orq::new();
+    let task = json!({"ejecucion_id": "NO", "id": "T1", "rol": "implementacion",
+                      "categorias": ["implementacion"], "complejidad": 2, "criticidad": "media"});
+    let stderr = orq.fails(&["registrar", "tarea", "--datos", &task.to_string()], 1);
+    assert_eq!(
+        stderr,
+        "error: error del histórico SQLite: FOREIGN KEY constraint failed\n"
+    );
+    let tasks: i64 = rusqlite::Connection::open(orq.path("d").join("h.sqlite3"))
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM tareas", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(tasks, 0);
+}
+
+#[test]
+fn capacidad_exige_orquestador_proveedor_modelo() {
+    let orq = Orq::new();
+    let capacity = orq.capacity();
+    assert_eq!(
+        orq.fails(
+            &[
+                "capacidad",
+                "--orquestador",
+                "claude",
+                "--capacidad",
+                &capacity
+            ],
+            1
+        ),
+        "error: --orquestador debe tener la forma proveedor/modelo\n"
+    );
+    assert!(!orq.path("capacidad.json").exists());
+}
+
+#[test]
+fn validar_plan_rechaza_json_no_valido() {
+    let orq = Orq::new();
+    let result = output(orq.command(&["validar-plan", "-"]), Some("{broken"));
+    assert_eq!(result.status.code(), Some(1));
+    let stderr = text(&result.stderr);
+    assert!(stderr.starts_with("error: JSON no válido"), "{stderr}");
+}
+
+#[test]
+fn registrar_rechaza_datos_que_no_son_un_objeto() {
+    let orq = Orq::new();
+    for kind in [
+        "ejecucion",
+        "fin-ejecucion",
+        "tarea",
+        "asignacion",
+        "cierre",
+        "evaluacion",
+    ] {
+        let result = output(
+            orq.command(&["registrar", kind, "--datos", "-"]),
+            Some("[]"),
+        );
+        assert_eq!(result.status.code(), Some(1), "{kind}");
+        assert_eq!(
+            text(&result.stderr),
+            "error: --datos debe ser un objeto JSON\n",
+            "{kind}"
+        );
+    }
+    assert!(!orq.path("d").join("h.sqlite3").exists());
+}
+
+#[test]
+fn lanzar_rechaza_la_integracion_nativa() {
+    let orq = Orq::installed();
+    let brief = orq.write("b.md", "encargo");
+    let meta = orq.path("m.json");
+    let stderr = orq.fails(
+        &[
+            "lanzar",
+            "--proveedor",
+            "claude",
+            "--modelo",
+            "opus",
+            "--rol",
+            "implementacion",
+            "--orquestador",
+            "claude",
+            "--repo",
+            &orq.text_path("d"),
+            "--brief",
+            &brief,
+            "--meta",
+            &meta.display().to_string(),
+        ],
+        1,
+    );
+    assert_eq!(
+        stderr,
+        "integración nativa: lánzala con la herramienta del orquestador usando 'comando'\n"
+    );
+    assert!(!meta.exists());
+}
+
+#[test]
+fn comando_no_modifica_el_historico() {
+    let orq = Orq::installed();
+    orq.record(
+        "ejecucion",
+        json!({"id": "E1", "orquestador_proveedor": "claude", "orquestador_modelo": "claude-opus-5-5"}),
+    );
+    let history = orq.path("d").join("h.sqlite3");
+    let before = fs::read(&history).unwrap();
+    orq.json(&[
+        "comando",
+        "--proveedor",
+        "codex",
+        "--modelo",
+        "gpt-6.1-sol",
+        "--rol",
+        "implementacion",
+        "--repo",
+        &orq.text_path("d"),
+    ]);
+    assert_eq!(fs::read(&history).unwrap(), before);
+    for sidecar in ["h.sqlite3-wal", "h.sqlite3-shm"] {
+        assert!(!orq.path("d").join(sidecar).exists(), "{sidecar}");
+    }
+}
+
+#[test]
+fn quota_warning_prints_a_structured_scope_as_compact_json() {
+    let orq = Orq::installed();
+    let report = json!({"type": "assistant", "usage_report": {
+        "session": {"total_cost_usd": 0},
+        "rate_limits": {"limits": [
+            {"kind": "session", "group": "session", "percent": 19, "resets_at": null,
+             "scope": null, "severity": "normal", "is_active": true},
+            {"kind": "weekly_scoped", "group": "weekly", "percent": 8, "resets_at": null,
+             "scope": {"model": {"display_name": "Fable"}, "surface": null},
+             "severity": "normal", "is_active": false}]}}});
+    orq.respond("claude-usage.jsonl", &format!("{report}\n"));
+    let quota = orq.json(&["cuota", "--proveedor", "claude"]);
+    assert_eq!(
+        quota["avisos"],
+        json!([
+            r#"claude: medidor weekly_scoped (scope/limit {"model":{"display_name":"Fable"},"surface":null}) sin presupuesto en proveedores.json: 92 % restante"#
+        ])
+    );
+}
+
+#[test]
+fn cuota_y_catalogo_de_kimi_leen_la_api_local_de_su_servidor_web() {
+    let orq = Orq::installed();
+    orq.respond(
+        "kimi_api_v1_oauth_usage.json",
+        r#"{"code":0,"msg":"ok","data":{"kind":"ok","quota":{"usages":{"limit5h":{"usedRatio":0.2675,"resetAt":"2026-11-05T20:57:19Z"},"monthTotal":{"usedRatio":0.2864,"resetAt":"2026-12-04T00:00:00Z"}},"extraUsage":null}}}"#,
+    );
+    orq.respond(
+        "kimi_api_v1_models.json",
+        r#"{"code":0,"data":{"items":[{"model":"kimi-code/k3.1-pro","display_name":"K3.1 Pro","support_efforts":["low","high"],"default_effort":"high"}]}}"#,
+    );
+    let quota = orq.json(&["cuota", "--proveedor", "kimi"]);
+    let budget = &quota["presupuestos"]["kimi-suscripcion"];
+    assert_eq!(budget["restante_pct"], 71.4, "{quota}");
+    assert_eq!(budget["fuente"], "kimi-usages");
+    let windows: Vec<&Value> = budget["ventanas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|window| &window["id"])
+        .collect();
+    assert_eq!(windows, ["limit5h", "monthTotal"]);
+    assert_eq!(quota["avisos"], json!([]));
+    assert_eq!(
+        orq.json(&["modelos", "--proveedor", "kimi"]),
+        json!([{"id": "kimi-code/k3.1-pro", "nombre": "K3.1 Pro", "esfuerzos": ["low", "high"],
+                "esfuerzo_predeterminado": "high"}])
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn comprobar_y_comando_usan_el_ejecutable_nativo_tras_el_shim_npm() {
+    let orq = Orq::installed();
+    let bin = orq.path("bin");
+    fs::remove_file(bin.join("claude.exe")).unwrap();
+    fs::write(bin.join("claude.cmd"), "@echo shim-fixture\r\n").unwrap();
+    let delegate = bin.join(r"node_modules\@anthropic-ai\claude-code\bin\claude.exe");
+    fs::create_dir_all(delegate.parent().unwrap()).unwrap();
+    fs::copy(fake_cli(), &delegate).unwrap();
+    let check = orq.json(&["comprobar"]);
+    assert_eq!(
+        check["claude"]["claude-cli"],
+        json!({"ok": true, "version": "claude 9.9.9 (falso)", "detalle": null})
+    );
+    let extra = orq.path("a&b");
+    fs::create_dir_all(&extra).unwrap();
+    let extra = extra.display().to_string();
+    let command = orq.json(&[
+        "comando",
+        "--proveedor",
+        "claude",
+        "--modelo",
+        "opus",
+        "--rol",
+        "implementacion",
+        "--orquestador",
+        "codex",
+        "--repo",
+        &orq.text_path("d"),
+        "--add-dir",
+        &extra,
+    ]);
+    assert_eq!(
+        command["argv"][0],
+        bin.join("claude.cmd").display().to_string()
+    );
+    assert_eq!(add_dirs(&command), [extra.as_str()]);
+    let meta = orq.path("m.json");
+    let stderr = orq.fails(
+        &[
+            "lanzar",
+            "--proveedor",
+            "claude",
+            "--modelo",
+            "opus",
+            "--rol",
+            "implementacion",
+            "--orquestador",
+            "codex",
+            "--repo",
+            &orq.text_path("d"),
+            "--add-dir",
+            &extra,
+            "--brief",
+            &orq.write("b.md", "encargo"),
+            "--meta",
+            &meta.display().to_string(),
+        ],
+        2,
+    );
+    assert_eq!(
+        stderr,
+        format!("error: argumento con metacaracteres de cmd.exe no permitido: {extra:?}\n")
+    );
+    assert!(!meta.exists());
 }

@@ -171,10 +171,12 @@ pub fn usage_message(error: &clap::Error) -> String {
             }
             _ => "faltan argumentos obligatorios".into(),
         },
-        ErrorKind::MissingSubcommand => format!(
-            "'{}' necesita una orden",
-            text(ContextKind::InvalidSubcommand).unwrap_or("orq")
-        ),
+        ErrorKind::MissingSubcommand | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
+            format!(
+                "'{}' necesita una orden",
+                text(ContextKind::InvalidSubcommand).unwrap_or("orq")
+            )
+        }
         ErrorKind::ArgumentConflict => {
             format!("el argumento '{argument}' no se puede repetir ni combinar así")
         }

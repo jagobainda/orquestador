@@ -627,6 +627,14 @@ fn literal_messages_name_the_rejected_values() {
                 .to_owned(),
         ),
         (
+            task(json!({"criticidad": "urgente", "categorias": ["inexistente"]})),
+            "tarea.categorias: 'inexistente' no están en la taxonomía ('arquitectura', \
+             'bases-de-datos', 'debugging', 'devops', 'documentacion', 'implementacion', \
+             'integracion-apis', 'investigacion', 'refactorizacion', 'rendimiento', 'revision', \
+             'seguridad', 'testing')"
+                .to_owned(),
+        ),
+        (
             task(json!({"subcategoria": "visual"})),
             "tarea.subcategoria: 'visual' no pertenece a 'testing'".to_owned(),
         ),
@@ -651,6 +659,10 @@ fn literal_messages_name_the_rejected_values() {
             "descripcion: máximo 200 caracteres; guarda el detalle en el scratchpad".to_owned(),
         ),
         (
+            task(json!({"descripcion": "ñ".repeat(201)})),
+            "descripcion: máximo 200 caracteres; guarda el detalle en el scratchpad".to_owned(),
+        ),
+        (
             task(json!({"descripcion": 7})),
             "descripcion: debe ser texto".to_owned(),
         ),
@@ -658,6 +670,9 @@ fn literal_messages_name_the_rejected_values() {
     for (value, expected) in cases {
         assert_eq!(rejected(fixture.task(value)), expected);
     }
+    fixture
+        .task(task(json!({"id": "M200", "descripcion": "ñ".repeat(200)})))
+        .unwrap();
     let mut missing = task(json!({}));
     missing.as_object_mut().unwrap().remove("ejecucion_id");
     assert_eq!(
@@ -1259,5 +1274,85 @@ fn execution_explorations_follow_the_stored_selection_flags() {
             .execution_explorations("otra")
             .unwrap()
             .is_empty()
+    );
+}
+
+#[test]
+fn escaped_and_unescaped_stored_categories_read_alike() {
+    let mut fixture = Fixture::new();
+    let ids = fixture.seed("E", 2);
+    let raw = fixture.raw();
+    for (id, stored) in ids.iter().zip([r#"["dise\u00f1o"]"#, r#"["diseño"]"#]) {
+        raw.execute(
+            "UPDATE tareas SET categorias=? WHERE id=(SELECT tarea_id FROM asignaciones WHERE id=?)",
+            (stored, id),
+        )
+        .unwrap();
+    }
+    let samples = fixture
+        .history
+        .assignments_with_evaluations(None, None)
+        .unwrap();
+    assert_eq!(samples.len(), 2);
+    for sample in samples {
+        assert_eq!(sample["categorias"], json!(["diseño"]));
+    }
+}
+
+#[test]
+fn a_failed_statement_rolls_back_the_whole_write() {
+    let mut fixture = Fixture::new();
+    execution(&mut fixture, "E", "claude", "opus");
+    let raw = fixture.raw();
+    raw.execute_batch(
+        "CREATE TRIGGER rechaza_tarea AFTER INSERT ON tareas BEGIN \
+         UPDATE ejecuciones SET estado='sin-confirmar'; SELECT RAISE(FAIL, 'fixture-write'); END",
+    )
+    .unwrap();
+    let state = || -> String {
+        raw.query_row("SELECT estado FROM ejecuciones WHERE id='E'", [], |row| {
+            row.get(0)
+        })
+        .unwrap()
+    };
+    let before = state();
+    let error = fixture
+        .task(json!({
+            "ejecucion_id": "E", "id": "T", "rol": "implementacion",
+            "categorias": ["testing"], "complejidad": 2, "criticidad": "baja"
+        }))
+        .unwrap_err();
+    assert!(error.to_string().contains("fixture-write"), "{error}");
+    assert_eq!(state(), before);
+    let tasks: i64 = raw
+        .query_row("SELECT COUNT(*) FROM tareas", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(tasks, 0);
+}
+
+#[test]
+fn an_unconfigured_adapter_is_recorded_as_given() {
+    let mut fixture = Fixture::new();
+    execution(&mut fixture, "E", "claude", "opus");
+    fixture
+        .task(json!({
+            "ejecucion_id": "E", "id": "T", "rol": "implementacion",
+            "categorias": ["testing"], "complejidad": 2, "criticidad": "baja"
+        }))
+        .unwrap();
+    let id = fixture
+        .history
+        .record_assignment(&data(json!({
+            "ejecucion_id": "E", "tarea_id": "T", "proveedor": "sim", "modelo": "a",
+            "adaptador": "otro"
+        })))
+        .unwrap();
+    assert_eq!(
+        column(
+            &fixture,
+            "SELECT adaptador FROM asignaciones WHERE id=?",
+            id
+        ),
+        "otro"
     );
 }

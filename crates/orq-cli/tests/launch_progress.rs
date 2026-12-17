@@ -909,3 +909,30 @@ fn external_termination_without_classification_sets_infrastructure_cause() {
         ("fallido".into(), Some("infraestructura".into()), None)
     );
 }
+
+#[test]
+fn a_relative_repo_is_rejected_before_writing_the_combined_brief() {
+    let orq = Orq::new();
+    let kimi = &PROVIDERS[2];
+    let meta = orq.path("m.json");
+    let output = orq
+        .command()
+        .args([
+            "lanzar".into(),
+            format!("--proveedor={}", kimi.id),
+            format!("--modelo={}", kimi.model),
+            "--rol=implementacion".into(),
+            "--repo=relativo".into(),
+            format!("--brief={}", orq.brief("b.md", "Pista")),
+            format!("--meta={}", meta.display()),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(
+        text(&output.stderr),
+        "error: repo debe ser una ruta absoluta\n"
+    );
+    assert!(!orq.path("m.brief.md").exists());
+    assert!(!meta.exists());
+}

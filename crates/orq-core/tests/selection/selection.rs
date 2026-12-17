@@ -1627,7 +1627,7 @@ fn test_texts_without_task_id_or_orchestrator() {
 }
 
 #[test]
-fn test_statistics_operational_only_adr_0012() {
+fn test_statistics_operational_only() {
     let mut fixture = Fixture::new();
     for category in ["implementacion", "revision"] {
         fixture.seed(
