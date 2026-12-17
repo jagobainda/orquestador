@@ -32,7 +32,8 @@ impl Assignment<'_> {
         root: &DataRoot,
         work: impl FnOnce(&mut History) -> Result<T, HistoryError>,
     ) -> Result<T, LaunchError> {
-        let _lock = (self.history == root.history())
+        let _lock = root
+            .holds(self.history)
             .then(|| portable::lock_shared(root).map_err(access(&root.data_lock())))
             .transpose()?;
         Ok(work(&mut History::open(self.history)?)?)

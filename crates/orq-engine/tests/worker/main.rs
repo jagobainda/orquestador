@@ -31,7 +31,7 @@ use orq_engine::store::paths::{DataFiles, DataRoot, PathEnv};
 use orq_engine::store::portable::replace;
 use orq_engine::supervisor::process::pid_is_alive;
 use orq_engine::supervisor::worker::{
-    Assignment, LaunchError, LaunchOutcome, WorkerLaunch, cancel, launch,
+    Assignment, LaunchError, LaunchOutcome, WorkerLaunch, cancel, close_unstarted, launch,
 };
 use regex::Regex;
 use serde_json::{Map, Value, json};
@@ -793,6 +793,29 @@ fn missing_assignment_is_rejected_before_any_write() {
     assert_eq!(error.to_string(), "asignación 999 inexistente");
     assert!(!case.meta().exists());
     assert!(!case.scratch.join("meta.stdout.log").exists());
+}
+
+#[test]
+fn a_root_history_named_with_another_case_waits_for_the_data_lock() {
+    let case = Case::new();
+    fs::create_dir_all(case.root.path()).unwrap();
+    drop(History::open(&case.root.history()).unwrap());
+    let policy = policy();
+    let causes = causes(&policy);
+    let history = case.root.path().join("HISTORICO.SQLITE3");
+    let assignment = Assignment {
+        id: 1,
+        history: &history,
+        causes: &causes,
+    };
+    let exclusive = case.root.lock_exclusive().unwrap();
+    thread::scope(|scope| {
+        let closing = scope.spawn(|| close_unstarted(&assignment, &case.root));
+        thread::sleep(Duration::from_millis(500));
+        assert!(!closing.is_finished());
+        drop(exclusive);
+        closing.join().unwrap().unwrap();
+    });
 }
 
 #[test]
