@@ -5,7 +5,7 @@ use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OpenFlags};
 
 use super::{HISTORY, PortableError, invalid};
-use crate::store::legacy::BUSY_TIMEOUT;
+use crate::store::history::BUSY_TIMEOUT;
 
 pub(crate) fn snapshot(source: &Path, destination: &Path) -> Result<(), PortableError> {
     let target = destination

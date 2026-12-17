@@ -504,7 +504,7 @@ fn quota_reads_every_group_and_window_without_a_turn() {
 }
 
 #[test]
-fn quota_parser_keeps_python_warnings_slugs_and_clamps() {
+fn quota_parser_keeps_warnings_slugs_and_clamps() {
     let unknown =
         "sin respuesta JSON de agy -p /usage: tratar la cuota como desconocida, no como libre";
     let no_groups = "sin grupos de cuota en agy -p /usage: no prueba capacidad ilimitada";
@@ -513,12 +513,12 @@ fn quota_parser_keeps_python_warnings_slugs_and_clamps() {
         (String::new(), unknown.to_owned()),
         ("[1]\n{\"otro\":1}\nno json".into(), unknown.into()),
         (json!({"status": "ERROR", "error": "auth"}).to_string(), "agy -p /usage devolvió status=ERROR: cuota desconocida".into()),
-        (json!({"command": {}}).to_string(), "agy -p /usage devolvió status=None: cuota desconocida".into()),
-        (json!({"status": true}).to_string(), "agy -p /usage devolvió status=True: cuota desconocida".into()),
+        (json!({"command": {}}).to_string(), "agy -p /usage devolvió status=null: cuota desconocida".into()),
+        (json!({"status": true}).to_string(), "agy -p /usage devolvió status=true: cuota desconocida".into()),
         (json!({"status": "SUCCESS", "command": {"name": "otro", "data": {"groups": [{}]}}}).to_string(), no_groups.into()),
         (json!({"status": "SUCCESS", "command": {"name": "usage", "data": {"groups": []}}}).to_string(), no_groups.into()),
         (json!({"status": "SUCCESS", "command": null}).to_string(), no_groups.into()),
-        (json!({"status": "SUCCESS", "command": {"name": "usage", "data": {"groups": {"a": 1}}}}).to_string(), empty.into()),
+        (json!({"status": "SUCCESS", "command": {"name": "usage", "data": {"groups": {"a": 1}}}}).to_string(), no_groups.into()),
         (json!({"status": "SUCCESS", "command": {"name": "usage", "data": {"groups": [
             1, {"name": "X", "buckets": [true, {"remaining_fraction": true}, {"remaining_fraction": "0.5"}, {}]}
         ]}}}).to_string(), empty.into()),
@@ -534,7 +534,7 @@ fn quota_parser_keeps_python_warnings_slugs_and_clamps() {
         usage(&groups.to_string())["medidores"],
         json!([
             {"id": "antigravity:monthly", "limit_id": "antigravity", "nombre": "¡¡¡", "duracion_min": null, "consumido_pct": 0.0, "restante_pct": 100.0, "reset": null, "bloqueado": false},
-            {"id": "antigravity:7", "limit_id": "antigravity", "nombre": "¡¡¡", "duracion_min": null, "consumido_pct": 100.0, "restante_pct": 0.0, "reset": null, "bloqueado": true},
+            {"id": "antigravity:ventana", "limit_id": "antigravity", "nombre": "¡¡¡", "duracion_min": null, "consumido_pct": 100.0, "restante_pct": 0.0, "reset": null, "bloqueado": true},
             {"id": "antigravity:ventana", "limit_id": "antigravity", "nombre": null, "duracion_min": null, "consumido_pct": 100.0, "restante_pct": 0.0, "reset": "2026-12-03T00:00:00Z", "bloqueado": true},
             {"id": "m", "limit_id": "mixto-grupo-2", "nombre": "  Mixto__Grupo 2 ", "duracion_min": null, "consumido_pct": 66.7, "restante_pct": 33.3, "reset": null, "bloqueado": false}
         ])

@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-use orq_engine::store::legacy::{History, SCHEMA_V1, SCHEMA_V2};
+use orq_engine::store::history::{History, SCHEMA_V1, SCHEMA_V2};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use support::{fixture, text};
@@ -26,14 +26,14 @@ impl Orq {
     fn seeded() -> Self {
         let orq = Self::new();
         drop(History::open(&orq.db()).unwrap());
-        let legacy_writer = orq.connection();
-        legacy_writer
+        let fixture_writer = orq.connection();
+        fixture_writer
             .pragma_update(None, "foreign_keys", "OFF")
             .unwrap();
-        legacy_writer
+        fixture_writer
             .execute_batch(&fs::read_to_string(fixture("metrics", "historico.sql")).unwrap())
             .unwrap();
-        drop(legacy_writer);
+        drop(fixture_writer);
         orq
     }
 

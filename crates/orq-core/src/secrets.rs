@@ -41,7 +41,7 @@ mod tests {
     }
 
     #[test]
-    fn matches_python_pattern_boundaries() {
+    fn matches_secret_pattern_boundaries() {
         let a = |n| "a".repeat(n);
         let upper = |n| "A".repeat(n);
         case(&format!("sk-{}", a(15)), false, &format!("sk-{}", a(15)));

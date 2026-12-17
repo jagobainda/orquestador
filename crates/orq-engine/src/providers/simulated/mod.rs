@@ -2,7 +2,7 @@ use std::path::Path;
 
 use orq_core::config::Integration;
 use orq_core::provider::{IntegrationDescriptor, IntegrationKind, ProviderDescriptor};
-use orq_core::python::python_iso_seconds;
+use orq_core::time::utc_seconds;
 
 use super::{
     AdapterError, Availability, LaunchRequest, LaunchSpec, ObservedEvent, ObservedRun,
@@ -28,7 +28,7 @@ static DESCRIPTOR: ProviderDescriptor = ProviderDescriptor {
         id: "simulado",
         kind: IntegrationKind::Simulado,
         verified: true,
-        executables: &["python"],
+        executables: &["simulado"],
         features: &[],
         quota_source: Some(QUOTA_SOURCE),
         brief_by_file: false,
@@ -137,7 +137,7 @@ impl ProviderAdapter for Adapter {
             None => Ok(Some(QuotaSnapshot {
                 provider: DESCRIPTOR.id.into(),
                 source: QUOTA_SOURCE.into(),
-                observed_at: python_iso_seconds(io.environment.now()),
+                observed_at: utc_seconds(io.environment.now()),
                 meters: Vec::new(),
                 warnings: vec!["simulado sin telemetría".into()],
                 extra_usage: None,

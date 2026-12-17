@@ -63,7 +63,7 @@ static DESCRIPTORS: [ProviderDescriptor; 1] = [ProviderDescriptor {
             &["agy"],
             Some("antigravity-usage"),
         ),
-        integration("simulado", IntegrationKind::Simulado, &["python"], None),
+        integration("simulado", IntegrationKind::Simulado, &["simulado"], None),
     ],
 }];
 
@@ -1050,7 +1050,7 @@ fn test_no_reintenta_indefinidamente() {
 }
 
 #[test]
-fn unknown_failure_cause_lists_known_causes_in_python_repr_order() {
+fn unknown_failure_cause_lists_known_causes_sorted() {
     let mut fixture = Fixture::new();
     fixture.policy.escalation.causes = serde_json::from_value(json!({"a": {}, "z'z": {}})).unwrap();
     let (failure, _) = failure(SOL, "desconocida");
@@ -1070,7 +1070,7 @@ fn unknown_failure_cause_lists_known_causes_in_python_repr_order() {
     .unwrap_err();
     assert_eq!(
         error.to_string(),
-        r#"causa desconocida: desconocida; usa una de ["z'z", 'a']"#
+        "causa desconocida: desconocida; usa una de 'a', 'z'z'"
     );
 }
 
@@ -1292,7 +1292,7 @@ fn test_revision_prefiere_otro_proveedor_con_cuota_conocida() {
     observe(&mut readings, "kimi-suscripcion", 70);
     assert_chosen(&fixture.select(&review, &readings, options), KIMI);
     let result = fixture.select(&review, &capacity(80, 80), options);
-    assert_chosen(&result, KIMI);
+    assert_chosen(&result, ARGON);
     assert!(
         result
             .limitations
@@ -1418,7 +1418,7 @@ fn test_nuevo_proveedor_solo_con_configuracion() {
     );
     fixture.config.providers.push(serde_json::from_value(json!({
         "id": "nuevo", "nombre": "Proveedor simulado", "habilitado": true, "estado_verificacion": "verificado",
-        "integraciones": [{"adaptador": "simulado", "tipo": "simulado", "ejecutable": "python",
+        "integraciones": [{"adaptador": "simulado", "tipo": "simulado", "ejecutable": "simulado",
                            "escritura": true, "solo_lectura": "forzada"}],
         "orden_esfuerzos": ["bajo", "alto"], "concurrencia_max": 1,
         "timeouts_s": {"exploracion": 60, "implementacion": 60, "integracion": 60, "revision": 60},
@@ -1528,7 +1528,7 @@ fn test_stable_equivalents_and_compact_candidate_order() {
 }
 
 #[test]
-fn test_cyclic_reliability_preferences_match_python() {
+fn test_formerly_cyclic_reliability_preferences_follow_the_total_order() {
     let mut fixture = Fixture::new();
     for (reference, instructions) in [(OPUS, 0.84), (SOL, 0.88), (KIMI, 0.92)] {
         fixture.seed(
@@ -1544,10 +1544,85 @@ fn test_cyclic_reliability_preferences_match_python() {
     let mut readings = capacity(95, 80);
     observe(&mut readings, "kimi-suscripcion", 70);
     let result = fixture.select(&implementation(), &readings, Default::default());
-    assert_chosen(&result, OPUS);
+    assert_chosen(&result, SOL);
     assert_eq!(
         serde_json::to_string_pretty(&result).unwrap(),
-        include_str!("python_cyclic_output.json").trim_end()
+        include_str!("esperado_empates.json").trim_end()
+    );
+}
+
+fn crowd_codex(fixture: &mut Fixture, count: usize) {
+    let template = fixture.model_mut(SOL).clone();
+    let codex = fixture
+        .config
+        .providers
+        .iter_mut()
+        .find(|provider| provider.id == "codex")
+        .unwrap();
+    codex.models = (0..count)
+        .rev()
+        .map(|index| Model {
+            id: format!("m-{index:03}"),
+            alias: None,
+            ..template.clone()
+        })
+        .collect();
+}
+
+#[test]
+fn test_tie_break_has_no_limit_on_equivalent_candidates() {
+    for count in [64, 200] {
+        let mut fixture = Fixture::new();
+        crowd_codex(&mut fixture, count);
+        let result = fixture.select(&implementation(), &capacity(80, 80), Default::default());
+        assert_chosen(&result, "codex/m-000");
+        assert_eq!(result.reason.matches("codex/m-").count(), count - 1);
+        let alternatives = result.reason.split_once("misma gama que ").unwrap().1;
+        assert!(alternatives.starts_with("codex/m-001, codex/m-002, "));
+    }
+}
+
+#[test]
+fn test_tie_break_ignores_the_order_of_the_configuration() {
+    let fixture = Fixture::new();
+    let mut reversed = Fixture::new();
+    reversed.config.providers.reverse();
+    for provider in &mut reversed.config.providers {
+        provider.models.reverse();
+    }
+    let mut observed = capacity(80, 80);
+    observe(&mut observed, "kimi-suscripcion", 80);
+    antigravity(&mut observed, 80, 80, 80);
+    for readings in [capacity(80, 80), observed] {
+        let expected = fixture.select(&implementation(), &readings, Default::default());
+        let actual = reversed.select(&implementation(), &readings, Default::default());
+        assert_eq!(chosen(&actual), chosen(&expected));
+        assert_eq!(actual.reason, expected.reason);
+    }
+}
+
+#[test]
+fn test_texts_without_task_id_or_orchestrator() {
+    let fixture = Fixture::new();
+    let task = Task {
+        id: None,
+        ..implementation()
+    };
+    let result = fixture.select(&task, &capacity(80, 80), Default::default());
+    assert!(
+        result
+            .explanation
+            .starts_with("Tarea sin id (implementacion, "),
+        "{}",
+        result.explanation
+    );
+    let mut codex = fixture.config.providers[1].clone();
+    for integration in &mut codex.integrations {
+        integration.solo_desde = Some("claude".into());
+    }
+    assert_eq!(
+        resolve_integration(&codex, None, None).unwrap_err(),
+        "codex: ninguna integración utilizable sin orquestador indicado"
     );
 }
 
@@ -1579,7 +1654,7 @@ fn test_statistics_operational_only_adr_0012() {
 }
 
 #[test]
-fn test_exact_python_selection_json() {
+fn test_exact_selection_json() {
     let mut fixture = Fixture::new();
     fixture.config.providers.truncate(2);
     for provider in &mut fixture.config.providers {
@@ -1593,7 +1668,7 @@ fn test_exact_python_selection_json() {
         [80, 5].map(|codex| fixture.select(&task, &capacity(14, codex), Default::default()));
     assert_eq!(
         serde_json::to_string_pretty(&results).unwrap(),
-        include_str!("python_output.json").trim_end()
+        include_str!("esperado.json").trim_end()
     );
 }
 

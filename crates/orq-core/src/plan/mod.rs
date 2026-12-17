@@ -1,13 +1,13 @@
 use std::collections::{HashMap, HashSet};
 
-use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
 
-use crate::python::{python_string_list, python_truth, python_truth_field};
+use crate::selection::null_or_default;
+use crate::text::quoted_list;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Plan {
-    #[serde(rename = "tareas", default, deserialize_with = "tasks_or_empty")]
+    #[serde(rename = "tareas", default, deserialize_with = "null_or_default")]
     pub tasks: Vec<Task>,
 }
 
@@ -20,11 +20,7 @@ pub struct Task {
     pub state: Option<String>,
     #[serde(rename = "archivos", default)]
     pub files: Vec<String>,
-    #[serde(
-        rename = "solo_lectura",
-        default,
-        deserialize_with = "python_truth_field"
-    )]
+    #[serde(rename = "solo_lectura", default, deserialize_with = "null_or_default")]
     pub read_only: bool,
     #[serde(rename = "reasignada_desde", default)]
     pub reassigned_from: Option<String>,
@@ -44,7 +40,7 @@ pub struct PlanValidation {
 
 #[derive(Debug, thiserror::Error)]
 pub enum PlanError {
-    #[error("'id'")]
+    #[error("plan: falta 'id' en una tarea")]
     MissingTaskId,
     #[error("plan: JSON o estructura no válida en línea {line}, columna {column}")]
     InvalidDocument { line: usize, column: usize },
@@ -150,7 +146,7 @@ fn check_integration(tasks: &[Task], errors: &mut Vec<String>) {
         .map(|task| task.id.as_str())
         .peekable();
     if live_tracks.peek().is_some() {
-        let ids = python_string_list(live_tracks);
+        let ids = quoted_list(live_tracks);
         for integrator in integrators {
             errors.push(format!(
                 "{}: integración iniciada con escritores sin terminar: {ids}",
@@ -208,14 +204,6 @@ fn normalize(path: &str) -> Vec<String> {
         .chain(path.split('/').filter(|part| !matches!(*part, "" | ".")))
         .map(str::to_owned)
         .collect()
-}
-
-fn tasks_or_empty<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Task>, D::Error> {
-    let tasks = Value::deserialize(deserializer)?;
-    if !python_truth(&tasks) {
-        return Ok(Vec::new());
-    }
-    serde_json::from_value(tasks).map_err(serde::de::Error::custom)
 }
 
 impl Task {

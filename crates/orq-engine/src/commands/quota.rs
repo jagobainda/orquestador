@@ -3,7 +3,8 @@ use std::path::Path;
 use chrono::Utc;
 use orq_core::config::{Provider, find_provider};
 use orq_core::provider::IntegrationKind;
-use orq_core::python::{python_iso_seconds, python_text, python_truth};
+use orq_core::text::{has_content, value_text};
+use orq_core::time::utc_seconds;
 use serde_json::{Map, Value, json};
 
 use super::CommandError;
@@ -122,7 +123,9 @@ fn automatic(
     io: &ProviderIo,
     provider_id: Option<&str>,
 ) -> Result<Reading, CommandError> {
-    let provider = find_provider(&context.config, provider_id.unwrap_or("None"))?;
+    let provider_id = provider_id
+        .ok_or_else(|| CommandError::Rejected("indica --proveedor o --presupuesto".into()))?;
+    let provider = find_provider(&context.config, provider_id)?;
     if !provider.enabled {
         return Err(CommandError::Rejected(format!(
             "{} está deshabilitado en proveedores.json: no se consulta su cuota",
@@ -192,10 +195,7 @@ fn assign(context: &CommandContext, snapshot: &QuotaSnapshot) -> Result<Reading,
             .unwrap_or_default();
         if let Some(key) = key.filter(|_| matched.is_empty()) {
             let provider = &snapshot.provider;
-            let matcher = match &budget.meter[key] {
-                Value::String(text) => text.clone(),
-                other => other.to_string(),
-            };
+            let matcher = value_text(&budget.meter[key]);
             missing_meter_warnings.push(
                 format!(
                     "{provider}: el presupuesto {id} no coincide con ningún medidor de esta lectura ({key} {matcher}): restante desconocido; el grupo puede no existir en el plan de la cuenta o el modelo puede haber cambiado de id"
@@ -242,14 +242,17 @@ fn assign(context: &CommandContext, snapshot: &QuotaSnapshot) -> Result<Reading,
         .filter(|(_, used)| !**used)
         .map(|(meter, _)| {
             let scope = Some(field(meter, "scope"))
-                .filter(|scope| python_truth(scope))
+                .filter(|scope| has_content(scope))
                 .unwrap_or_else(|| field(meter, "limit_id"));
+            let remaining = match field(meter, "restante_pct") {
+                Value::Null => "restante desconocido".into(),
+                remaining => format!("{} % restante", value_text(remaining)),
+            };
             format!(
-                "{}: medidor {} (scope/limit {}) sin presupuesto en proveedores.json: {} % restante",
+                "{}: medidor {} (scope/limit {}) sin presupuesto en proveedores.json: {remaining}",
                 snapshot.provider,
-                python_text(field(meter, "id")),
-                python_text(scope),
-                python_text(field(meter, "restante_pct")),
+                value_text(field(meter, "id")),
+                value_text(scope),
             )
         })
         .collect();
@@ -289,5 +292,5 @@ fn number(value: &Value) -> f64 {
 }
 
 fn now() -> String {
-    python_iso_seconds(Utc::now())
+    utc_seconds(Utc::now())
 }

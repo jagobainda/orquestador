@@ -4,8 +4,6 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Number, Value};
 
-use crate::python::python_truth_field;
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Task {
     #[serde(default)]
@@ -22,40 +20,28 @@ pub struct Task {
     pub description: Option<String>,
     #[serde(rename = "duracion", default)]
     pub duration: Option<String>,
-    #[serde(
-        rename = "verificable",
-        default,
-        deserialize_with = "python_truth_field"
-    )]
+    #[serde(rename = "verificable", default, deserialize_with = "null_or_default")]
     pub verifiable: bool,
-    #[serde(
-        rename = "reversible",
-        default,
-        deserialize_with = "python_truth_field"
-    )]
+    #[serde(rename = "reversible", default, deserialize_with = "null_or_default")]
     pub reversible: bool,
     #[serde(
         rename = "requiere_build",
         default,
-        deserialize_with = "python_truth_field"
+        deserialize_with = "null_or_default"
     )]
     pub requires_build: bool,
-    #[serde(
-        rename = "requiere_red",
-        default,
-        deserialize_with = "python_truth_field"
-    )]
+    #[serde(rename = "requiere_red", default, deserialize_with = "null_or_default")]
     pub requires_network: bool,
     #[serde(
         rename = "requiere_escritura_comandos",
         default,
-        deserialize_with = "python_truth_field"
+        deserialize_with = "null_or_default"
     )]
     pub requires_command_write: bool,
     #[serde(
         rename = "sin_sandbox_autorizado",
         default,
-        deserialize_with = "python_truth_field"
+        deserialize_with = "null_or_default"
     )]
     pub unsandboxed_authorized: bool,
 }
@@ -88,7 +74,7 @@ pub struct Orchestrator {
 pub struct BudgetObservation {
     #[serde(rename = "restante_pct", default)]
     pub remaining_pct: Option<Number>,
-    #[serde(rename = "bloqueado", default, deserialize_with = "python_truth_field")]
+    #[serde(rename = "bloqueado", default, deserialize_with = "null_or_default")]
     pub blocked: bool,
     #[serde(rename = "hora", default, deserialize_with = "optional_date")]
     pub observed_at: Option<DateTime<Utc>>,
@@ -96,7 +82,7 @@ pub struct BudgetObservation {
     pub windows: Value,
 }
 
-fn null_or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+pub(crate) fn null_or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de> + Default,
@@ -186,14 +172,14 @@ pub struct ForcedChoice<'a> {
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum SelectionError {
-    #[error("{}", crate::python::python_string_repr(.0))]
+    #[error("falta '{0}'")]
     MissingKey(String),
+    #[error("criticidad desconocida: {0}")]
+    UnknownCriticality(String),
     #[error("valor no válido para {0}")]
     InvalidValue(&'static str),
     #[error("causa desconocida: {cause}; usa una de {known}")]
     UnknownFailureCause { cause: String, known: String },
-    #[error("el desempate admite hasta 63 candidatos equivalentes")]
-    CyclicRanking,
     #[error("{0}")]
     Rejected(String),
 }

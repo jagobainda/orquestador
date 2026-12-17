@@ -82,7 +82,7 @@ fn entries(dir: &Path) -> Vec<String> {
 fn defaults_pass_configuration_validation() {
     load(DEFAULT_PROVIDERS, DEFAULT_POLICY, &REGISTRY.validation()).unwrap();
     assert!(!DEFAULT_PROVIDERS.contains("petición del usuario"));
-    assert!(!DEFAULT_PROVIDERS.contains("python"));
+    assert!(!DEFAULT_PROVIDERS.contains("\"simulado\""));
 }
 
 #[test]
@@ -228,11 +228,11 @@ fn concurrent_toggles_with_one_revision_let_a_single_writer_win() {
 }
 
 #[test]
-fn unknown_provider_keeps_legacy_lookup_wording() {
+fn unknown_provider_is_reported_plainly() {
     let store = Store::new(DEFAULT_PROVIDERS);
     let error = store.toggle("nope", false).unwrap_err();
     assert!(matches!(error, ConfigStoreError::UnknownProvider(_)));
-    assert_eq!(error.to_string(), "'proveedor desconocido: nope'");
+    assert_eq!(error.to_string(), "proveedor desconocido: nope");
 }
 
 #[test]

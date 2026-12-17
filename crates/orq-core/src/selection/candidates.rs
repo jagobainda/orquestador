@@ -1,14 +1,15 @@
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
+use serde_json::Value;
 
 use crate::config::{
     Config, Integration, Model, Policy, ProhibitionMatcher, Provider, READ_ONLY_MODES, TIERS,
     resolve_effort, same_model,
 };
 use crate::provider::ProviderDescriptor;
-use crate::python::python_number;
-use crate::rounding::round_half_even;
+use crate::rounding::round_to;
 
 use super::evidence::{EvidenceProfile, numeric};
 use super::{
@@ -32,12 +33,15 @@ pub fn resolve_integration<'a>(
     } else {
         usable.next()
     };
-    selected.ok_or_else(|| {
-        format!(
-            "{}: ninguna integración utilizable desde el orquestador {}",
-            provider.id,
-            orchestrator_provider.unwrap_or("None")
-        )
+    selected.ok_or_else(|| match orchestrator_provider {
+        Some(orchestrator) => format!(
+            "{}: ninguna integración utilizable desde el orquestador {orchestrator}",
+            provider.id
+        ),
+        None => format!(
+            "{}: ninguna integración utilizable sin orquestador indicado",
+            provider.id
+        ),
     })
 }
 
@@ -272,14 +276,14 @@ impl<'a> Eligibility<'a> {
                 .profile
                 .median_quota
                 .get(budget)
-                .and_then(python_number)
+                .and_then(Value::as_f64)
                 && *margin > 0.0
                 && typical >= *margin
             {
                 candidate.limitations.push(format!(
                     "consumo típico {} % ≥ margen {} % en {budget}",
-                    round_half_even(typical, 3),
-                    round_half_even(*margin, 3)
+                    round_to(typical, 3),
+                    round_to(*margin, 3)
                 ));
             }
         }
@@ -449,68 +453,121 @@ fn brief_profile(task: &Task) -> Result<String, String> {
     }
 }
 
-pub(super) fn compare(
-    left: &Candidate<'_>,
-    right: &Candidate<'_>,
+pub(super) fn rank_equivalents(
+    equivalents: &mut Vec<&Candidate<'_>>,
     role: &str,
     margin: f64,
     minimum: f64,
-) -> Ordering {
-    let read_only = |candidate: &Candidate<'_>| {
-        candidate
-            .integration
-            .filter(|_| role == "revision")
-            .map(|integration| read_only_rank(&integration.solo_lectura))
-    };
-    let quota_state = |candidate: &Candidate<'_>| candidate.quota.as_ref().map(|quota| quota.state);
-    left.independence
-        .cmp(&right.independence)
-        .then_with(|| quota_state(left).cmp(&quota_state(right)))
-        .then_with(|| read_only(left).cmp(&read_only(right)))
-        .then_with(|| {
-            prefer_when_known(right.profile.reliability, left.profile.reliability, margin)
+) {
+    let best_reliability = equivalents
+        .iter()
+        .filter_map(|candidate| candidate.profile.reliability)
+        .max_by(f64::total_cmp);
+    let shared_budget = shared_budget(equivalents);
+    let mut ranked: Vec<_> = equivalents
+        .iter()
+        .map(|&candidate| {
+            let key = TieBreak {
+                independence: candidate.independence,
+                quota_state: candidate.quota.as_ref().map(|quota| quota.state),
+                read_only: candidate
+                    .integration
+                    .filter(|_| role == "revision")
+                    .map(|integration| read_only_rank(&integration.solo_lectura)),
+                reliability_band: reliability_band(
+                    candidate.profile.reliability,
+                    best_reliability,
+                    margin,
+                ),
+                confidence: candidate.confidence(minimum),
+                budget_consumption: shared_budget
+                    .and_then(|budget| candidate.profile.median_quota.get(budget))
+                    .and_then(Value::as_f64),
+                tier: candidate.tier(),
+                negative_headroom: candidate
+                    .quota
+                    .as_ref()
+                    .and_then(|quota| quota.headroom)
+                    .map(|headroom| -headroom),
+                duration: candidate
+                    .profile
+                    .median_duration_seconds
+                    .as_ref()
+                    .map(numeric),
+                provider: &candidate.provider.id,
+                model: &candidate.model.id,
+            };
+            (key, candidate)
         })
-        .then_with(|| left.confidence(minimum).cmp(&right.confidence(minimum)))
-        .then_with(|| {
-            left.profile
-                .median_quota
-                .keys()
-                .filter(|key| right.profile.median_quota.contains_key(*key))
-                .min()
-                .map_or(Ordering::Equal, |key| {
-                    prefer_when_known(
-                        python_number(&left.profile.median_quota[key]),
-                        python_number(&right.profile.median_quota[key]),
-                        0.0,
-                    )
-                })
-        })
-        .then_with(|| left.tier().cmp(&right.tier()))
-        .then_with(|| {
-            prefer_when_known(
-                right.quota.as_ref().and_then(|quota| quota.headroom),
-                left.quota.as_ref().and_then(|quota| quota.headroom),
-                0.0,
-            )
-        })
-        .then_with(|| {
-            prefer_when_known(
-                left.profile.median_duration_seconds.as_ref().map(numeric),
-                right.profile.median_duration_seconds.as_ref().map(numeric),
-                0.0,
-            )
-        })
-        .then_with(|| left.order.cmp(&right.order))
+        .collect();
+    ranked.sort_by(|(left, _), (right, _)| left.compare(right));
+    *equivalents = ranked.into_iter().map(|(_, candidate)| candidate).collect();
 }
 
-fn prefer_when_known(left: Option<f64>, right: Option<f64>, margin: f64) -> Ordering {
-    left.zip(right).map_or(Ordering::Equal, |(left, right)| {
-        if (left - right).abs() > margin {
-            left.total_cmp(&right)
-        } else {
-            Ordering::Equal
-        }
-    })
+struct TieBreak<'a> {
+    independence: Independence,
+    quota_state: Option<QuotaState>,
+    read_only: Option<usize>,
+    reliability_band: u8,
+    confidence: Confidence,
+    budget_consumption: Option<f64>,
+    tier: Option<usize>,
+    negative_headroom: Option<f64>,
+    duration: Option<f64>,
+    provider: &'a str,
+    model: &'a str,
+}
+
+impl TieBreak<'_> {
+    fn compare(&self, other: &Self) -> Ordering {
+        self.independence
+            .cmp(&other.independence)
+            .then(self.quota_state.cmp(&other.quota_state))
+            .then(self.read_only.cmp(&other.read_only))
+            .then(self.reliability_band.cmp(&other.reliability_band))
+            .then(self.confidence.cmp(&other.confidence))
+            .then(unknown_last(
+                self.budget_consumption,
+                other.budget_consumption,
+            ))
+            .then(self.tier.cmp(&other.tier))
+            .then(unknown_last(
+                self.negative_headroom,
+                other.negative_headroom,
+            ))
+            .then(unknown_last(self.duration, other.duration))
+            .then(self.provider.cmp(other.provider))
+            .then(self.model.cmp(other.model))
+    }
+}
+
+fn reliability_band(reliability: Option<f64>, best: Option<f64>, margin: f64) -> u8 {
+    match (reliability, best) {
+        (Some(reliability), Some(best)) if reliability >= best - margin => 0,
+        (None, _) => 1,
+        _ => 2,
+    }
+}
+
+fn shared_budget<'a>(equivalents: &[&'a Candidate<'_>]) -> Option<&'a str> {
+    let mut counts = BTreeMap::<&str, usize>::new();
+    for budget in equivalents
+        .iter()
+        .flat_map(|candidate| candidate.profile.median_quota.keys())
+    {
+        *counts.entry(budget).or_default() += 1;
+    }
+    counts
+        .into_iter()
+        .find(|&(_, count)| count >= 2)
+        .map(|(budget, _)| budget)
+}
+
+fn unknown_last(left: Option<f64>, right: Option<f64>) -> Ordering {
+    match (left, right) {
+        (Some(left), Some(right)) => left.total_cmp(&right),
+        _ => left.is_none().cmp(&right.is_none()),
+    }
 }
 
 pub struct PendingModelsInput<'a> {
@@ -540,7 +597,7 @@ pub fn pending_models(input: PendingModelsInput<'_>) -> Result<Vec<PendingModel>
             .selection
             .min_tier_without_evidence
             .get(criticality)
-            .ok_or_else(|| SelectionError::MissingKey(criticality.into()))?,
+            .ok_or_else(|| SelectionError::UnknownCriticality(criticality.into()))?,
     ));
     let prohibitions = ProhibitionMatcher::new(policy);
     let mut models = Vec::new();

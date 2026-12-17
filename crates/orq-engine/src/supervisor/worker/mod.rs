@@ -1,5 +1,5 @@
 mod assignment;
-mod legacy;
+mod files;
 mod outcome;
 mod progress;
 mod resources;
@@ -14,8 +14,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, Utc};
 use orq_core::config::Integration;
-use orq_core::python::{python_iso_seconds, python_text_mode};
-use orq_core::rounding::round_half_even;
+use orq_core::rounding::round_to;
+use orq_core::time::utc_seconds;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -23,7 +23,7 @@ pub use assignment::{Assignment, close_unstarted};
 pub use progress::{ProgressSink, one_line};
 
 use self::assignment::Tracked;
-use self::legacy::{now, path_text, read_briefs, suffixed, write_meta};
+use self::files::{now, path_text, read_briefs, suffixed, write_meta};
 use self::outcome::{classify, exit_code, exit_state};
 use self::progress::Progress;
 use super::process::{CommandSpec, FileProcess, resolve_executable, spawn_files, validate_argv};
@@ -32,7 +32,7 @@ use crate::providers::{
     SessionMetadata, WorkerExit, WorkerOutcome, error_text, quota_reset,
 };
 use crate::store::config::ConfigStoreError;
-use crate::store::legacy::HistoryError;
+use crate::store::history::HistoryError;
 use crate::store::paths::DataRoot;
 
 const REPORT_ORIGIN: &str = "último mensaje del trabajador";
@@ -179,7 +179,7 @@ fn prepare(launch: WorkerLaunch<'_>) -> Result<Worker<'_>, LaunchError> {
     let meta: Map<String, Value> = Map::from_iter([
         ("argv".into(), json!(argv)),
         ("cwd".into(), path_text(&request.project).into()),
-        ("inicio".into(), python_iso_seconds(started_at).into()),
+        ("inicio".into(), utc_seconds(started_at).into()),
         ("estado".into(), "en_curso".into()),
         ("timeout_s".into(), timeout_s.into()),
         ("stdout".into(), path_text(&stdout).into()),
@@ -293,11 +293,10 @@ impl Worker<'_> {
         let finished = now();
         let exit_code = exit.status.and_then(exit_code);
         let state = exit_state(exit.reason, exit_code);
-        self.meta
-            .insert("fin".into(), python_iso_seconds(finished).into());
+        self.meta.insert("fin".into(), utc_seconds(finished).into());
         self.meta.insert(
             "duracion_s".into(),
-            round_half_even(elapsed.as_secs_f64(), 1).into(),
+            round_to(elapsed.as_secs_f64(), 1).into(),
         );
         self.meta.insert("codigo_salida".into(), exit_code.into());
         self.meta.insert("estado".into(), json!(state));
@@ -364,7 +363,7 @@ impl Worker<'_> {
                 .and_then(|error| quota_reset(error, finished))
         {
             self.meta
-                .insert("reset_cuota".into(), python_iso_seconds(reset).into());
+                .insert("reset_cuota".into(), utc_seconds(reset).into());
         }
         let written = self.write_report(report.as_deref());
         self.assignment.close(&mut self.meta)?;
@@ -387,7 +386,7 @@ impl Worker<'_> {
             && !path.exists()
             && let Some(text) = report
         {
-            fs::write(path, python_text_mode(text)).map_err(access(path))?;
+            fs::write(path, text).map_err(access(path))?;
             self.meta.insert("salida_existe".into(), true.into());
             self.meta
                 .insert("salida_origen".into(), REPORT_ORIGIN.into());

@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use orq_engine::store::config::{DEFAULT_POLICY, DEFAULT_PROVIDERS};
-use orq_engine::store::legacy::History;
+use orq_engine::store::history::History;
 use orq_engine::store::paths::{DataFiles, DataRoot, PathEnv};
 use orq_engine::store::portable::{PortableError, replace};
 use rusqlite::types::Value;

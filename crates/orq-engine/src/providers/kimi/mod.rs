@@ -8,8 +8,9 @@ use orq_core::config::Integration;
 use orq_core::provider::{
     IntegrationDescriptor, IntegrationKind, ProviderDescriptor, ProviderFeature,
 };
-use orq_core::python::{python_iso_seconds, python_text, python_truth};
-use orq_core::rounding::round_half_even;
+use orq_core::rounding::round_to;
+use orq_core::text::{has_content, value_text};
+use orq_core::time::utc_seconds;
 use serde_json::{Map, Value, json};
 
 use super::{
@@ -129,7 +130,7 @@ fn usage(result: Result<Value, AdapterError>, observed_at: String) -> QuotaSnaps
     if data["kind"] != "ok" {
         snapshot.warnings.push(format!(
             "Kimi devolvió kind={}: cuota desconocida",
-            python_text(&data["kind"])
+            value_text(&data["kind"])
         ));
         return snapshot;
     }
@@ -138,20 +139,20 @@ fn usage(result: Result<Value, AdapterError>, observed_at: String) -> QuotaSnaps
         let Some(ratio) = window["usedRatio"].as_f64() else {
             continue;
         };
-        let used = round_half_even(ratio.clamp(0.0, 1.0) * 100.0, 1);
+        let used = round_to(ratio.clamp(0.0, 1.0) * 100.0, 1);
         if let Value::Object(meter) = json!({
             "id": id,
             "limit_id": DESCRIPTOR.id,
             "duracion_min": null,
             "consumido_pct": used,
-            "restante_pct": round_half_even(100.0 - used, 1),
+            "restante_pct": round_to(100.0 - used, 1),
             "reset": window["resetAt"],
             "bloqueado": used >= 100.0,
         }) {
             snapshot.meters.push(meter);
         }
     }
-    if python_truth(&quota["extraUsage"]) {
+    if has_content(&quota["extraUsage"]) {
         snapshot.extra_usage = Some(Map::from_iter([(
             "nota".into(),
             json!("saldo adicional: presupuesto distinto, no es cuota incluida"),
@@ -234,7 +235,7 @@ impl ProviderAdapter for Adapter {
         io: &ProviderIo,
     ) -> Result<Option<QuotaSnapshot>, AdapterError> {
         let executable = executable(integration)?;
-        let observed_at = python_iso_seconds(io.environment.now());
+        let observed_at = utc_seconds(io.environment.now());
         let result = match io.http.free_port() {
             Ok(port) => web::query(web::start(executable, port, io)?, port, io, USAGE_PATH),
             Err(error) => Err(error),

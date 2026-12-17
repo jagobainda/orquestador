@@ -6,8 +6,8 @@ use orq_core::event::{
     EventBody, INPUT_SUMMARY_LIMIT, Message, ResultOutcome, ResultScope, Speaker, Status,
     StatusState, TEXT_LIMIT, ToolResult, ToolUse, TurnResult,
 };
-use orq_core::python::python_truth;
 use orq_core::secrets::{bounded_text, redact_secrets};
+use orq_core::text::{has_content, non_empty_str};
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -47,23 +47,25 @@ fn stdout_entries(run: &ObservedRun, io: &ProviderIo) -> Result<Vec<Value>, Adap
     .collect())
 }
 
-fn copy_truthy(fields: &mut Map<String, Value>, key: &str, value: &Value) {
-    if python_truth(value) {
-        fields.insert(key.into(), value.clone());
+fn copy_text(fields: &mut Map<String, Value>, key: &str, value: &Value) {
+    if let Some(text) = non_empty_str(value) {
+        fields.insert(key.into(), text.into());
     }
 }
 
 fn result_metadata(fields: &mut Map<String, Value>, entry: &Value) {
     let result = &entry["result"];
-    copy_truthy(fields, "sesion", &result["conversation_id"]);
-    copy_truthy(fields, "estado_resultado", &result["status"]);
-    copy_truthy(fields, "error", &result["error"]);
+    copy_text(fields, "sesion", &result["conversation_id"]);
+    copy_text(fields, "estado_resultado", &result["status"]);
+    if has_content(&result["error"]) {
+        fields.insert("error".into(), result["error"].clone());
+    }
     if !result["num_turns"].is_null() {
         fields.insert("turnos".into(), result["num_turns"].clone());
     }
     let denied = [&result["denied_actions"], &entry["denied_actions"]]
         .into_iter()
-        .find(|denied| python_truth(denied));
+        .find(|denied| denied.as_array().is_some_and(|denied| !denied.is_empty()));
     if let Some(denied) = denied {
         fields.insert("acciones_denegadas".into(), denied.clone());
     }
@@ -95,10 +97,10 @@ pub(super) fn session_metadata(
         match entry["event"].as_str() {
             Some("init") => {
                 let init = &entry["init"];
-                copy_truthy(&mut fields, "sesion", &entry["conversation_id"]);
-                copy_truthy(&mut fields, "modelo", &init["model"]);
-                copy_truthy(&mut fields, "modo_permisos", &init["permission_mode"]);
-                copy_truthy(&mut fields, "agente", &init["agent"]);
+                copy_text(&mut fields, "sesion", &entry["conversation_id"]);
+                copy_text(&mut fields, "modelo", &init["model"]);
+                copy_text(&mut fields, "modo_permisos", &init["permission_mode"]);
+                copy_text(&mut fields, "agente", &init["agent"]);
             }
             Some("result") => result_metadata(&mut fields, entry),
             _ => {}
@@ -283,7 +285,7 @@ fn tool_events(step: &Value, call_id: &str, done: bool) -> Vec<(String, EventBod
     }
     if done {
         let error = &info["error"];
-        let failed = python_truth(error);
+        let failed = has_content(error);
         let output = if failed {
             error["message"]
                 .as_str()

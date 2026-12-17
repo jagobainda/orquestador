@@ -10,8 +10,9 @@ use orq_core::config::{Integration, MODEL};
 use orq_core::provider::{
     IntegrationDescriptor, IntegrationKind, ProviderDescriptor, ProviderFeature,
 };
-use orq_core::python::{python_iso_seconds, python_text, python_truth};
-use orq_core::rounding::round_half_even;
+use orq_core::rounding::round_to;
+use orq_core::text::{non_empty_str, value_text};
+use orq_core::time::utc_seconds;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
@@ -171,21 +172,19 @@ fn window_minutes(window: &Value) -> Value {
 
 fn meter(name: &Value, limit_id: &str, bucket: &Value) -> Option<Map<String, Value>> {
     let fraction = bucket["remaining_fraction"].as_f64()?;
-    let remaining = round_half_even(fraction.clamp(0.0, 1.0) * 100.0, 1);
+    let remaining = round_to(fraction.clamp(0.0, 1.0) * 100.0, 1);
     let window = &bucket["window"];
-    let id = if python_truth(&bucket["id"]) {
-        bucket["id"].clone()
-    } else if python_truth(window) {
-        json!(format!("{limit_id}:{}", python_text(window)))
-    } else {
-        json!(format!("{limit_id}:ventana"))
+    let id = match (non_empty_str(&bucket["id"]), non_empty_str(window)) {
+        (Some(id), _) => id.to_owned(),
+        (None, Some(window)) => format!("{limit_id}:{window}"),
+        (None, None) => format!("{limit_id}:ventana"),
     };
     let meter = json!({
         "id": id,
         "limit_id": limit_id,
-        "nombre": if python_truth(name) { name.clone() } else { Value::Null },
+        "nombre": non_empty_str(name),
         "duracion_min": window_minutes(window),
-        "consumido_pct": round_half_even(100.0 - remaining, 1),
+        "consumido_pct": round_to(100.0 - remaining, 1),
         "restante_pct": remaining,
         "reset": bucket["reset_time"],
         "bloqueado": remaining <= 0.0,
@@ -209,7 +208,7 @@ fn parse_usage(stdout: &str, observed_at: String) -> QuotaSnapshot {
     if envelope["status"] != "SUCCESS" {
         snapshot.warnings.push(format!(
             "agy -p /usage devolvió status={}: cuota desconocida",
-            python_text(&envelope["status"])
+            value_text(&envelope["status"])
         ));
         return snapshot;
     }
@@ -219,7 +218,7 @@ fn parse_usage(stdout: &str, observed_at: String) -> QuotaSnapshot {
     } else {
         &Value::Null
     };
-    if !python_truth(groups) {
+    if groups.as_array().is_none_or(|groups| groups.is_empty()) {
         snapshot
             .warnings
             .push("sin grupos de cuota en agy -p /usage: no prueba capacidad ilimitada".into());
@@ -319,7 +318,10 @@ fn classify(
         failed(Some(QUOTA_CAUSE))
     } else if headless_denial
         || !error.is_empty() && PERMISSION_ERROR.is_match(&error)
-        || python_truth(field("acciones_denegadas")) && empty_report
+        || field("acciones_denegadas")
+            .as_array()
+            .is_some_and(|actions| !actions.is_empty())
+            && empty_report
     {
         failed(Some("permisos"))
     } else if field("estado_resultado") == "ERROR" && outcome.state == WorkerExit::Terminado {
@@ -355,15 +357,16 @@ impl ProviderAdapter for Adapter {
             timeout: COMMAND_TIMEOUT,
         })?;
         if output.exit_code != Some(0) {
-            let code = output
-                .exit_code
-                .map_or_else(|| "None".into(), |code| code.to_string());
+            let code = output.exit_code.map_or_else(
+                || "sin código de salida".into(),
+                |code| format!("rc {code}"),
+            );
             let detail: String = decode_trimmed(&output.stderr)
                 .chars()
                 .take(DETAIL_CHARS)
                 .collect();
             return Err(AdapterError::Unavailable(format!(
-                "agy models falló (rc {code}): {detail}"
+                "agy models falló ({code}): {detail}"
             )));
         }
         Ok(Some(parse_models(&decode_trimmed(&output.stdout))))
@@ -396,7 +399,7 @@ impl ProviderAdapter for Adapter {
             stdin: None,
             timeout: COMMAND_TIMEOUT,
         };
-        let observed_at = python_iso_seconds(io.environment.now());
+        let observed_at = utc_seconds(io.environment.now());
         match io.commands.run(&request) {
             Ok(output) => Ok(Some(parse_usage(
                 &String::from_utf8_lossy(&output.stdout),

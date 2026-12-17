@@ -1,13 +1,13 @@
 use std::collections::BTreeMap;
 
 use chrono::NaiveDate;
-use orq_core::rounding::round_half_even;
+use orq_core::rounding::round_to;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::{QueryError, typed};
 use crate::commands::context::CommandContext;
-use crate::store::legacy::{ASSIGNMENT_STATES, History};
+use crate::store::history::{ASSIGNMENT_STATES, History};
 
 const DAY_FORMAT: &str = "%Y-%m-%d";
 const DAY_SHAPE: &str = "AAAA-MM-DD";
@@ -203,8 +203,8 @@ impl Tally {
             assignments: self.assignments,
             by_role: known_first(&FLOW_ROLES, &self.roles),
             reviews_per_implementation: (implementations > 0)
-                .then(|| round_half_even(self.role("revision") as f64 / implementations as f64, 2)),
-            duration_s: round_half_even(self.seconds, 1),
+                .then(|| round_to(self.role("revision") as f64 / implementations as f64, 2)),
+            duration_s: round_to(self.seconds, 1),
             states: known_first(&ASSIGNMENT_STATES, &self.states),
             failures: self.failures.values().sum(),
             failures_by_cause: self.failures.clone(),

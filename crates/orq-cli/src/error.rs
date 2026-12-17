@@ -5,7 +5,7 @@ use orq_core::selection::SelectionError;
 use orq_engine::commands::CommandError;
 use orq_engine::selection_queries::QueryError;
 use orq_engine::store::config::ConfigStoreError;
-use orq_engine::store::legacy::HistoryError;
+use orq_engine::store::history::HistoryError;
 use orq_engine::store::paths::PathError;
 use orq_engine::supervisor::worker::LaunchError;
 
@@ -100,7 +100,9 @@ impl From<QueryError> for CliError {
                 Self::runtime(error.to_string())
             }
             QueryError::History(error) => error.into(),
-            QueryError::Selection(SelectionError::MissingKey(_))
+            QueryError::Selection(
+                SelectionError::MissingKey(_) | SelectionError::UnknownCriticality(_),
+            )
             | QueryError::Lookup(_)
             | QueryError::Rejected(_) => Self::prefixed_rejected(error),
             error => Self::prefixed_runtime(error),

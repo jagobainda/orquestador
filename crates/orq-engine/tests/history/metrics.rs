@@ -5,7 +5,7 @@ use orq_engine::commands::context::CommandContext;
 use orq_engine::providers::REGISTRY;
 use orq_engine::selection_queries::{FlowFilter, QueryError, flow_metrics};
 use orq_engine::store::config::{DEFAULT_POLICY, DEFAULT_PROVIDERS};
-use orq_engine::store::legacy::History;
+use orq_engine::store::history::History;
 use orq_engine::store::paths::{DataRoot, Overrides, PathEnv};
 use serde_json::json;
 use tempfile::TempDir;

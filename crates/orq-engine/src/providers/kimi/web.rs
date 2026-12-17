@@ -1,7 +1,7 @@
-use orq_core::python::python_text;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
+use orq_core::text::value_text;
 use regex::Regex;
 use serde_json::Value;
 
@@ -84,9 +84,12 @@ fn data(body: &[u8], path: &str) -> Result<Value, AdapterError> {
     if data.is_object() && response["code"] == 0 {
         Ok(data)
     } else {
+        let message = match &response["msg"] {
+            Value::Null => "sin mensaje".into(),
+            message => value_text(message),
+        };
         Err(AdapterError::Protocol(format!(
-            "kimi web {path}: respuesta no satisfactoria ({})",
-            python_text(&response["msg"])
+            "kimi web {path}: respuesta no satisfactoria ({message})"
         )))
     }
 }

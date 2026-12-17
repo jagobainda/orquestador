@@ -8,7 +8,7 @@ use orq_core::config::Integration;
 use orq_core::event::{Event, EventBody, TimestampSource};
 use orq_core::projection::WorkerRole;
 use orq_core::provider::ProviderDescriptor;
-use orq_core::python::{python_text, python_truth};
+use orq_core::text::{has_content, value_text};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -346,8 +346,8 @@ fn content_text(content: &Value) -> String {
 pub fn error_text(metadata: Option<&SessionMetadata>) -> Option<String> {
     metadata
         .and_then(|metadata| metadata.0.get("error"))
-        .filter(|error| python_truth(error))
-        .map(|error| python_text(error).into_owned())
+        .filter(|error| has_content(error))
+        .map(|error| value_text(error).into_owned())
 }
 
 pub fn is_quota_error(text: &str) -> bool {
@@ -637,7 +637,7 @@ mod tests {
     }
 
     #[test]
-    fn provider_contract_registry_resolves_every_legacy_integration_once() {
+    fn provider_contract_registry_resolves_every_known_integration_once() {
         let mut seen = HashSet::new();
         for descriptor in REGISTRY.descriptors() {
             for integration in descriptor.integrations {

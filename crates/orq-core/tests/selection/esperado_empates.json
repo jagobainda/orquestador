@@ -2,12 +2,12 @@
   "tarea": "T",
   "accion": "delegar",
   "elegido": {
-    "proveedor": "claude",
-    "modelo": "claude-opus-5-5",
-    "alias": "opus",
-    "version": "5.5",
+    "proveedor": "codex",
+    "modelo": "gpt-6.1-sol",
+    "alias": null,
+    "version": "6.1",
     "esfuerzo": "high",
-    "adaptador": "claude-agent",
+    "adaptador": "codex-cli",
     "gama": "premium",
     "sin_sandbox": false
   },
@@ -15,7 +15,7 @@
   "confianza": "alta",
   "requiere_autorizacion_usuario": false,
   "autorizacion_pendiente": null,
-  "motivo": "calidad demostrada en implementacion (media 0.867, cota inferior 0.716); equivalente a codex/gpt-6.1-sol, kimi/kimi-code/k3.1-pro: desempate por independencia, fiabilidad, cuota y coste",
+  "motivo": "calidad demostrada en implementacion (media 0.875, cota inferior 0.728); equivalente a kimi/kimi-code/k3.1-pro, claude/claude-opus-5-5: desempate por independencia, fiabilidad, cuota y coste",
   "limitaciones": [
     "ID no comprobado en esta sesión: verificar antes de lanzar"
   ],
@@ -259,5 +259,5 @@
       "cuota": null
     }
   ],
-  "explicacion": "Tarea: T (implementacion, complejidad 3, criticidad media).\nSeleccionado: claude/claude-opus-5-5 con esfuerzo high.\nMotivo: calidad demostrada en implementacion (media 0.867, cota inferior 0.716); equivalente a codex/gpt-6.1-sol, kimi/kimi-code/k3.1-pro: desempate por independencia, fiabilidad, cuota y coste.\nConfianza: alta, basada en 12 tareas evaluadas (peso efectivo 10.74)."
+  "explicacion": "Tarea: T (implementacion, complejidad 3, criticidad media).\nSeleccionado: codex/gpt-6.1-sol con esfuerzo high.\nMotivo: calidad demostrada en implementacion (media 0.875, cota inferior 0.728); equivalente a kimi/kimi-code/k3.1-pro, claude/claude-opus-5-5: desempate por independencia, fiabilidad, cuota y coste.\nConfianza: alta, basada en 12 tareas evaluadas (peso efectivo 10.74)."
 }

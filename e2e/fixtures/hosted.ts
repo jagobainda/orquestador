@@ -40,7 +40,7 @@ const SIMULATED_PROVIDER = {
     {
       adaptador: "simulado",
       tipo: "simulado",
-      ejecutable: "python",
+      ejecutable: "simulado",
       escritura: true,
       solo_lectura: "forzada",
     },

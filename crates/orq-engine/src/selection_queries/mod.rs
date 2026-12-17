@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::commands::context::CommandContext;
-use crate::store::legacy::{History, HistoryError, ModelDecision, ModelKey, RegisteredModel, Row};
+use crate::store::history::{History, HistoryError, ModelDecision, ModelKey, RegisteredModel, Row};
 use crate::supervisor::process::pid_is_alive;
 
 pub use metrics::{

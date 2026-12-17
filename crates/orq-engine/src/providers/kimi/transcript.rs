@@ -5,7 +5,6 @@ use orq_core::event::{
     EventBody, INPUT_SUMMARY_LIMIT, Message, ResultOutcome, ResultScope, Speaker, TEXT_LIMIT,
     ToolResult, ToolUse, TurnResult,
 };
-use orq_core::python::python_truth;
 use orq_core::secrets::bounded_text;
 use serde_json::{Map, Value, json};
 
@@ -78,7 +77,11 @@ fn wire_metadata(fields: &mut Map<String, Value>, wire: &[u8]) {
                 }
                 fields.insert(
                     "agents_md".into(),
-                    json!(python_truth(&entry["agentsMdPaths"])),
+                    json!(
+                        entry["agentsMdPaths"]
+                            .as_array()
+                            .is_some_and(|paths| !paths.is_empty())
+                    ),
                 );
             }
             Some("permission.set_mode") => {

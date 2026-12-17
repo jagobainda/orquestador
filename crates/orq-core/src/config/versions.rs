@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{Model, Policy, ProhibitionMatcher, Provider};
-use crate::python::{python_text, python_truth};
+use crate::text::non_empty_str;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VersionNotice {
@@ -36,34 +36,36 @@ pub fn detect_new_versions<'a>(
     policy: &Policy,
 ) -> Vec<VersionNotice> {
     let catalog: Vec<_> = catalog.into_iter().collect();
-    let mut families = Vec::<(&Model, VersionKey)>::new();
+    let mut families = Vec::<(&Model, &str, &str, VersionKey)>::new();
     let mut enabled = HashSet::new();
     for model in provider.models.iter().filter(|model| model.enabled) {
         enabled.insert(model.id.as_str());
-        if !python_truth(&model.version) || !python_truth(&model.family) {
+        let (Some(version), Some(family)) =
+            (non_empty_str(&model.version), non_empty_str(&model.family))
+        else {
             continue;
-        }
-        let Some(key) = version_key(&python_text(&model.version)) else {
+        };
+        let Some(key) = version_key(version) else {
             continue;
         };
         match families
             .iter_mut()
-            .find(|(existing, _)| existing.family == model.family)
+            .find(|(_, _, existing_family, _)| *existing_family == family)
         {
-            Some((existing, existing_key)) if key > *existing_key => {
+            Some((existing, existing_version, _, existing_key)) if key > *existing_key => {
                 *existing = model;
+                *existing_version = version;
                 *existing_key = key;
             }
             Some(_) => (),
-            None => families.push((model, key)),
+            None => families.push((model, version, family, key)),
         }
     }
 
     let prohibitions = ProhibitionMatcher::new(policy);
     let mut notices = Vec::new();
-    for (model, current_key) in families {
-        let current_version = python_text(&model.version);
-        let Some(pattern) = version_pattern(&model.id, &current_version) else {
+    for (model, current_version, family, current_key) in families {
+        let Some(pattern) = version_pattern(&model.id, current_version) else {
             continue;
         };
         let mut best = None::<(VersionKey, &str, String)>;
@@ -86,7 +88,6 @@ pub fn detect_new_versions<'a>(
         if let Some((_, id, version)) = best {
             let provider_id = &provider.id;
             let current = &model.id;
-            let family = python_text(&model.family);
             let warning = format!(
                 "{provider_id}: el catálogo ofrece {id} (v{version}), más nueva que {current} (v{current_version}) en la familia {family}"
             );
@@ -165,7 +166,7 @@ fn version_pattern(model: &str, version: &str) -> Option<Regex> {
         });
         if let Some((prefix, suffix)) = matched {
             return Regex::new(&format!(
-                r"\A{}(\d+(?:{separator}\d+)*){}\n?\z",
+                r"\A{}(\d+(?:{separator}\d+)*){}\z",
                 escape(prefix),
                 escape(suffix)
             ))

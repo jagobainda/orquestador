@@ -205,7 +205,7 @@ fn fake_worker() -> &'static Path {
             .join("../../e2e/fake-cli/src/main.rs")
             .canonicalize()
             .unwrap();
-        support::compile_fake("orq-legacy-flow", "fake-worker", &source)
+        support::compile_fake("orq-simulated-flow", "fake-worker", &source)
     })
 }
 

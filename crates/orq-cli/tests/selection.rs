@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
 use orq_core::config::{CRITICALITIES, Policy};
-use orq_engine::store::legacy::{History, Row};
+use orq_engine::store::history::{History, Row};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use support::text;
@@ -180,7 +180,7 @@ fn chosen_model(selection: &Value) -> &str {
 fn selection_outputs_match_golden_bytes() {
     let orq = Orq::seeded();
     let cases: Vec<Case> = serde_json::from_str(&read_fixture("casos.json")).unwrap();
-    let expected: Vec<Expected> = serde_json::from_str(&read_fixture("python.json")).unwrap();
+    let expected: Vec<Expected> = serde_json::from_str(&read_fixture("esperado.json")).unwrap();
     assert_eq!(cases.len(), expected.len());
     let capacity = orq.capacity();
     for (case, expected) in cases.iter().zip(&expected) {
@@ -892,12 +892,12 @@ fn taxonomy_errors_match_with_without_and_during_registration() {
         (
             "frontend",
             None,
-            "tarea.categorias: ['frontend'] no están en la taxonomía",
+            "tarea.categorias: 'frontend' no están en la taxonomía",
         ),
         (
             "implementacion",
             Some("visual"),
-            "tarea.subcategoria: 'visual' no pertenece a ['implementacion']",
+            "tarea.subcategoria: 'visual' no pertenece a 'implementacion'",
         ),
     ] {
         let mut task = task("T1", "implementacion", category, "media");

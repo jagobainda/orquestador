@@ -21,13 +21,13 @@
     "nombre": "capacidad modelo desconocido",
     "codigo": 2,
     "stdout": "",
-    "stderr": "error: 'modelo desconocido en claude: nope'\n"
+    "stderr": "error: modelo desconocido en claude: nope\n"
   },
   {
     "nombre": "capacidad proveedor desconocido",
     "codigo": 2,
     "stdout": "",
-    "stderr": "error: 'proveedor desconocido: nope'\n"
+    "stderr": "error: proveedor desconocido: nope\n"
   },
   {
     "nombre": "cuota manual",
@@ -63,13 +63,13 @@
     "nombre": "cuota proveedor desconocido",
     "codigo": 2,
     "stdout": "",
-    "stderr": "error: 'proveedor desconocido: nope'\n"
+    "stderr": "error: proveedor desconocido: nope\n"
   },
   {
     "nombre": "cuota sin proveedor",
     "codigo": 2,
     "stdout": "",
-    "stderr": "error: 'proveedor desconocido: None'\n"
+    "stderr": "error: indica --proveedor o --presupuesto\n"
   },
   {
     "nombre": "modelos sin catalogo",
@@ -81,7 +81,7 @@
     "nombre": "modelos proveedor desconocido",
     "codigo": 2,
     "stdout": "",
-    "stderr": "error: 'proveedor desconocido: nope'\n"
+    "stderr": "error: proveedor desconocido: nope\n"
   },
   {
     "nombre": "comando agent",
@@ -123,13 +123,13 @@
     "nombre": "comando proveedor desconocido",
     "codigo": 2,
     "stdout": "",
-    "stderr": "error: 'proveedor desconocido: nope'\n"
+    "stderr": "error: proveedor desconocido: nope\n"
   },
   {
     "nombre": "comando modelo desconocido",
     "codigo": 2,
     "stdout": "",
-    "stderr": "error: 'modelo desconocido en codex: nope'\n"
+    "stderr": "error: modelo desconocido en codex: nope\n"
   },
   {
     "nombre": "comando repo relativo",
@@ -177,7 +177,7 @@
     "nombre": "registrar tarea categoria desconocida",
     "codigo": 2,
     "stdout": "",
-    "stderr": "error: tarea.categorias: ['cocina'] no están en la taxonomía (['arquitectura', 'bases-de-datos', 'debugging', 'devops', 'documentacion', 'implementacion', 'integracion-apis', 'investigacion', 'refactorizacion', 'rendimiento', 'revision', 'seguridad', 'testing'])\n"
+    "stderr": "error: tarea.categorias: 'cocina' no están en la taxonomía ('arquitectura', 'bases-de-datos', 'debugging', 'devops', 'documentacion', 'implementacion', 'integracion-apis', 'investigacion', 'refactorizacion', 'rendimiento', 'revision', 'seguridad', 'testing')\n"
   },
   {
     "nombre": "registrar asignacion",
@@ -207,19 +207,19 @@
     "nombre": "registrar cierre sin id",
     "codigo": 2,
     "stdout": "",
-    "stderr": "error: 'asignacion_id'\n"
+    "stderr": "error: falta 'asignacion_id'\n"
   },
   {
     "nombre": "registrar cierre estado no valido",
     "codigo": 2,
     "stdout": "",
-    "stderr": "error: cierre.estado: uno de ('terminado', 'fallido', 'timeout', 'cancelado')\n"
+    "stderr": "error: cierre.estado: uno de 'terminado', 'fallido', 'timeout', 'cancelado'\n"
   },
   {
     "nombre": "registrar cierre causa no valida",
     "codigo": 2,
     "stdout": "",
-    "stderr": "error: cierre.causa_fallo: una de ['capacidad', 'comprension', 'cuota', 'implementacion', 'infraestructura', 'integracion', 'permisos']\n"
+    "stderr": "error: cierre.causa_fallo: una de 'capacidad', 'comprension', 'cuota', 'implementacion', 'infraestructura', 'integracion', 'permisos'\n"
   },
   {
     "nombre": "registrar evaluacion antes del cierre",
@@ -261,7 +261,7 @@
     "nombre": "registrar fin-ejecucion sin id",
     "codigo": 2,
     "stdout": "",
-    "stderr": "error: 'id'\n"
+    "stderr": "error: falta 'id'\n"
   },
   {
     "nombre": "registrar fin-ejecucion",
@@ -302,7 +302,7 @@
   {
     "nombre": "validar-plan integracion serial",
     "codigo": 1,
-    "stdout": "{\n  \"errores\": [\n    \"más de un integrador activo: la integración es serial\",\n    \"I1: integración iniciada con escritores sin terminar: ['P1']\",\n    \"I2: integración iniciada con escritores sin terminar: ['P1']\"\n  ],\n  \"avisos\": []\n}\n",
+    "stdout": "{\n  \"errores\": [\n    \"más de un integrador activo: la integración es serial\",\n    \"I1: integración iniciada con escritores sin terminar: 'P1'\",\n    \"I2: integración iniciada con escritores sin terminar: 'P1'\"\n  ],\n  \"avisos\": []\n}\n",
     "stderr": ""
   },
   {
@@ -321,7 +321,7 @@
     "nombre": "validar-plan sin id",
     "codigo": 2,
     "stdout": "",
-    "stderr": "error: 'id'\n"
+    "stderr": "error: plan: falta 'id' en una tarea\n"
   },
   {
     "nombre": "validar-plan vacio",

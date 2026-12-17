@@ -227,7 +227,6 @@ fn date_length(text: &str) -> Option<usize> {
 fn normalized(raw: &[u8], dir: &str) -> String {
     let escaped = serde_json::to_string(dir).unwrap();
     let text = text(raw)
-        .replace("\r\n", "\n")
         .replace(&escaped[1..escaped.len() - 1], "{dir}")
         .replace(dir, "{dir}");
     let mut result = String::new();
@@ -254,13 +253,13 @@ fn argument(values: &Value, flag: &str) -> String {
 }
 
 #[test]
-fn reproduces_python_outputs_byte_for_byte() {
+fn matches_expected_outputs() {
     let orq = Orq::new();
     let dir = orq.text_path("d");
     let cases: Vec<Case> =
         serde_json::from_str(&fs::read_to_string(fixture("casos.json")).unwrap()).unwrap();
     let expected: Vec<Expected> =
-        serde_json::from_str(&fs::read_to_string(fixture("python.json")).unwrap()).unwrap();
+        serde_json::from_str(&fs::read_to_string(fixture("esperado.json")).unwrap()).unwrap();
     assert_eq!(cases.len() + 1, expected.len());
     let with_dir = |args: &[String]| -> Vec<String> {
         args.iter().map(|arg| arg.replace("{dir}", &dir)).collect()

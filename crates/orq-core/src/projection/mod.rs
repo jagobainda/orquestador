@@ -15,7 +15,7 @@ pub enum WorkerRole {
 }
 
 impl WorkerRole {
-    pub fn from_legacy(role: &str) -> Option<Self> {
+    pub fn from_role(role: &str) -> Option<Self> {
         match role {
             "exploracion" => Some(Self::Exploration),
             "implementacion" => Some(Self::Implementation),
@@ -31,11 +31,8 @@ mod tests {
     use super::WorkerRole;
 
     #[test]
-    fn maps_legacy_roles() {
-        assert_eq!(
-            WorkerRole::from_legacy("revision"),
-            Some(WorkerRole::Review)
-        );
-        assert_eq!(WorkerRole::from_legacy("otro"), None);
+    fn maps_cli_roles() {
+        assert_eq!(WorkerRole::from_role("revision"), Some(WorkerRole::Review));
+        assert_eq!(WorkerRole::from_role("otro"), None);
     }
 }

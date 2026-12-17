@@ -6,10 +6,7 @@ use serde_json::{Value, json};
 use crate::provider::{IntegrationDescriptor, ProviderDescriptor};
 
 use super::types::{ClaudeTier, Object};
-use crate::python::{
-    python_equal, python_list_repr, python_number, python_repr, python_text, python_truth,
-    python_tuple, python_type,
-};
+use crate::text::{json_type_name, quoted_list, value_list, value_text};
 
 pub const TIERS: &[&str] = &["ligero", "estandar", "premium"];
 pub const CRITICALITIES: &[&str] = &["baja", "media", "alta", "critica"];
@@ -20,10 +17,10 @@ const VERIFICATION_STATES: &[&str] = &["verificado", "parcial", "pendiente"];
 const BUDGET_PROFILES: &[&str] = &["normal", "breve"];
 const INTEGRATION_KINDS: &[&str] = &["nativo", "cli", "simulado"];
 
-static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9-]{1,31}\n?\z").unwrap());
+static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9-]{1,31}\z").unwrap());
 pub static MODEL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\n?\z").unwrap());
-static EFFORT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z]{2,16}\n?\z").unwrap());
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\z").unwrap());
+static EFFORT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z]{2,16}\z").unwrap());
 static CREDENTIAL_KEY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(api[_-]?key|token|secret|password|credencial|contrasena)").unwrap()
 });
@@ -82,21 +79,21 @@ pub fn validate_providers(config: &Value, registry: &ValidationRegistry<'_>) -> 
         &[],
         &mut errors,
     );
-    if !python_equal(field(config, "version_esquema"), &json!(1)) {
+    if field(config, "version_esquema").as_i64() != Some(1) {
         errors.push("version_esquema: se esperaba 1".into());
     }
     let empty = Object::new();
     let budgets = field(config, "presupuestos");
-    let budgets = if python_truth(budgets) {
-        budgets.as_object()
-    } else {
+    let budgets = if budgets.is_null() {
         Some(&empty)
+    } else {
+        budgets.as_object()
     };
     let providers = field(config, "proveedores");
-    let providers = if python_truth(providers) {
-        providers.as_array().map(Vec::as_slice)
-    } else {
+    let providers = if providers.is_null() {
         Some([].as_slice())
+    } else {
+        providers.as_array().map(Vec::as_slice)
     };
     let (Some(budgets), Some(providers)) = (budgets, providers) else {
         errors.push("presupuestos debe ser objeto y proveedores lista".into());
@@ -115,7 +112,7 @@ pub fn validate_providers(config: &Value, registry: &ValidationRegistry<'_>) -> 
             continue;
         };
         let index = json!(index);
-        let id = python_text(provider.get("id").unwrap_or(&index));
+        let id = value_text(provider.get("id").unwrap_or(&index));
         provider_errors(
             provider,
             &format!("proveedores[{id}]"),
@@ -162,7 +159,7 @@ fn budget_errors(
     if !includes(provider_ids.iter().copied(), owner) {
         errors.push(format!(
             "{path}.proveedor: '{}' no es un proveedor definido",
-            python_text(owner)
+            value_text(owner)
         ));
     }
     require_choice(
@@ -182,8 +179,9 @@ fn budget_errors(
     let pressure = field(budget, "umbral_presion_pct");
     percentage(reserve, &format!("{path}.reserva_cierre_pct"), errors);
     percentage(pressure, &format!("{path}.umbral_presion_pct"), errors);
-    if python_number(pressure)
-        .zip(python_number(reserve))
+    if pressure
+        .as_f64()
+        .zip(reserve.as_f64())
         .is_some_and(|(pressure, reserve)| pressure <= reserve)
     {
         errors.push(format!(
@@ -227,7 +225,7 @@ fn provider_errors(
     let id = field(provider, "id");
     if !provider
         .get("id")
-        .is_some_and(|id| ID.is_match(&python_text(id)))
+        .is_some_and(|id| ID.is_match(&value_text(id)))
     {
         errors.push(format!(
             "{path}.id: no válido (minúsculas, dígitos y guiones)"
@@ -241,7 +239,7 @@ fn provider_errors(
         &format!("{path}.estado_verificacion"),
         errors,
     ) && let Err(error) =
-        validate_provider_toggle(&python_text(id), state, enabled.as_bool() == Some(true))
+        validate_provider_toggle(&value_text(id), state, enabled.as_bool() == Some(true))
     {
         errors.push(error);
     }
@@ -266,7 +264,7 @@ fn provider_errors(
     } else {
         errors.push(format!(
             "{path}.timeouts_s: debe definir exactamente {}",
-            python_tuple(ROLES.iter().copied())
+            quoted_list(ROLES.iter().copied())
         ));
     }
 
@@ -311,7 +309,7 @@ fn provider_errors(
     }
     for model in models {
         if let Some(model) = model.as_object() {
-            let model_id = python_text(field(model, "id"));
+            let model_id = value_text(field(model, "id"));
             model_errors(
                 model,
                 &format!("{path}.modelos[{model_id}]"),
@@ -356,17 +354,10 @@ fn integration_errors(
         .iter()
         .find(|desc| adapter.as_str() == Some(desc.id))
     else {
-        let available = json!(
-            registry
-                .adapters
-                .iter()
-                .map(|desc| desc.id)
-                .collect::<Vec<_>>()
-        );
         errors.push(format!(
             "{path}.adaptador: '{}' no registrado; disponibles: {}",
-            python_text(adapter),
-            python_repr(&available)
+            value_text(adapter),
+            quoted_list(registry.adapters.iter().map(|desc| desc.id))
         ));
         return;
     };
@@ -383,9 +374,9 @@ fn integration_errors(
         if !is_choice(executable, descriptor.executables) {
             errors.push(format!(
                 "{path}.ejecutable: '{}' no permitido para {}; admitidos: {}",
-                python_text(executable),
+                value_text(executable),
                 descriptor.id,
-                python_tuple(descriptor.executables.iter().copied())
+                quoted_list(descriptor.executables.iter().copied())
             ));
         }
     }
@@ -445,13 +436,13 @@ fn model_errors(
     );
     if !model
         .get("id")
-        .is_some_and(|id| MODEL.is_match(&python_text(id)))
+        .is_some_and(|id| MODEL.is_match(&value_text(id)))
     {
         errors.push(format!("{path}.id: no válido"));
     }
     if model
         .get("alias")
-        .is_some_and(|alias| !MODEL.is_match(&python_text(alias)))
+        .is_some_and(|alias| !MODEL.is_match(&value_text(alias)))
     {
         errors.push(format!("{path}.alias: no válido"));
     }
@@ -469,7 +460,7 @@ fn model_errors(
     if !tier.is_null() && !is_choice(tier, TIERS) {
         errors.push(format!(
             "{path}.gama: debe ser uno de {} o null",
-            python_tuple(TIERS.iter().copied())
+            quoted_list(TIERS.iter().copied())
         ));
     }
     if enabled.as_bool() == Some(true) && tier.is_null() {
@@ -492,7 +483,7 @@ fn model_errors(
             } else {
                 errors.push(format!(
                     "{path}.esfuerzos: faltan en orden_esfuerzos los esfuerzos {}. Quita esos valores de esfuerzos o añádelos a orden_esfuerzos",
-                    python_list_repr(&missing)
+                    value_list(&missing)
                 ));
                 &Value::Null
             }
@@ -501,7 +492,7 @@ fn model_errors(
         _ => {
             errors.push(format!(
                 "{path}.esfuerzos: lista null o subconjunto de orden_esfuerzos {}",
-                python_list_repr(effort_order)
+                value_list(effort_order)
             ));
             &Value::Null
         }
@@ -519,10 +510,13 @@ fn model_errors(
             ));
         }
     } else if !effort.is_null() && !allows_effort(effort) {
+        let admitted = efforts.as_array().map_or_else(
+            || "los esfuerzos verificados".into(),
+            |efforts| value_list(efforts),
+        );
         errors.push(format!(
-            "{path}.esfuerzo: '{}' no está en esfuerzos admitidos; usa uno de {} o 'maximo'",
-            python_text(effort),
-            python_repr(efforts)
+            "{path}.esfuerzo: '{}' no está en esfuerzos admitidos; usa uno de {admitted} o 'maximo'",
+            value_text(effort)
         ));
     }
     let default = field(model, "esfuerzo_predeterminado");
@@ -534,13 +528,13 @@ fn model_errors(
 
     if let Some(model_budgets) = nonempty_array(field(model, "presupuestos")) {
         for budget in model_budgets {
-            let display = python_text(budget);
+            let display = value_text(budget);
             match budget.as_str().and_then(|id| budgets.get(id)) {
                 None => errors.push(format!("{path}.presupuestos: '{display}' no definido")),
                 Some(budget)
-                    if budget.as_object().is_some_and(|budget| {
-                        !python_equal(field(budget, "proveedor"), provider_id)
-                    }) =>
+                    if budget
+                        .as_object()
+                        .is_some_and(|budget| field(budget, "proveedor") != provider_id) =>
                 {
                     errors.push(format!(
                         "{path}.presupuestos: '{display}' pertenece a otro proveedor"
@@ -560,7 +554,7 @@ fn model_errors(
     {
         errors.push(format!(
             "{path}.roles: subconjunto de {}",
-            python_tuple(ROLES.iter().copied())
+            quoted_list(ROLES.iter().copied())
         ));
     }
     if model.get("hipotesis").is_some_and(|hypotheses| {
@@ -600,7 +594,7 @@ pub fn validate_policy(policy: &Value) -> Vec<String> {
         ],
         &mut errors,
     );
-    if !python_equal(field(policy, "version_esquema"), &json!(1)) {
+    if field(policy, "version_esquema").as_i64() != Some(1) {
         errors.push("politica.version_esquema: se esperaba 1".into());
     }
     if policy.get("modelos_prohibidos").is_some_and(|rules| {
@@ -660,7 +654,7 @@ pub fn validate_policy(policy: &Value) -> Vec<String> {
         if exact_keys(&selection[name], CRITICALITIES).is_none() {
             errors.push(format!(
                 "seleccion.{name}: debe definir {}",
-                python_tuple(CRITICALITIES.iter().copied())
+                quoted_list(CRITICALITIES.iter().copied())
             ));
         }
     }
@@ -670,7 +664,7 @@ pub fn validate_policy(policy: &Value) -> Vec<String> {
     {
         errors.push(format!(
             "seleccion.gama_minima_sin_evidencia: valores en {}",
-            python_tuple(TIERS.iter().copied())
+            quoted_list(TIERS.iter().copied())
         ));
     }
     if exact_keys(
@@ -691,22 +685,13 @@ pub fn validate_policy(policy: &Value) -> Vec<String> {
         errors.push("escalado.causas: objeto causa -> {penaliza, accion}".into());
     }
     if let Some(criticalities) = field(policy, "exploracion").get("criticidades")
-        && !exploration_criticalities(criticalities)
+        && !subset(criticalities, &["baja", "media"])
     {
         errors.push(
             "exploracion.criticidades: nunca uses tareas alta/critica como experimento".into(),
         );
     }
     errors
-}
-
-fn exploration_criticalities(criticalities: &Value) -> bool {
-    let allowed = &["baja", "media"];
-    match criticalities {
-        Value::Object(object) => object.keys().all(|key| allowed.contains(&key.as_str())),
-        Value::String(string) => string.is_empty(),
-        _ => subset(criticalities, allowed),
-    }
 }
 
 fn keys(
@@ -763,7 +748,7 @@ fn ids(objects: &[Value]) -> Vec<&Value> {
 }
 
 fn includes<'a>(values: impl IntoIterator<Item = &'a Value>, target: &Value) -> bool {
-    values.into_iter().any(|value| python_equal(value, target))
+    values.into_iter().any(|value| value == target)
 }
 
 fn duplicates(values: &[&Value]) -> bool {
@@ -793,7 +778,7 @@ fn require_choice<'a>(
     if valid.is_none() {
         errors.push(format!(
             "{path}: debe ser uno de {}",
-            python_tuple(choices.iter().copied())
+            quoted_list(choices.iter().copied())
         ));
     }
     valid
@@ -801,7 +786,10 @@ fn require_choice<'a>(
 
 fn boolean(value: &Value, path: &str, errors: &mut Vec<String>) {
     if !value.is_boolean() {
-        errors.push(format!("{path}: tipo no válido ({})", python_type(value)));
+        errors.push(format!(
+            "{path}: tipo no válido ({})",
+            json_type_name(value)
+        ));
     }
 }
 
@@ -810,7 +798,10 @@ fn percentage(value: &Value, path: &str, errors: &mut Vec<String>) {
         Some(number) if !(0.0..=100.0).contains(&number) => {
             errors.push(format!("{path}: debe estar entre 0 y 100"))
         }
-        None => errors.push(format!("{path}: tipo no válido ({})", python_type(value))),
+        None => errors.push(format!(
+            "{path}: tipo no válido ({})",
+            json_type_name(value)
+        )),
         _ => (),
     }
 }

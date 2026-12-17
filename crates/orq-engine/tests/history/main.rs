@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use orq_core::config::{CRITICALITIES, Policy};
-use orq_engine::store::legacy::{
+use orq_engine::store::history::{
     History, HistoryError, ModelKey, SCHEMA_V1, SCHEMA_V2, SCHEMA_VERSION,
 };
 use rusqlite::Connection;
@@ -149,7 +149,7 @@ fn execution(fixture: &mut Fixture, id: &str, provider: &str, model: &str) {
         .unwrap();
 }
 
-fn legacy_database(path: &Path, schema: &str, version: i64, execution: &str) {
+fn older_database(path: &Path, schema: &str, version: i64, execution: &str) {
     let raw = Connection::open(path).unwrap();
     raw.execute_batch(schema).unwrap();
     raw.pragma_update(None, "user_version", version).unwrap();
@@ -281,7 +281,7 @@ fn closing_only_a_launched_assignment_never_overwrites_a_closed_one() {
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .unwrap();
-    assert_eq!(row, ("terminado".into(), 42.0, r#"{"turnos": 3}"#.into()));
+    assert_eq!(row, ("terminado".into(), 42.0, r#"{"turnos":3}"#.into()));
     let relaunched = launch(&mut fixture, "E", "codex", "gpt-6.1-sol").unwrap();
     assert!(
         fixture
@@ -418,7 +418,7 @@ fn test_wal_activo() {
 fn test_migracion_v1_a_v2() {
     let fixture = Fixture::new();
     let path = fixture.dir.path().join("v1.sqlite3");
-    legacy_database(&path, SCHEMA_V1, 1, "E1");
+    older_database(&path, SCHEMA_V1, 1, "E1");
     let mut history = History::open(&path).unwrap();
     let raw = Connection::open(&path).unwrap();
     let version: i64 = raw
@@ -524,7 +524,7 @@ fn test_autorizacion_y_baneo_modelos() {
 fn test_migracion_v2_a_v3_y_pid() {
     let fixture = Fixture::new();
     let path = fixture.dir.path().join("v2.sqlite3");
-    legacy_database(&path, &format!("{SCHEMA_V1}{SCHEMA_V2}"), 2, "E2");
+    older_database(&path, &format!("{SCHEMA_V1}{SCHEMA_V2}"), 2, "E2");
     let mut history = History::open(&path).unwrap();
     let version: i64 = Connection::open(&path)
         .unwrap()
@@ -602,7 +602,7 @@ fn column(fixture: &Fixture, sql: &str, id: i64) -> Value {
 }
 
 #[test]
-fn literal_messages_match_python() {
+fn literal_messages_name_the_rejected_values() {
     let mut fixture = Fixture::new();
     let id = fixture.seed("E-hist", 1)[0];
     let task = |extra: Value| {
@@ -620,19 +620,19 @@ fn literal_messages_match_python() {
         ),
         (
             task(json!({"categorias": ["testing", "inexistente", 5]})),
-            "tarea.categorias: ['inexistente', 5] no están en la taxonomía (['arquitectura', \
+            "tarea.categorias: [\"inexistente\",5] no están en la taxonomía ('arquitectura', \
              'bases-de-datos', 'debugging', 'devops', 'documentacion', 'implementacion', \
              'integracion-apis', 'investigacion', 'refactorizacion', 'rendimiento', 'revision', \
-             'seguridad', 'testing'])"
+             'seguridad', 'testing')"
                 .to_owned(),
         ),
         (
             task(json!({"subcategoria": "visual"})),
-            "tarea.subcategoria: 'visual' no pertenece a ['testing']".to_owned(),
+            "tarea.subcategoria: 'visual' no pertenece a 'testing'".to_owned(),
         ),
         (
             task(json!({"criticidad": "urgente"})),
-            "tarea.criticidad: una de ('baja', 'media', 'alta', 'critica')".to_owned(),
+            "tarea.criticidad: una de 'baja', 'media', 'alta', 'critica'".to_owned(),
         ),
         (
             task(json!({"complejidad": true})),
@@ -662,7 +662,7 @@ fn literal_messages_match_python() {
     missing.as_object_mut().unwrap().remove("ejecucion_id");
     assert_eq!(
         fixture.task(missing).unwrap_err().to_string(),
-        "'ejecucion_id'"
+        "falta 'ejecucion_id'"
     );
 
     assert_eq!(
@@ -750,12 +750,12 @@ fn literal_messages_match_python() {
     let cases = [
         (
             json!({"estado": "lanzado"}),
-            "cierre.estado: uno de ('terminado', 'fallido', 'timeout', 'cancelado')",
+            "cierre.estado: uno de 'terminado', 'fallido', 'timeout', 'cancelado'",
         ),
         (
             json!({"estado": "fallido", "causa_fallo": "otra"}),
-            "cierre.causa_fallo: una de ['capacidad', 'comprension', 'cuota', 'implementacion', \
-             'infraestructura', 'integracion', 'permisos']",
+            "cierre.causa_fallo: una de 'capacidad', 'comprension', 'cuota', 'implementacion', \
+             'infraestructura', 'integracion', 'permisos'",
         ),
         (
             json!({"estado": "terminado", "metricas": []}),
@@ -796,11 +796,11 @@ fn literal_messages_match_python() {
     let cases = [
         (
             json!({"fuente": "otra"}),
-            "evaluacion.fuente: una de ('usuario', 'objetiva', 'revision', 'orquestador')",
+            "evaluacion.fuente: una de 'usuario', 'objetiva', 'revision', 'orquestador'",
         ),
         (
             json!({"resultado": "bien"}),
-            "evaluacion.resultado: uno de ('exito', 'parcial', 'fallo')",
+            "evaluacion.resultado: uno de 'exito', 'parcial', 'fallo'",
         ),
         (
             json!({"confianza": null}),
@@ -828,7 +828,7 @@ fn literal_messages_match_python() {
             .record_evaluation(&without_id, None)
             .unwrap_err()
             .to_string(),
-        "'asignacion_id'"
+        "falta 'asignacion_id'"
     );
 }
 
@@ -883,7 +883,7 @@ fn explicit_close_updates_only_present_fields() {
             Some(12.5),
             Some("infraestructura".to_owned()),
             None,
-            Some(r#"{"cuota": [{"observado": true, "nota": "ñ"}]}"#.to_owned()),
+            Some(r#"{"cuota":[{"observado":true,"nota":"ñ"}]}"#.to_owned()),
             Some(r#"["informe.md"]"#.to_owned()),
         )
     );
@@ -908,7 +908,7 @@ fn explicit_close_updates_only_present_fields() {
 }
 
 #[test]
-fn stored_json_matches_python_encoding() {
+fn stored_json_uses_compact_utf8_encoding() {
     let mut fixture = Fixture::new();
     execution(&mut fixture, "E", "claude", "opus");
     let taxonomy = BTreeMap::from([("diseño".to_owned(), vec![json!("ñandú")])]);
@@ -929,7 +929,7 @@ fn stored_json_matches_python_encoding() {
             row.get(0)
         })
         .unwrap();
-    assert_eq!(categories, r#"["dise\u00f1o"]"#);
+    assert_eq!(categories, r#"["diseño"]"#);
 
     let reason = format!("{}ñ", "m".repeat(700));
     let selection = fixture
@@ -954,7 +954,7 @@ fn stored_json_matches_python_encoding() {
         .unwrap();
     assert_eq!(
         candidates,
-        r#"[{"ref": "claude/ñ", "clase": 0, "media": 0.5, "lcb": 0.25, "n_eff": 1.0, "excluido": null}]"#
+        r#"[{"ref":"claude/ñ","clase":0,"media":0.5,"lcb":0.25,"n_eff":1.0,"excluido":null}]"#
     );
     assert_eq!(stored_reason, "m".repeat(600));
     assert_eq!(exploration, 1);
@@ -963,7 +963,7 @@ fn stored_json_matches_python_encoding() {
 }
 
 #[test]
-fn queries_keep_python_row_shapes() {
+fn queries_keep_their_row_shapes() {
     let mut fixture = Fixture::new();
     let ids = fixture.seed("E-hist", 2);
     let selection = fixture.history.record_selection(
@@ -1248,7 +1248,7 @@ fn execution_explorations_follow_the_stored_selection_flags() {
         .iter()
         .map(|row| row["exploracion"].as_i64().is_some_and(|flag| flag != 0))
         .collect();
-    assert_eq!(expected, [true, false, true, false, false, false, true]);
+    assert_eq!(expected, [true, false, false, false, false, false, true]);
     assert_eq!(
         fixture.history.execution_explorations("E").unwrap(),
         expected

@@ -266,11 +266,11 @@ fn web_server_failures_are_typed_errors() {
         ),
         (
             server(&[token]).http(MODELS_PATH, Ok(br#"{"code":0,"data":[]}"#.to_vec())),
-            unsatisfied("None"),
+            unsatisfied("sin mensaje"),
         ),
         (
             server(&[token]).http(MODELS_PATH, Ok(b"[]".to_vec())),
-            unsatisfied("None"),
+            unsatisfied("sin mensaje"),
         ),
     ];
     for (fake, expected) in cases {
@@ -308,7 +308,7 @@ fn quota_reads_every_usage_window_from_the_local_api() {
 }
 
 #[test]
-fn quota_parser_keeps_python_warnings_clamps_and_extra_usage() {
+fn quota_parser_keeps_warnings_clamps_and_extra_usage() {
     let parse = |data: Value| serde_json::to_value(usage(Ok(data), HOUR.into())).unwrap();
     assert_eq!(
         parse(json!({"kind": "error"})),
@@ -316,7 +316,7 @@ fn quota_parser_keeps_python_warnings_clamps_and_extra_usage() {
     );
     assert_eq!(
         parse(json!({})),
-        snapshot(json!([]), &["Kimi devolvió kind=None: cuota desconocida"])
+        snapshot(json!([]), &["Kimi devolvió kind=null: cuota desconocida"])
     );
     let empty = "respuesta de uso de Kimi sin ventanas reconocibles: cuota desconocida";
     assert_eq!(

@@ -15,7 +15,7 @@ use orq_core::config::LookupError;
 
 use crate::providers::AdapterError;
 use crate::store::config::ConfigStoreError;
-use crate::store::legacy::HistoryError;
+use crate::store::history::HistoryError;
 use crate::supervisor::worker::LaunchError;
 
 #[derive(Debug, thiserror::Error)]

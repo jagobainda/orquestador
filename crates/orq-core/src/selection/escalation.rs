@@ -1,7 +1,8 @@
 use crate::config::Policy;
-use crate::python::{python_string_list, python_string_repr, python_truth};
+use crate::text::quoted_list;
+use serde_json::Value;
 
-use super::{Attempt, FailedModel, SelectionError, number, required_truth};
+use super::{Attempt, FailedModel, SelectionError, number, required_flag};
 
 pub(super) enum FailureDecision<'a> {
     Stop,
@@ -38,10 +39,10 @@ pub(super) fn decide_after_failure<'a>(
     let cause = &failure.cause;
     let rule = escalation.causes.get(cause).ok_or_else(|| {
         let mut known: Vec<_> = escalation.causes.keys().map(String::as_str).collect();
-        known.sort_by_cached_key(|key| python_string_repr(key));
+        known.sort_unstable();
         SelectionError::UnknownFailureCause {
             cause: cause.clone(),
-            known: python_string_list(known),
+            known: quoted_list(known),
         }
     })?;
     let limit = number(escalation.max_task_attempts.as_ref(), "max_intentos_tarea")?;
@@ -57,7 +58,7 @@ pub(super) fn decide_after_failure<'a>(
     if cause == "cuota" {
         return Ok(FailureDecision::for_action(action()?, None));
     }
-    if !required_truth(rule.get("penaliza"), "penaliza")? {
+    if !required_flag(rule.get("penaliza"), "penaliza")? {
         return Ok(FailureDecision::for_action(action()?, Some(failure)));
     }
     if cause != "capacidad" {
@@ -90,5 +91,5 @@ pub(super) fn penalizes(policy: &Policy, cause: &str) -> Option<bool> {
         .causes
         .get(cause)?
         .get("penaliza")
-        .map(python_truth)
+        .and_then(Value::as_bool)
 }

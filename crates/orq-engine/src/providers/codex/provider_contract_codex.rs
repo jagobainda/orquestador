@@ -267,7 +267,7 @@ fn quota_reads_every_limit_window_over_the_app_server() {
 }
 
 #[test]
-fn quota_parser_keeps_python_fallbacks_blocks_and_warnings() {
+fn quota_parser_keeps_fallbacks_blocks_and_warnings() {
     let parse = |result: Value| parse_rate_limits(&result, "hora".into());
     for empty in [
         json!({"rateLimits": null}),

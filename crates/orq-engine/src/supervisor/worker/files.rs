@@ -3,7 +3,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, SubsecRound, Utc};
-use orq_core::python::python_text_mode;
 use serde_json::{Map, Value};
 
 use super::{LaunchError, access};
@@ -42,6 +41,6 @@ pub(super) fn write_meta(path: &Path, meta: &Map<String, Value>) -> Result<(), L
         .map_err(io::Error::other)
         .map_err(access(path))?;
     let staging = path.with_extension("tmp");
-    fs::write(&staging, python_text_mode(&json)).map_err(access(&staging))?;
+    fs::write(&staging, json).map_err(access(&staging))?;
     fs::rename(&staging, path).map_err(access(path))
 }

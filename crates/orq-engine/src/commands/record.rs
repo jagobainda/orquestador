@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use super::CommandError;
 use super::context::CommandContext;
-use crate::store::legacy::Row;
+use crate::store::history::Row;
 
 pub fn record(context: &CommandContext, kind: &str, mut data: Row) -> Result<Value, CommandError> {
     let mut history = context.write_history()?;

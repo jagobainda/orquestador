@@ -8,7 +8,7 @@ use std::fmt;
 
 use serde_json::Value;
 
-use crate::python::{python_repr, python_string_repr, python_text, python_truth};
+use crate::text::{non_empty_str, quoted_list, value_list, value_text};
 pub use prohibition::{ProhibitionMatcher, prohibition};
 pub use types::{
     Budget, ClaudeTier, Config, EscalationPolicy, ExplorationPolicy, Integration, Model, Object,
@@ -96,12 +96,12 @@ pub fn validate_configuration(
         .filter_map(|rule| Some((rule["patron"].as_str()?, rule["motivo"].as_str()?)));
     let prohibitions = ProhibitionMatcher::from_rules(rules);
     for provider in providers["proveedores"].as_array().into_iter().flatten() {
-        let provider_id = python_text(&provider["id"]);
+        let provider_id = value_text(&provider["id"]);
         for model in provider["modelos"].as_array().into_iter().flatten() {
-            if !python_truth(&model["habilitado"]) {
+            if model["habilitado"] != true {
                 continue;
             }
-            let model_id = python_text(&model["id"]);
+            let model_id = value_text(&model["id"]);
             if let Some(reason) = prohibitions.reason(&provider_id, &model_id) {
                 errors.push(format!(
                     "proveedores[{provider_id}].modelos[{model_id}]: habilitado pero prohibido ({reason})"
@@ -113,7 +113,7 @@ pub fn validate_configuration(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{}", python_string_repr(.0))]
+#[error("{0}")]
 pub struct LookupError(pub String);
 
 pub fn find_provider<'a>(config: &'a Config, id: &str) -> Result<&'a Provider, LookupError> {
@@ -155,12 +155,10 @@ pub fn same_model(config: &Config, left: &str, right: &str) -> bool {
             .models
             .iter()
             .find(|model| model.id == id)?;
-        let family = model.family.as_str().filter(|family| !family.is_empty())?;
-        let version = model
-            .version
-            .as_str()
-            .filter(|version| !version.is_empty())?;
-        Some((family, version))
+        Some((
+            non_empty_str(&model.family)?,
+            non_empty_str(&model.version)?,
+        ))
     };
     family_version(left_provider, left_id)
         .is_some_and(|identity| family_version(right_provider, right_id) == Some(identity))
@@ -182,22 +180,22 @@ pub fn validate_task_taxonomy<'a>(
         .cloned()
         .collect();
     if !unknown.is_empty() {
-        let known = taxonomy.keys().cloned().map(Value::String).collect();
         return Err(format!(
             "tarea.categorias: {} no están en la taxonomía ({})",
-            python_repr(&Value::Array(unknown)),
-            python_repr(&Value::Array(known))
+            value_list(&unknown),
+            quoted_list(taxonomy.keys().map(String::as_str))
         ));
     }
-    if python_truth(subcategory)
+    if !subcategory.is_null()
+        && subcategory != ""
         && !values
             .iter()
             .any(|category| subcategories(category).is_some_and(|subs| subs.contains(subcategory)))
     {
         return Err(format!(
             "tarea.subcategoria: '{}' no pertenece a {}",
-            python_text(subcategory),
-            python_repr(categories)
+            value_text(subcategory),
+            value_list(values)
         ));
     }
     Ok(categories)
@@ -238,7 +236,7 @@ pub fn resolve_effort<'a>(
                 None,
                 Some(format!(
                     "la integración no fija esfuerzo por invocación y el predeterminado ({}) no es {target}",
-                    python_text(default)
+                    value_text(default)
                 )),
             );
         }

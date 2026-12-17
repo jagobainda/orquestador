@@ -61,15 +61,15 @@ fn test_integracion_serial() {
     ];
     assert_eq!(
         check(&tasks).errors,
-        ["I1: integración iniciada con escritores sin terminar: ['P1']"]
+        ["I1: integración iniciada con escritores sin terminar: 'P1'"]
     );
     tasks.push(task("I2", "integracion", "en_curso", &["c.ts"]));
     assert_eq!(
         check(&tasks).errors,
         [
             "más de un integrador activo: la integración es serial",
-            "I1: integración iniciada con escritores sin terminar: ['P1']",
-            "I2: integración iniciada con escritores sin terminar: ['P1']"
+            "I1: integración iniciada con escritores sin terminar: 'P1'",
+            "I2: integración iniciada con escritores sin terminar: 'P1'"
         ]
     );
 }
@@ -120,10 +120,10 @@ fn test_relevo_solo_tras_confirmar_fin() {
 }
 
 #[test]
-fn missing_task_id_has_the_legacy_cli_diagnostic() {
+fn missing_task_id_names_the_missing_key() {
     let error = Plan::from_text(r#"{"tareas":[{"fase":"pistas"}]}"#).unwrap_err();
     assert!(matches!(error, PlanError::MissingTaskId));
-    assert_eq!(error.to_string(), "'id'");
+    assert_eq!(error.to_string(), "plan: falta 'id' en una tarea");
 }
 
 #[test]
@@ -157,7 +157,7 @@ fn plan_paths_preserve_posix_roots_and_parent_segments() {
 }
 
 #[test]
-fn pending_handoff_unknown_track_state_and_absent_review_model_follow_legacy() {
+fn pending_handoff_unknown_track_state_and_absent_review_model_are_reported() {
     let result = check(&[
         json!({"id": "P1", "fase": "pistas"}),
         json!({"id": "P2", "fase": "pistas", "estado": "pendiente", "reasignada_desde": "missing"}),
@@ -168,21 +168,31 @@ fn pending_handoff_unknown_track_state_and_absent_review_model_follow_legacy() {
         result.errors,
         [
             "P2: relevo de missing antes de confirmar que el escritor anterior terminó",
-            "I1: integración iniciada con escritores sin terminar: ['P1', 'P2']"
+            "I1: integración iniciada con escritores sin terminar: 'P1', 'P2'"
         ]
     );
     assert_eq!(result.warnings.len(), 1);
 }
 
 #[test]
-fn plan_defaults_falsy_task_lists_and_treats_read_only_as_a_truth_value() {
-    for tasks in ["null", "false", "0", "\"\"", "{}", "[]"] {
+fn plan_defaults_absent_task_lists_and_requires_boolean_read_only() {
+    for tasks in ["null", "[]"] {
         let plan = Plan::from_text(&format!(r#"{{"tareas":{tasks}}}"#)).unwrap();
         assert_eq!(validate_plan(&plan), PlanValidation::default());
     }
+    for tasks in ["false", "0", "\"\"", "{}"] {
+        let error = Plan::from_text(&format!(r#"{{"tareas":{tasks}}}"#)).unwrap_err();
+        assert!(
+            matches!(error, PlanError::InvalidDocument { .. }),
+            "{tasks}"
+        );
+    }
     let result = check(&[
         json!({"id": "E1", "fase": "exploracion", "solo_lectura": null}),
-        json!({"id": "R1", "fase": "revision", "solo_lectura": 1}),
+        json!({"id": "R1", "fase": "revision", "solo_lectura": true}),
     ]);
     assert_eq!(result.errors, ["E1: exploracion debe ser de solo lectura"]);
+    let error = Plan::from_text(r#"{"tareas":[{"id":"R1","fase":"revision","solo_lectura":1}]}"#)
+        .unwrap_err();
+    assert!(matches!(error, PlanError::InvalidDocument { .. }));
 }

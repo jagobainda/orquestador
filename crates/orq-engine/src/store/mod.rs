@@ -1,5 +1,5 @@
 pub mod config;
-pub mod legacy;
+pub mod history;
 pub mod paths;
 pub mod portable;
 mod quiescent;

@@ -29,8 +29,7 @@ pub fn validate_argv(executable: &Path, args: &[String]) -> io::Result<()> {
             .find(|arg| arg.contains(['&', '|', '<', '>', '^', '%', '!', '"', '\r', '\n']))
     {
         return Err(invalid(format!(
-            "argumento con metacaracteres de cmd.exe no permitido: {}",
-            python_repr(arg)
+            "argumento con metacaracteres de cmd.exe no permitido: {arg:?}"
         )));
     }
     if executable.as_os_str().as_encoded_bytes().contains(&0)
@@ -131,46 +130,4 @@ fn npm_entry(shim: &Path, relative_path: &str) -> io::Result<PathBuf> {
 #[cfg(windows)]
 fn unrecognized_shim(shim: &Path) -> io::Error {
     invalid(format!("shim npm no reconocido: {}", shim.display()))
-}
-
-#[cfg(windows)]
-fn python_repr(value: &str) -> String {
-    use std::fmt::Write;
-    use std::sync::LazyLock;
-
-    static NON_PRINTABLE: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"[\p{C}\p{Z}]").unwrap());
-
-    let quote = if value.contains('\'') && !value.contains('"') {
-        '"'
-    } else {
-        '\''
-    };
-    let mut repr = String::new();
-    repr.push(quote);
-    for ch in value.chars() {
-        match ch {
-            '\\' => repr.push_str(r"\\"),
-            '\r' => repr.push_str(r"\r"),
-            '\n' => repr.push_str(r"\n"),
-            '\t' => repr.push_str(r"\t"),
-            ch if ch == quote => {
-                repr.push('\\');
-                repr.push(ch);
-            }
-            ch if ch != ' ' && NON_PRINTABLE.is_match(ch.encode_utf8(&mut [0; 4])) => {
-                let code = u32::from(ch);
-                if code <= 0xff {
-                    write!(repr, "\\x{code:02x}").unwrap();
-                } else if code <= 0xffff {
-                    write!(repr, "\\u{code:04x}").unwrap();
-                } else {
-                    write!(repr, "\\U{code:08x}").unwrap();
-                }
-            }
-            ch => repr.push(ch),
-        }
-    }
-    repr.push(quote);
-    repr
 }

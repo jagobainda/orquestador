@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 use super::outcome::INFRASTRUCTURE_CAUSE;
 use super::{LaunchError, access};
 use crate::providers::WorkerExit;
-use crate::store::legacy::{History, HistoryError, normalized_tokens};
+use crate::store::history::{History, HistoryError, normalized_tokens};
 use crate::store::paths::DataRoot;
 use crate::store::portable;
 

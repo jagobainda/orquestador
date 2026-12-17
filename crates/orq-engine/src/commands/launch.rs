@@ -4,7 +4,6 @@ use orq_core::config::{
     Integration, Policy, Provider, find_model, find_provider, prohibition, resolve_effort,
 };
 use orq_core::projection::WorkerRole;
-use orq_core::python::python_string_repr;
 use orq_core::selection::resolve_integration;
 use serde_json::{Map, Value, json};
 
@@ -178,7 +177,7 @@ fn prepare<'a>(
         return Err(CommandError::Rejected(limitation.unwrap_or_default()));
     }
     check_paths(options)?;
-    let role = WorkerRole::from_legacy(options.role)
+    let role = WorkerRole::from_role(options.role)
         .ok_or_else(|| CommandError::Rejected(format!("rol no válido: {}", options.role)))?;
     let owned = |path: Option<&Path>| path.map(Path::to_path_buf);
     Ok(Prepared {
@@ -232,7 +231,7 @@ fn check_paths(options: &LaunchOptions<'_>) -> Result<(), CommandError> {
     match options.extra_dirs.iter().find(|dir| !dir.is_absolute()) {
         Some(dir) => Err(CommandError::Rejected(format!(
             "add_dir debe ser una ruta absoluta: {}",
-            python_string_repr(&dir.display().to_string())
+            dir.display()
         ))),
         None => Ok(()),
     }

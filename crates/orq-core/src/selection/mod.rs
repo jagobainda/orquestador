@@ -3,7 +3,6 @@ mod escalation;
 mod evidence;
 mod quota;
 mod result;
-pub mod short_sort;
 mod types;
 
 use chrono::{DateTime, Utc};
@@ -11,9 +10,8 @@ use serde_json::Value;
 
 use crate::config::{Config, Policy, ProhibitionMatcher};
 use crate::provider::ProviderDescriptor;
-use crate::python::{python_number, python_truth};
 
-use candidates::{Candidate, Eligibility, EvidenceClass, compare, tier_rank};
+use candidates::{Candidate, Eligibility, EvidenceClass, rank_equivalents, tier_rank};
 use escalation::{FailureDecision, decide_after_failure, penalizes};
 use result::{PolicyNumber, build_result, float_text, selection_reason};
 
@@ -26,6 +24,7 @@ pub use evidence::{
 pub use quota::{assess_quota, orchestrator_budgets};
 pub use types::*;
 
+pub(crate) use types::null_or_default;
 use types::optional_date;
 
 pub struct SelectionInput<'a> {
@@ -49,7 +48,7 @@ struct Thresholds<'a> {
 impl<'a> Thresholds<'a> {
     fn new(policy: &'a Policy, criticality: &str) -> Result<Self, SelectionError> {
         let selection = &policy.selection;
-        let missing = || SelectionError::MissingKey(criticality.into());
+        let missing = || SelectionError::UnknownCriticality(criticality.into());
         let minimum = selection.min_samples.get(criticality).ok_or_else(missing)?;
         let floor = selection.min_quality.get(criticality).ok_or_else(missing)?;
         let margin = selection
@@ -63,7 +62,8 @@ impl<'a> Thresholds<'a> {
         Ok(Self {
             minimum: PolicyNumber::new(minimum, "min_muestras")?,
             quality_floor: PolicyNumber::new(floor, "calidad_minima")?,
-            margin: python_number(margin)
+            margin: margin
+                .as_f64()
                 .filter(|margin| margin.is_finite())
                 .ok_or(SelectionError::InvalidValue("margen_equivalencia"))?,
             tier: tier_rank(Some(tier)),
@@ -179,7 +179,7 @@ pub fn select_with_override(
                 let row = sample.assignment;
                 row.provider == provider.id
                     && row.model == model.id
-                    && same_legacy_text(row.version.as_deref(), &model.version)
+                    && same_optional_text(row.version.as_deref(), &model.version)
             });
             let profile = profile(
                 samples,
@@ -349,9 +349,7 @@ fn rank_candidates(
     }
 
     let mut equivalents = equivalent_candidates(&eligible, task, thresholds.margin);
-    short_sort::sort_by_less(&mut equivalents, |left, right| {
-        compare(left, right, &task.role, thresholds.margin, minimum).is_lt()
-    })?;
+    rank_equivalents(&mut equivalents, &task.role, thresholds.margin, minimum);
     let exploration = exploration_candidate(&eligible, &equivalents, task, policy, options)?;
     let preferred = equivalents
         .first()
@@ -441,7 +439,7 @@ fn exploration_candidate<'a>(
     };
     let exploration = &policy.exploration;
     if !matches!(task.criticality.as_str(), "baja" | "media")
-        || !required_truth(exploration.enabled.as_ref(), "habilitada")?
+        || !required_flag(exploration.enabled.as_ref(), "habilitada")?
     {
         return Ok(None);
     }
@@ -451,18 +449,15 @@ fn exploration_candidate<'a>(
         .ok_or_else(|| SelectionError::MissingKey("criticidades".into()))?;
     let allowed = criticalities
         .as_array()
-        .is_some_and(|values| values.iter().any(|value| *value == task.criticality))
-        || criticalities
-            .as_object()
-            .is_some_and(|values| values.contains_key(&task.criticality));
+        .is_some_and(|values| values.iter().any(|value| *value == task.criticality));
     if !allowed
         || (!task.verifiable
-            && required_truth(
+            && required_flag(
                 exploration.require_verifiable.as_ref(),
                 "requiere_verificable",
             )?)
         || (!task.reversible
-            && required_truth(
+            && required_flag(
                 exploration.require_reversible.as_ref(),
                 "requiere_reversible",
             )?)
@@ -497,20 +492,19 @@ fn exploration_candidate<'a>(
         }))
 }
 
-fn same_legacy_text(left: Option<&str>, right: &Value) -> bool {
+fn same_optional_text(left: Option<&str>, right: &Value) -> bool {
     match left {
         Some(text) => right.as_str() == Some(text),
         None => right.is_null(),
     }
 }
 
-fn required_truth(value: Option<&Value>, key: &'static str) -> Result<bool, SelectionError> {
-    value
-        .map(python_truth)
-        .ok_or_else(|| SelectionError::MissingKey(key.into()))
+fn required_flag(value: Option<&Value>, key: &'static str) -> Result<bool, SelectionError> {
+    let value = value.ok_or_else(|| SelectionError::MissingKey(key.into()))?;
+    value.as_bool().ok_or(SelectionError::InvalidValue(key))
 }
 
 fn number(value: Option<&Value>, key: &'static str) -> Result<f64, SelectionError> {
     let value = value.ok_or_else(|| SelectionError::MissingKey(key.into()))?;
-    python_number(value).ok_or(SelectionError::InvalidValue(key))
+    value.as_f64().ok_or(SelectionError::InvalidValue(key))
 }

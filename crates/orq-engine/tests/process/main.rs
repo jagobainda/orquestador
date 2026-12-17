@@ -54,18 +54,23 @@ fn assert_gone(pids: &[u32]) {
 }
 
 #[test]
-fn shim_rejects_exact_python_metacharacters_and_nul() {
+fn shim_rejects_cmd_metacharacters_and_nul() {
     let shim = Path::new("C:/npm/codex.CMD");
     for ch in ['&', '|', '<', '>', '^', '%', '!', '"', '\r', '\n'] {
         let arg = format!("C:/Mis repos/ñandú{ch}x");
-        let expected = format!("argumento con metacaracteres de cmd.exe no permitido: '{arg}'")
-            .replace('\r', r"\r")
-            .replace('\n', r"\n");
         assert_eq!(
-            validate_argv(shim, &[arg]).unwrap_err().to_string(),
-            expected
+            validate_argv(shim, std::slice::from_ref(&arg))
+                .unwrap_err()
+                .to_string(),
+            format!("argumento con metacaracteres de cmd.exe no permitido: {arg:?}")
         );
     }
+    assert_eq!(
+        validate_argv(shim, &["a\"b\r\nc".into()])
+            .unwrap_err()
+            .to_string(),
+        r#"argumento con metacaracteres de cmd.exe no permitido: "a\"b\r\nc""#
+    );
     assert_eq!(
         validate_argv(shim, &["'ñ\t&".into()])
             .unwrap_err()

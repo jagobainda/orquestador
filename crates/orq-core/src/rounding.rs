@@ -1,13 +1,13 @@
-pub fn round_half_even(value: f64, digits: usize) -> f64 {
+pub fn round_to(value: f64, digits: usize) -> f64 {
     format!("{value:.digits$}").parse().unwrap_or(value)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::round_half_even;
+    use super::round_to;
 
     #[test]
-    fn matches_python_round_on_boundary_cases() {
+    fn rounds_half_to_even_on_decimal_boundary_cases() {
         let cases = [
             (2.675, 2, 2.67),
             (0.125, 2, 0.12),
@@ -32,19 +32,19 @@ mod tests {
             (8.645, 2, 8.64),
         ];
         for (value, digits, expected) in cases {
-            assert_eq!(round_half_even(value, digits), expected, "{value} {digits}");
+            assert_eq!(round_to(value, digits), expected, "{value} {digits}");
         }
     }
 
     #[test]
-    fn keeps_negative_zero_like_python() {
-        assert!(round_half_even(-0.5, 0).is_sign_negative());
-        assert!(round_half_even(-0.04, 1).is_sign_negative());
+    fn keeps_negative_zero() {
+        assert!(round_to(-0.5, 0).is_sign_negative());
+        assert!(round_to(-0.04, 1).is_sign_negative());
     }
 
     #[test]
     fn passes_through_non_finite_values() {
-        assert!(round_half_even(f64::NAN, 2).is_nan());
-        assert_eq!(round_half_even(f64::INFINITY, 1), f64::INFINITY);
+        assert!(round_to(f64::NAN, 2).is_nan());
+        assert_eq!(round_to(f64::INFINITY, 1), f64::INFINITY);
     }
 }

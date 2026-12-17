@@ -11,7 +11,8 @@ use orq_core::config::Integration;
 use orq_core::provider::{
     IntegrationDescriptor, IntegrationKind, ProviderDescriptor, ProviderFeature,
 };
-use orq_core::python::{python_iso_seconds, python_truth};
+use orq_core::text::{has_content, non_empty_str};
+use orq_core::time::utc_seconds;
 use serde_json::{Map, Value, json};
 
 use self::app_server::AppServer;
@@ -193,7 +194,7 @@ fn parse_rate_limits(result: &Value, observed_at: String) -> QuotaSnapshot {
             }
         }
     }
-    if python_truth(&result["rateLimitResetCredits"]) {
+    if has_content(&result["rateLimitResetCredits"]) {
         snapshot.warnings.push(CREDITS_WARNING.into());
     }
     snapshot
@@ -239,7 +240,7 @@ fn list_models(server: &mut AppServer) -> Result<Vec<CatalogModel>, AdapterError
                 .flatten()
                 .filter_map(catalog_model),
         );
-        cursor = Some(page["nextCursor"].clone()).filter(python_truth);
+        cursor = non_empty_str(&page["nextCursor"]).map(Value::from);
         if cursor.is_none() {
             break;
         }
@@ -290,7 +291,7 @@ impl ProviderAdapter for Adapter {
         integration: &Integration,
         io: &ProviderIo,
     ) -> Result<Option<QuotaSnapshot>, AdapterError> {
-        let observed_at = python_iso_seconds(io.environment.now());
+        let observed_at = utc_seconds(io.environment.now());
         match AppServer::run(executable(integration)?, io, |server| {
             server.call(RATE_LIMITS, None)
         }) {

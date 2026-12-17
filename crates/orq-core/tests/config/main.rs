@@ -87,7 +87,7 @@ static DESCRIPTORS: [ProviderDescriptor; 5] = [
         &[integration(
             "simulado",
             IntegrationKind::Simulado,
-            &["python"],
+            &["simulado"],
             None,
         )],
     ),
@@ -161,7 +161,7 @@ fn test_ejecutable_arbitrario_rechazado() {
     assert_eq!(
         validate_providers(&providers, &registry()),
         [
-            "proveedores[codex].integraciones[0].ejecutable: 'powershell' no permitido para codex-cli; admitidos: ('codex',)"
+            "proveedores[codex].integraciones[0].ejecutable: 'powershell' no permitido para codex-cli; admitidos: 'codex'"
         ]
     );
 }
@@ -173,7 +173,7 @@ fn test_adaptador_desconocido() {
     assert_eq!(
         validate_providers(&providers, &registry()),
         [
-            "proveedores[codex].integraciones[0].adaptador: 'curl' no registrado; disponibles: ['antigravity-cli', 'claude-agent', 'claude-cli', 'codex-cli', 'kimi-cli', 'simulado']"
+            "proveedores[codex].integraciones[0].adaptador: 'curl' no registrado; disponibles: 'antigravity-cli', 'claude-agent', 'claude-cli', 'codex-cli', 'kimi-cli', 'simulado'"
         ]
     );
 }
@@ -253,7 +253,7 @@ fn test_esfuerzo_no_admitido() {
     assert_eq!(
         validate_providers(&providers, &registry()),
         [
-            "proveedores[codex].modelos[gpt-6-luna].esfuerzo: 'ultra' no está en esfuerzos admitidos; usa uno de ['low', 'medium', 'high', 'xhigh', 'max'] o 'maximo'"
+            "proveedores[codex].modelos[gpt-6-luna].esfuerzo: 'ultra' no está en esfuerzos admitidos; usa uno de 'low', 'medium', 'high', 'xhigh', 'max' o 'maximo'"
         ]
     );
 }
@@ -272,7 +272,7 @@ fn unlisted_model_effort_names_the_effort_and_both_fixes() {
     assert_eq!(
         validate_providers(&providers, &registry()),
         [
-            "proveedores[codex].modelos[gpt-6-luna].esfuerzos: faltan en orden_esfuerzos los esfuerzos ['persistent']. Quita esos valores de esfuerzos o añádelos a orden_esfuerzos"
+            "proveedores[codex].modelos[gpt-6-luna].esfuerzos: faltan en orden_esfuerzos los esfuerzos 'persistent'. Quita esos valores de esfuerzos o añádelos a orden_esfuerzos"
         ]
     );
 }
@@ -367,7 +367,7 @@ fn test_validacion_perfil_breve_y_capacidades_sandbox() {
     providers["presupuestos"]["antigravity-3p"]["perfil"] = json!("invalido");
     assert_eq!(
         validate_providers(&providers, &registry()),
-        ["presupuestos.antigravity-3p.perfil: debe ser uno de ('normal', 'breve')"]
+        ["presupuestos.antigravity-3p.perfil: debe ser uno de 'normal', 'breve'"]
     );
     providers["presupuestos"]["antigravity-3p"]["perfil"] = json!("breve");
     providers["presupuestos"]["antigravity-3p"]["max_en_vuelo"] = json!(0);
@@ -380,14 +380,14 @@ fn test_validacion_perfil_breve_y_capacidades_sandbox() {
         json!("no");
     assert_eq!(
         validate_providers(&providers, &registry()),
-        ["proveedores[antigravity].integraciones[0].escritura_comandos: tipo no válido (str)"]
+        ["proveedores[antigravity].integraciones[0].escritura_comandos: tipo no válido (cadena)"]
     );
     entry(&mut providers["proveedores"], "antigravity")["integraciones"][0]["escritura_comandos"] =
         json!(false);
     entry(&mut providers["proveedores"], "codex")["integraciones"][0]["red"] = json!("no");
     assert_eq!(
         validate_providers(&providers, &registry()),
-        ["proveedores[codex].integraciones[0].red: tipo no válido (str)"]
+        ["proveedores[codex].integraciones[0].red: tipo no válido (cadena)"]
     );
 }
 
@@ -456,7 +456,7 @@ fn configuration_preserves_optional_notes_nulls_and_unvalidated_policy_values() 
 }
 
 #[test]
-fn validation_aggregates_verbatim_errors_in_python_order() {
+fn validation_aggregates_verbatim_errors_in_field_order() {
     let (mut providers, mut policy) = raw();
     providers["oops"] = Value::Null;
     providers["_password"] = json!("x");
@@ -468,6 +468,7 @@ fn validation_aggregates_verbatim_errors_in_python_order() {
     providers["presupuestos"]["claude-suscripcion"]["medidor"] = json!({"bad": null});
     providers["presupuestos"]["claude-suscripcion"]["reserva_cierre_pct"] = json!(true);
     providers["presupuestos"]["claude-suscripcion"]["umbral_presion_pct"] = json!(0);
+    providers["presupuestos"]["codex-suscripcion"]["umbral_presion_pct"] = json!(0);
     policy["seleccion"]["peso_fuente"]["trabajador"] = json!(0.5);
     assert_eq!(
         validate_configuration(&providers, &policy, &registry()),
@@ -476,10 +477,10 @@ fn validation_aggregates_verbatim_errors_in_python_order() {
             "proveedores.json._password: no almacenes credenciales en la configuración",
             "proveedores.json: falta 'version_esquema'",
             "version_esquema: se esperaba 1",
-            "presupuestos.claude-suscripcion.fuente_cuota: debe ser uno de ('claude-usage', 'codex-app-server', 'kimi-usages', 'antigravity-usage', 'manual')",
+            "presupuestos.claude-suscripcion.fuente_cuota: debe ser uno de 'claude-usage', 'codex-app-server', 'kimi-usages', 'antigravity-usage', 'manual'",
             "presupuestos.claude-suscripcion.medidor: objeto con 'scope' (Claude) o 'limit_id' (Codex/Kimi/Antigravity), o vacío para lectura manual",
-            "presupuestos.claude-suscripcion.reserva_cierre_pct: tipo no válido (bool)",
-            "presupuestos.claude-suscripcion: umbral_presion_pct debe ser mayor que reserva_cierre_pct",
+            "presupuestos.claude-suscripcion.reserva_cierre_pct: tipo no válido (booleano)",
+            "presupuestos.codex-suscripcion: umbral_presion_pct debe ser mayor que reserva_cierre_pct",
             "seleccion.peso_fuente: debe definir usuario, objetiva, revision y orquestador",
         ]
     );
@@ -514,7 +515,7 @@ fn registry_can_validate_a_new_provider_and_quota_source() {
 }
 
 #[test]
-fn model_lookup_prefers_the_first_alias_and_keeps_legacy_error_quotes() {
+fn model_lookup_prefers_the_first_alias_and_reports_unknown_ids_plainly() {
     let (mut config, _) = config();
     config.providers[0].models[1].alias = Some(json!("opus"));
     assert_eq!(
@@ -525,16 +526,16 @@ fn model_lookup_prefers_the_first_alias_and_keeps_legacy_error_quotes() {
         find_model(&config, "claude", "missing")
             .unwrap_err()
             .to_string(),
-        "'modelo desconocido en claude: missing'"
+        "modelo desconocido en claude: missing"
     );
     assert_eq!(
         find_provider(&config, "missing").unwrap_err().to_string(),
-        "'proveedor desconocido: missing'"
+        "proveedor desconocido: missing"
     );
 }
 
 #[test]
-fn prohibition_uses_python_glob_classes_crosses_slashes_and_takes_the_first_match() {
+fn prohibition_uses_glob_classes_crosses_slashes_and_takes_the_first_match() {
     let (_, mut policy) = config();
     policy.prohibited_models = Some(vec![
         Prohibition {
@@ -618,9 +619,11 @@ fn claude_equivalent_is_validated_and_round_trips() {
         providers["proveedores"][0]["modelos"][0]["equivalente_claude"] = invalid;
         let errors = validate_providers(&providers, &registry());
         assert_eq!(errors.len(), 1);
-        assert!(errors[0].ends_with(
-            ".equivalente_claude: debe ser uno de ('fable', 'opus', 'sonnet', 'haiku')"
-        ));
+        assert!(
+            errors[0].ends_with(
+                ".equivalente_claude: debe ser uno de 'fable', 'opus', 'sonnet', 'haiku'"
+            )
+        );
     }
 }
 

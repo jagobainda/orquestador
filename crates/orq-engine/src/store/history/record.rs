@@ -1,14 +1,13 @@
 use std::collections::BTreeMap;
 
 use orq_core::config::{CRITICALITIES, Config, same_model, validate_task_taxonomy};
-use orq_core::python::{python_string_list, python_text, python_truth, python_tuple};
 use orq_core::secrets::contains_secret;
+use orq_core::text::{non_empty_str, quoted_list, value_text};
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{OptionalExtension, params, params_from_iter};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::python::dumps;
 use super::query::stored_ban_reason;
 use super::{
     ASSIGNMENT_STATES, History, HistoryError, RESULTS, Row, SOURCES, field, now, rejected,
@@ -41,7 +40,7 @@ pub struct ModelDecision {
 impl History {
     pub fn record_execution(&mut self, data: &Row) -> Result<Value, HistoryError> {
         for key in ["id", "orquestador_proveedor", "orquestador_modelo"] {
-            if !python_truth(field(data, key)) {
+            if non_empty_str(field(data, key)).is_none() {
                 return Err(rejected(format!("ejecucion.{key} es obligatorio")));
             }
         }
@@ -121,7 +120,7 @@ impl History {
             "modelo",
             "adaptador",
         ] {
-            if !python_truth(field(data, key)) {
+            if non_empty_str(field(data, key)).is_none() {
                 return Err(rejected(format!("asignacion.{key} es obligatorio")));
             }
         }
@@ -136,20 +135,12 @@ impl History {
             Some("es el ID numérico de la selección"),
         )?;
         let pid = positive_integer(field(data, "pid"), "asignacion.pid", None)?;
-        let (provider, model) = (
-            python_text(&data["proveedor"]),
-            python_text(&data["modelo"]),
-        );
-        let version = field(data, "version_modelo");
-        let version = if python_truth(version) {
-            python_text(version).into_owned()
-        } else {
-            String::new()
-        };
+        let (provider, model) = (value_text(&data["proveedor"]), value_text(&data["modelo"]));
+        let version = non_empty_str(field(data, "version_modelo")).unwrap_or_default();
         let execution = &data["ejecucion_id"];
         let task = &data["tarea_id"];
         let tx = self.conn.transaction()?;
-        if let Some(reason) = stored_ban_reason(&tx, &provider, &model, &version)? {
+        if let Some(reason) = stored_ban_reason(&tx, &provider, &model, version)? {
             return Err(rejected(format!(
                 "{provider}/{model} está baneado por el usuario: {reason}"
             )));
@@ -162,7 +153,7 @@ impl History {
         if !exists("SELECT 1 FROM ejecuciones WHERE id=?", sql(execution)?)? {
             return Err(rejected(format!(
                 "ejecución '{}' no registrada: registra antes la ejecución con 'registrar ejecucion'",
-                python_text(execution)
+                value_text(execution)
             )));
         }
         let task_exists = tx
@@ -177,8 +168,8 @@ impl History {
             return Err(rejected(format!(
                 "tarea '{}' no registrada en '{}': registra antes la tarea con 'registrar tarea' o \
                  'seleccionar --registrar'",
-                python_text(task),
-                python_text(execution)
+                value_text(task),
+                value_text(execution)
             )));
         }
         if let Some(id) = escalated_from
@@ -213,7 +204,7 @@ impl History {
                 sql(field(data, "familia"))?,
                 sql(field(data, "esfuerzo"))?,
                 sql(&data["adaptador"])?,
-                i64::from(python_truth(field(data, "exploracion"))),
+                i64::from(field(data, "exploracion").as_bool() == Some(true)),
                 escalated_from,
                 or_now(field(data, "inicio"))?,
                 pid,
@@ -269,8 +260,8 @@ impl History {
             };
             return Err(rejected(format!(
                 "cierre: {problem} en estado lanzado para la tarea '{}' y el proveedor '{}'",
-                python_text(field(data, "tarea_id")),
-                python_text(field(data, "proveedor"))
+                value_text(field(data, "tarea_id")),
+                value_text(field(data, "proveedor"))
             )));
         };
         apply_close(&tx, &id.into(), data, update, true)?;
@@ -321,7 +312,7 @@ impl History {
         {
             return Err(rejected(format!(
                 "evaluacion.fuente: una de {}",
-                python_tuple(SOURCES)
+                quoted_list(SOURCES)
             )));
         }
         if !field(data, "resultado")
@@ -330,7 +321,7 @@ impl History {
         {
             return Err(rejected(format!(
                 "evaluacion.resultado: uno de {}",
-                python_tuple(RESULTS)
+                quoted_list(RESULTS)
             )));
         }
         let confidence = fraction(data, "confianza")?;
@@ -366,7 +357,7 @@ impl History {
             evaluator == author
                 || config.is_some_and(|config| same_model(config, evaluator, &author))
         });
-        if python_truth(evaluator) && same_as_author && source == "revision" {
+        if same_as_author && source == "revision" {
             return Err(rejected(
                 "una revisión del mismo modelo que implementó no cuenta como independiente",
             ));
@@ -504,7 +495,7 @@ fn insert_task(
     {
         return Err(rejected(format!(
             "tarea.criticidad: una de {}",
-            python_tuple(criticalities.iter().copied())
+            quoted_list(criticalities.iter().copied())
         )));
     }
     let complexity = field(data, "complejidad")
@@ -523,7 +514,7 @@ fn insert_task(
             execution,
             id,
             role,
-            dumps(categories, true),
+            categories.to_string(),
             sql(subcategory)?,
             complexity,
             sql(&data["criticidad"])?,
@@ -574,10 +565,10 @@ fn insert_selection(
             sql(chosen_field("proveedor"))?,
             sql(chosen_field("modelo"))?,
             sql(field(result, "accion"))?,
-            i64::from(python_truth(field(result, "exploracion"))),
+            i64::from(field(result, "exploracion").as_bool() == Some(true)),
             sql(field(result, "confianza"))?,
             reason,
-            dumps(&Value::Array(candidates), false),
+            Value::Array(candidates).to_string(),
         ],
     )?;
     Ok(tx.last_insert_rowid())
@@ -601,11 +592,15 @@ fn upsert_decision(
 }
 
 fn or_now(value: &Value) -> rusqlite::Result<SqlValue> {
-    if python_truth(value) {
-        sql(value)
-    } else {
+    if is_absent(value) {
         Ok(now().into())
+    } else {
+        sql(value)
     }
+}
+
+fn is_absent(value: &Value) -> bool {
+    value.is_null() || value == ""
 }
 
 fn checked_text(value: &Value, field: &str, limit: usize) -> Result<Option<String>, HistoryError> {
@@ -631,7 +626,7 @@ fn checked_str<'a>(text: &'a str, field: &str, limit: usize) -> Result<&'a str, 
 }
 
 fn evidence_text(value: &Value) -> Result<Option<String>, HistoryError> {
-    if !python_truth(value) {
+    if is_absent(value) {
         return Ok(None);
     }
     let items = value
@@ -642,7 +637,7 @@ fn evidence_text(value: &Value) -> Result<Option<String>, HistoryError> {
         .iter()
         .map(|item| checked_text(item, "evidencias[]", EVIDENCE_LIMIT).map(Value::from))
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(Some(dumps(&Value::Array(checked), false)))
+    Ok(Some(Value::Array(checked).to_string()))
 }
 
 struct ClosingUpdate {
@@ -659,7 +654,7 @@ fn closing_update(data: &Row, causes: &[&str]) -> Result<ClosingUpdate, HistoryE
     {
         return Err(rejected(format!(
             "cierre.estado: uno de {}",
-            python_tuple(closed_states.iter().copied())
+            quoted_list(closed_states.iter().copied())
         )));
     }
     let cause = field(data, "causa_fallo");
@@ -668,7 +663,7 @@ fn closing_update(data: &Row, causes: &[&str]) -> Result<ClosingUpdate, HistoryE
         sorted.sort_unstable();
         return Err(rejected(format!(
             "cierre.causa_fallo: una de {}",
-            python_string_list(sorted)
+            quoted_list(sorted)
         )));
     }
     for key in ["aviso", "reset_cuota"] {
@@ -681,10 +676,10 @@ fn closing_update(data: &Row, causes: &[&str]) -> Result<ClosingUpdate, HistoryE
     let finished = field(data, "fin");
     let mut values = vec![
         sql(state)?,
-        if python_truth(finished) {
-            sql(finished)?
-        } else {
+        if is_absent(finished) {
             SqlValue::Null
+        } else {
+            sql(finished)?
         },
         now().into(),
     ];
@@ -792,7 +787,7 @@ fn metrics_text(metrics: &Value) -> Result<Option<String>, HistoryError> {
             ));
         }
     }
-    Ok(Some(dumps(metrics, false)).filter(|_| !object.is_empty()))
+    Ok(Some(metrics.to_string()).filter(|_| !object.is_empty()))
 }
 
 fn fraction<'a>(data: &'a Row, key: &str) -> Result<&'a Value, HistoryError> {
@@ -854,5 +849,5 @@ pub(crate) fn normalized_tokens(value: &Value) -> Result<Value, HistoryError> {
 }
 
 fn missing_assignment(id: &Value) -> HistoryError {
-    rejected(format!("asignación {} inexistente", python_text(id)))
+    rejected(format!("asignación {} inexistente", value_text(id)))
 }

@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 use std::thread;
 
-use orq_engine::store::legacy::{
+use orq_engine::store::history::{
     History, HistoryError, SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_VERSION,
 };
 use rusqlite::Connection;
@@ -28,7 +28,7 @@ fn version(path: &Path) -> i64 {
         .unwrap()
 }
 
-fn python_style(path: &Path, statements: &str, version: i64) {
+fn script_schema(path: &Path, statements: &str, version: i64) {
     let raw = Connection::open(path).unwrap();
     for statement in statements
         .split(';')
@@ -40,7 +40,7 @@ fn python_style(path: &Path, statements: &str, version: i64) {
 }
 
 fn seeded(path: &Path, statements: &str, version: i64) {
-    python_style(path, statements, version);
+    script_schema(path, statements, version);
     let raw = Connection::open(path).unwrap();
     raw.execute_batch(
         "INSERT INTO ejecuciones (id, fecha, orquestador_proveedor, orquestador_modelo) \
@@ -59,11 +59,11 @@ fn fresh_schema(dir: &Path) -> Vec<(String, String, Option<String>)> {
 }
 
 #[test]
-fn new_database_matches_python_created_schema_byte_for_byte() {
+fn new_database_matches_the_script_created_schema_byte_for_byte() {
     let dir = TempDir::new().unwrap();
-    let python = dir.path().join("python.sqlite3");
-    python_style(&python, &format!("{SCHEMA_V1}{SCHEMA_V2}{SCHEMA_V3}"), 3);
-    assert_eq!(fresh_schema(dir.path()), schema(&python));
+    let scripted = dir.path().join("script.sqlite3");
+    script_schema(&scripted, &format!("{SCHEMA_V1}{SCHEMA_V2}{SCHEMA_V3}"), 3);
+    assert_eq!(fresh_schema(dir.path()), schema(&scripted));
     assert_eq!(version(&dir.path().join("fresh.sqlite3")), SCHEMA_VERSION);
 }
 

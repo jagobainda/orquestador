@@ -26,7 +26,7 @@ use orq_engine::providers::{
     TranscriptSource, WorkerExit, WorkerOutcome, quota_reset,
 };
 use orq_engine::store::config::{ConfigStoreError, DEFAULT_POLICY, DEFAULT_PROVIDERS};
-use orq_engine::store::legacy::History;
+use orq_engine::store::history::History;
 use orq_engine::store::paths::{DataFiles, DataRoot, PathEnv};
 use orq_engine::store::portable::replace;
 use orq_engine::supervisor::process::pid_is_alive;
@@ -626,7 +626,7 @@ fn a_marker_that_cannot_be_removed_still_closes_the_cancelled_worker() {
 }
 
 #[test]
-fn cancel_writes_python_marker_without_checking_meta() {
+fn cancel_writes_the_marker_without_checking_meta() {
     let case = Case::new();
     let meta = case.scratch.join("ausente.meta.json");
     assert_eq!(
@@ -649,7 +649,7 @@ fn report_does_not_imply_completed() {
 }
 
 #[test]
-fn meta_matches_python_bytes() {
+fn meta_keeps_key_order_and_format() {
     let case = Case::new();
     let assignment = case.seed_assignment();
     let policy = policy();
@@ -716,11 +716,11 @@ fn meta_matches_python_bytes() {
         format!(r#"  "asignacion_id": {assignment}"#),
         "}".into(),
     ]
-    .join("\r\n");
+    .join("\n");
     assert_eq!(String::from_utf8(bytes).unwrap(), expected);
     assert_eq!(
         fs::read(case.report()).unwrap(),
-        "Hecho: ñandú\r\n".as_bytes()
+        "Hecho: ñandú\n".as_bytes()
     );
     assert!(!case.scratch.join("meta.tmp").exists());
 }
@@ -931,7 +931,7 @@ fn native_and_unresolvable_launches_are_rejected() {
 }
 
 #[test]
-fn adapter_metadata_classification_and_report_follow_python() {
+fn adapter_metadata_classifies_failures_and_keeps_the_report_origin() {
     let case = Case::new();
     let outcome = case.run("SESION=s-2\nSIN_INFORME\nERROR=cuota");
     assert_eq!(
@@ -963,7 +963,7 @@ fn adapter_metadata_classification_and_report_follow_python() {
 }
 
 #[test]
-fn launch_writes_only_python_files() {
+fn launch_writes_only_the_expected_files() {
     let case = Case::new();
     case.run("SALIDA=0");
     assert_eq!(files(case.root.path()), Vec::<PathBuf>::new());

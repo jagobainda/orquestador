@@ -2,14 +2,14 @@ use std::fmt::{self, Write};
 
 use serde_json::{Number, Value};
 
-use crate::python::python_text;
+use crate::text::value_text;
 
 use super::{
     AuthorizationOption, CandidateOutput, Confidence, Evidence, ModelState, PendingAuthorization,
     SelectedModel, SelectionError, SelectionInput, SelectionResult, Task, Thresholds,
     candidates::{Candidate, EvidenceClass},
     evidence::numeric,
-    profile, same_legacy_text,
+    profile, same_optional_text,
 };
 
 const AUTHORIZATION_OPTIONS: [AuthorizationOption; 3] = [
@@ -37,7 +37,10 @@ pub(super) fn build_result(
     state: &ModelState,
 ) -> SelectionResult {
     let task = input.task;
-    let task_id = task.id.as_ref().map_or("None".into(), python_text);
+    let task_label = task.id.as_ref().map_or_else(
+        || "Tarea sin id".to_owned(),
+        |id| format!("Tarea: {}", value_text(id)),
+    );
     let mut result = SelectionResult {
         task: task.id.clone(),
         action: action.into(),
@@ -47,7 +50,7 @@ pub(super) fn build_result(
         requires_user_authorization: false,
         pending_authorization: None,
         requires_launch_confirmation: false,
-        explanation: format!("Tarea: {task_id}.\nSin selección: {reason}."),
+        explanation: format!("{task_label}.\nSin selección: {reason}."),
         reason,
         limitations: Vec::new(),
         candidates: candidates
@@ -91,7 +94,7 @@ pub(super) fn build_result(
     let categories = task.categories.join("/");
     let effort = candidate.effort.filter(|effort| !effort.is_empty());
     result.explanation = format!(
-        "Tarea: {task_id} ({categories}, complejidad {}, criticidad {}).\nSeleccionado: {} con esfuerzo {}.\nMotivo: {}.\nConfianza: {confidence_text}.",
+        "{task_label} ({categories}, complejidad {}, criticidad {}).\nSeleccionado: {} con esfuerzo {}.\nMotivo: {}.\nConfianza: {confidence_text}.",
         task.complexity,
         task.criticality,
         candidate.reference,
@@ -216,7 +219,7 @@ pub(super) fn selection_reason(
         };
         let mut reason = format!(
             "{evidence_reason}: política conservadora por gama configurada ({})",
-            chosen.model.tier.as_deref().unwrap_or("None"),
+            chosen.model.tier.as_deref().unwrap_or("sin gama"),
         );
         if !alternatives.is_empty() {
             let _ = write!(
@@ -227,9 +230,9 @@ pub(super) fn selection_reason(
         let other_versions = evidence.samples.iter().filter(|sample| {
             let row = sample.assignment;
             row.provider == chosen.provider.id
-                && same_legacy_text(row.family.as_deref(), &chosen.model.family)
+                && same_optional_text(row.family.as_deref(), &chosen.model.family)
                 && (row.model != chosen.model.id
-                    || !same_legacy_text(row.version.as_deref(), &chosen.model.version))
+                    || !same_optional_text(row.version.as_deref(), &chosen.model.version))
         });
         let provisional = profile(
             other_versions,
@@ -263,39 +266,30 @@ pub(super) fn selection_reason(
     Ok(reason)
 }
 
-pub(super) enum PolicyNumber<'a> {
-    Number { source: &'a Number, value: f64 },
-    Boolean(bool),
+pub(super) struct PolicyNumber<'a> {
+    source: &'a Number,
+    value: f64,
 }
 
 impl<'a> PolicyNumber<'a> {
     pub(super) fn new(source: &'a Value, key: &'static str) -> Result<Self, SelectionError> {
-        let invalid = SelectionError::InvalidValue(key);
-        match source {
-            Value::Number(source) => Ok(Self::Number {
-                source,
-                value: source.as_f64().ok_or(invalid)?,
-            }),
-            Value::Bool(value) => Ok(Self::Boolean(*value)),
-            _ => Err(invalid),
-        }
+        let source = source
+            .as_number()
+            .ok_or(SelectionError::InvalidValue(key))?;
+        Ok(Self {
+            source,
+            value: numeric(source),
+        })
     }
 
     pub(super) fn value(&self) -> f64 {
-        match self {
-            Self::Number { value, .. } => *value,
-            Self::Boolean(value) => u8::from(*value).into(),
-        }
+        self.value
     }
 }
 
 impl fmt::Display for PolicyNumber<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Number { source, .. } => formatter.write_str(&number_text(source)),
-            Self::Boolean(true) => formatter.write_str("True"),
-            Self::Boolean(false) => formatter.write_str("False"),
-        }
+        formatter.write_str(&number_text(self.source))
     }
 }
 
@@ -308,12 +302,5 @@ pub(super) fn number_text(number: &Number) -> String {
 }
 
 pub(super) fn float_text(value: f64) -> String {
-    let text = format!("{value:?}");
-    match text.split_once('e') {
-        Some((mantissa, exponent)) => {
-            let exponent: i32 = exponent.parse().expect("formatted float exponent");
-            format!("{mantissa}e{exponent:+03}")
-        }
-        None => text,
-    }
+    format!("{value:?}")
 }

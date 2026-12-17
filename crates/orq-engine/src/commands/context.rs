@@ -5,7 +5,7 @@ use orq_core::provider::ProviderDescriptor;
 
 use crate::providers::Registry;
 use crate::store::config::{ConfigDocument, ConfigStoreError, read};
-use crate::store::legacy::{History, HistoryError};
+use crate::store::history::{History, HistoryError};
 use crate::store::paths::{DataFiles, DataRoot, Overrides, SharedLock};
 use crate::store::portable;
 

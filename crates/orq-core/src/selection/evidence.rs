@@ -5,10 +5,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Number, Value};
 
 use crate::config::{Object, Policy, SelectionPolicy};
-use crate::python::{python_number, python_truth_field};
-use crate::rounding::round_half_even;
+use crate::rounding::round_to;
 
-use super::{SelectionError, escalation::penalizes, number, optional_date};
+use super::{SelectionError, escalation::penalizes, null_or_default, number, optional_date};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 pub enum EvaluationSource {
@@ -175,7 +174,7 @@ pub struct AssignmentMetrics {
 pub struct HistoricalQuota {
     #[serde(rename = "presupuesto", default)]
     pub budget: Option<String>,
-    #[serde(rename = "observado", default, deserialize_with = "python_truth_field")]
+    #[serde(rename = "observado", default, deserialize_with = "null_or_default")]
     pub observed: bool,
     #[serde(default)]
     pub delta_pct: Value,
@@ -399,7 +398,7 @@ pub fn profile<'a, 'b: 'a>(
             .flatten()
         {
             if quota.observed
-                && let Some(value) = python_number(&quota.delta_pct)
+                && let Some(value) = quota.delta_pct.as_f64()
             {
                 let budget = quota
                     .budget
@@ -425,11 +424,11 @@ impl ProfileTotals<'_> {
         let deviation = (self.successes * self.failures / (sum.powi(2) * (sum + 1.0))).sqrt();
         EvidenceProfile {
             task_count: self.tasks,
-            effective_samples: round_half_even(self.effective_samples, 2),
-            mean: round_half_even(mean, 3),
-            lower_bound: round_half_even((mean - 1.645 * deviation).max(0.0), 3),
+            effective_samples: round_to(self.effective_samples, 2),
+            mean: round_to(mean, 3),
+            lower_bound: round_to((mean - 1.645 * deviation).max(0.0), 3),
             reliability: (self.instruction_weight != 0.0)
-                .then(|| round_half_even(self.instruction_sum / self.instruction_weight, 3)),
+                .then(|| round_to(self.instruction_sum / self.instruction_weight, 3)),
             median_duration_seconds: median(self.durations, Number::from_f64),
             median_quota: self
                 .quotas
@@ -551,7 +550,7 @@ pub fn statistics(
                     .iter()
                     .map(|sample| sample.assignment.complexity)
                     .sum();
-                round_half_even(total as f64 / samples.len() as f64, 1)
+                round_to(total as f64 / samples.len() as f64, 1)
             });
             result.push(StatisticsRow {
                 provider: provider.into(),

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use orq_engine::store::config::{DEFAULT_POLICY, DEFAULT_PROVIDERS};
-use orq_engine::store::legacy::History;
+use orq_engine::store::history::History;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 

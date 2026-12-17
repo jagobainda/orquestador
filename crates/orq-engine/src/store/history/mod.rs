@@ -1,4 +1,3 @@
-mod python;
 mod query;
 mod record;
 
@@ -9,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
-use orq_core::python::python_iso_seconds;
+use orq_core::time::utc_seconds;
 use rusqlite::types::{Value as SqlValue, ValueRef};
 use rusqlite::{Connection, ErrorCode, OpenFlags, Params, TransactionBehavior, params};
 use rusqlite_migration::{M, Migrations};
@@ -136,7 +135,7 @@ static MIGRATIONS: Migrations<'static> = Migrations::from_slice(&STEPS);
 pub enum HistoryError {
     #[error("{0}")]
     Rejected(String),
-    #[error("'{0}'")]
+    #[error("falta '{0}'")]
     MissingKey(&'static str),
     #[error("error del histórico SQLite: {0}")]
     Sqlite(#[from] rusqlite::Error),
@@ -395,7 +394,7 @@ fn migrate(conn: &mut Connection) -> Result<(), HistoryError> {
 }
 
 fn now() -> String {
-    python_iso_seconds(Utc::now())
+    utc_seconds(Utc::now())
 }
 
 fn json_value(value: ValueRef<'_>) -> Value {
