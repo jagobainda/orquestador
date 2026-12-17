@@ -7,11 +7,11 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-chrono.workspace = true
+chrono = { workspace = true, features = ["clock"] }
 dirs.workspace = true
 glob.workspace = true
 orq-core.workspace = true
-process-wrap.workspace = true
+process-wrap = { workspace = true, features = ["creation-flags", "job-object", "kill-on-drop", "process-group", "std", "tokio1"] }
 regex.workspace = true
 rusqlite.workspace = true
 rusqlite_migration.workspace = true
@@ -20,9 +20,9 @@ serde_json.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
 ureq.workspace = true
-uuid.workspace = true
+uuid = { workspace = true, features = ["v4"] }
 which.workspace = true
 
 [target.'cfg(windows)'.dependencies]

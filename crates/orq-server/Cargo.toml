@@ -25,9 +25,10 @@ serde.workspace = true
 serde_json.workspace = true
 subtle.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
-uuid.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal"] }
+uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
 tempfile.workspace = true
+tokio = { workspace = true, features = ["io-util", "sync", "time"] }
 tower.workspace = true
