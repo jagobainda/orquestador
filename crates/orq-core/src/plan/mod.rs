@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::selection::null_or_default;
 use crate::text::{boolean_flag, quoted_list};
@@ -53,24 +53,62 @@ pub enum PlanError {
 
 impl Plan {
     pub fn from_text(text: &str) -> Result<Self, PlanError> {
-        let document: Value = serde_json::from_str(text).map_err(invalid_document)?;
-        let tasks = document["tareas"].as_array().into_iter().flatten();
-        for task in tasks.filter_map(Value::as_object) {
-            boolean_flag(task.get(READ_ONLY).unwrap_or(&Value::Null), READ_ONLY)
-                .map_err(PlanError::InvalidFlag)?;
-            if !task.contains_key("id") {
-                return Err(PlanError::MissingTaskId);
-            }
-        }
-        serde_json::from_str(text).map_err(invalid_document)
+        serde_json::from_str(text).map_err(|error| {
+            serde_json::from_str::<Value>(text)
+                .ok()
+                .and_then(|document| first_task_error(&document))
+                .unwrap_or(PlanError::InvalidDocument {
+                    line: error.line(),
+                    column: error.column(),
+                })
+        })
     }
 }
 
-fn invalid_document(error: serde_json::Error) -> PlanError {
-    PlanError::InvalidDocument {
-        line: error.line(),
-        column: error.column(),
+fn first_task_error(document: &Value) -> Option<PlanError> {
+    let tasks = document.get("tareas")?.as_array()?;
+    let failing = tasks.iter().find(|task| !is_task(task))?;
+    match failing {
+        Value::Object(fields) => object_task_error(fields),
+        Value::Array(items) => positional_task_error(items),
+        _ => None,
     }
+}
+
+fn object_task_error(fields: &Map<String, Value>) -> Option<PlanError> {
+    let mut prefix = Map::from_iter([("id".to_owned(), Value::from(""))]);
+    for (key, value) in fields {
+        prefix.insert(key.clone(), value.clone());
+        if !is_task(&Value::Object(prefix.clone())) {
+            prefix.insert(key.clone(), Value::Bool(false));
+            return read_only_error(is_task(&Value::Object(prefix)), value);
+        }
+    }
+    (!fields.contains_key("id")).then_some(PlanError::MissingTaskId)
+}
+
+fn positional_task_error(items: &[Value]) -> Option<PlanError> {
+    for (index, value) in items.iter().enumerate() {
+        let mut prefix = items[..=index].to_vec();
+        if !is_task(&Value::Array(prefix.clone())) {
+            prefix[index] = Value::Bool(false);
+            return read_only_error(is_task(&Value::Array(prefix)), value);
+        }
+    }
+    None
+}
+
+fn read_only_error(only_the_boolean_failed: bool, value: &Value) -> Option<PlanError> {
+    if !only_the_boolean_failed {
+        return None;
+    }
+    boolean_flag(value, READ_ONLY)
+        .err()
+        .map(PlanError::InvalidFlag)
+}
+
+fn is_task(value: &Value) -> bool {
+    Task::deserialize(value).is_ok()
 }
 
 pub fn validate_plan(plan: &Plan) -> PlanValidation {

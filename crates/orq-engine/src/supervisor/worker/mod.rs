@@ -2,6 +2,7 @@ mod assignment;
 mod files;
 mod outcome;
 mod progress;
+mod redaction;
 mod resources;
 mod tail;
 
@@ -15,7 +16,6 @@ use std::time::{Duration, Instant, SystemTime};
 use chrono::{DateTime, Utc};
 use orq_core::config::Integration;
 use orq_core::rounding::round_to;
-use orq_core::secrets::redact_secrets;
 use orq_core::time::utc_seconds;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -27,6 +27,7 @@ use self::assignment::Tracked;
 use self::files::{now, path_text, read_briefs, suffixed, write_meta};
 use self::outcome::{classify, exit_code, exit_state};
 use self::progress::Progress;
+use self::redaction::redact_value;
 use super::process::{CommandSpec, FileProcess, resolve_executable, spawn_files, validate_argv};
 use crate::providers::{
     AdapterError, LaunchRequest, LaunchSpec, ObservedRun, ProviderAdapter, ProviderIo, QUOTA_CAUSE,
@@ -425,28 +426,5 @@ fn rejected(path: &Path) -> impl Fn(io::Error) -> LaunchError + '_ {
             LaunchError::Rejected(error.to_string())
         }
         _ => access(path)(error),
-    }
-}
-
-fn redact_value(value: &mut Value) {
-    match value {
-        Value::String(text) => *text = redact_secrets(text).into_owned(),
-        Value::Array(items) => items.iter_mut().for_each(redact_value),
-        Value::Object(fields) => {
-            let mut redacted = Map::with_capacity(fields.len());
-            for (key, mut field) in std::mem::take(fields) {
-                redact_value(&mut field);
-                let base = redact_secrets(&key).into_owned();
-                let mut key = base.clone();
-                let mut copy = 1;
-                while redacted.contains_key(&key) {
-                    copy += 1;
-                    key = format!("{base}#{copy}");
-                }
-                redacted.insert(key, field);
-            }
-            *fields = redacted;
-        }
-        _ => {}
     }
 }

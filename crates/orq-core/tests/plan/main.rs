@@ -200,3 +200,43 @@ fn plan_defaults_absent_task_lists_and_requires_boolean_read_only() {
         "plan: solo_lectura: tipo no válido (número), se esperaba un booleano"
     );
 }
+
+#[test]
+fn plan_errors_follow_the_document_order_of_the_first_failing_task() {
+    let cases = [
+        (r#"{"tareas":[{"archivos":1}]}"#, "invalid"),
+        (
+            r#"{"tareas":[{"id":"A","archivos":1},{"fase":"x"}]}"#,
+            "invalid",
+        ),
+        (
+            r#"{"tareas":[{"fase":"x"},{"id":"A","archivos":1}]}"#,
+            "missing",
+        ),
+        (r#"{"tareas":[{"solo_lectura":"si","archivos":1}]}"#, "flag"),
+        (
+            r#"{"tareas":[{"archivos":1,"solo_lectura":"si"}]}"#,
+            "invalid",
+        ),
+        (r#"{"tareas":[{"solo_lectura":"si"}]}"#, "flag"),
+        (r#"{"tareas":[["P1",null,null,[],"si"]]}"#, "flag"),
+        (r#"{"tareas":[["P1",null,null,1,"si"]]}"#, "invalid"),
+        (r#"{"tareas":[[]]}"#, "invalid"),
+    ];
+    for (text, expected) in cases {
+        let kind = match Plan::from_text(text).unwrap_err() {
+            PlanError::MissingTaskId => "missing",
+            PlanError::InvalidFlag(message) => {
+                assert_eq!(
+                    message,
+                    "solo_lectura: tipo no válido (cadena), se esperaba un booleano"
+                );
+                "flag"
+            }
+            PlanError::InvalidDocument { .. } => "invalid",
+        };
+        assert_eq!(kind, expected, "{text}");
+    }
+    let plan = Plan::from_text(r#"{"tareas":[["P1",null,null,["a"],true]]}"#).unwrap();
+    assert!(plan.tasks[0].read_only);
+}
