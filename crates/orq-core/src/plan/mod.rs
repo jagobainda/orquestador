@@ -66,7 +66,11 @@ impl Plan {
 }
 
 fn first_task_error(document: &Value) -> Option<PlanError> {
-    let tasks = document.get("tareas")?.as_array()?;
+    let tasks = match document {
+        Value::Array(fields) => fields.first(),
+        _ => document.get("tareas"),
+    }?
+    .as_array()?;
     let failing = tasks.iter().find(|task| !is_task(task))?;
     match failing {
         Value::Object(fields) => object_task_error(fields),
@@ -76,15 +80,19 @@ fn first_task_error(document: &Value) -> Option<PlanError> {
 }
 
 fn object_task_error(fields: &Map<String, Value>) -> Option<PlanError> {
-    let mut prefix = Map::from_iter([("id".to_owned(), Value::from(""))]);
-    for (key, value) in fields {
-        prefix.insert(key.clone(), value.clone());
-        if !is_task(&Value::Object(prefix.clone())) {
-            prefix.insert(key.clone(), Value::Bool(false));
-            return read_only_error(is_task(&Value::Object(prefix)), value);
-        }
+    let failing = fields
+        .iter()
+        .find(|(key, value)| !is_task(&task_with(key, (*value).clone())));
+    match failing {
+        Some((key, value)) => read_only_error(is_task(&task_with(key, Value::Bool(false))), value),
+        None => (!fields.contains_key("id")).then_some(PlanError::MissingTaskId),
     }
-    (!fields.contains_key("id")).then_some(PlanError::MissingTaskId)
+}
+
+fn task_with(key: &str, value: Value) -> Value {
+    let mut task = Map::from_iter([("id".to_owned(), Value::from(""))]);
+    task.insert(key.to_owned(), value);
+    Value::Object(task)
 }
 
 fn positional_task_error(items: &[Value]) -> Option<PlanError> {

@@ -222,6 +222,9 @@ fn plan_errors_follow_the_document_order_of_the_first_failing_task() {
         (r#"{"tareas":[["P1",null,null,[],"si"]]}"#, "flag"),
         (r#"{"tareas":[["P1",null,null,1,"si"]]}"#, "invalid"),
         (r#"{"tareas":[[]]}"#, "invalid"),
+        (r#"[[{}]]"#, "missing"),
+        (r#"[[{"solo_lectura":"si"}]]"#, "flag"),
+        (r#"[[["P1",null,null,[],"si"]]]"#, "flag"),
     ];
     for (text, expected) in cases {
         let kind = match Plan::from_text(text).unwrap_err() {
@@ -239,4 +242,8 @@ fn plan_errors_follow_the_document_order_of_the_first_failing_task() {
     }
     let plan = Plan::from_text(r#"{"tareas":[["P1",null,null,["a"],true]]}"#).unwrap();
     assert!(plan.tasks[0].read_only);
+    assert_eq!(
+        Plan::from_text(r#"[[{"id":"A"}]]"#).unwrap().tasks[0].id,
+        "A"
+    );
 }
