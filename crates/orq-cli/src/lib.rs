@@ -2,7 +2,6 @@ pub mod args;
 pub mod commands;
 pub mod context;
 pub mod error;
-pub mod migrate;
 pub mod output;
 pub mod selection;
 
@@ -12,7 +11,6 @@ use crate::error::CliError;
 
 pub fn run(cli: &Cli) -> Result<(), CliError> {
     match &cli.command {
-        CliCommand::Migrate(args) => migrate::run(cli, args),
         CliCommand::Launch(args) => commands::launch(cli, args),
         CliCommand::Validate => commands::validate(&load_context(cli)?),
         CliCommand::Check(args) => commands::check(&load_context(cli)?, args),

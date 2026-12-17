@@ -1101,15 +1101,15 @@ fn a_file_prefix_is_opened_as_a_literal_path_and_not_as_an_sqlite_uri() {
 }
 
 #[test]
-fn a_relative_foreign_history_is_read_from_the_working_directory() {
+fn a_relative_history_is_read_from_the_working_directory() {
     let dir = tempfile::tempdir_in(".").unwrap();
     let mut history = History::open(&dir.path().join("h.sqlite3")).unwrap();
     seed(&mut history, &policy(), "E", 1);
     drop(history);
     let name = dir.path().file_name().unwrap();
     let relative = Path::new(name).join("h.sqlite3");
-    let foreign = History::open_foreign(&relative).unwrap().unwrap();
-    assert_eq!(foreign.history(10).unwrap().len(), 1);
+    let read = History::open_read(&relative).unwrap().unwrap();
+    assert_eq!(read.history(10).unwrap().len(), 1);
 }
 
 #[cfg(windows)]
@@ -1118,14 +1118,9 @@ fn only_a_confirmed_absence_reads_as_an_empty_history() {
     let dir = TempDir::new().unwrap();
     let absent = dir.path().join("h.sqlite3");
     assert!(History::open_read(&absent).unwrap().is_none());
-    assert!(History::open_foreign(&absent).unwrap().is_none());
     let unverifiable = dir.path().join("h?.sqlite3");
     assert!(matches!(
         History::open_read(&unverifiable),
-        Err(HistoryError::Io(_))
-    ));
-    assert!(matches!(
-        History::open_foreign(&unverifiable),
         Err(HistoryError::Io(_))
     ));
 }

@@ -1,21 +1,19 @@
 import { spawnSync } from "node:child_process";
-import {
-  copyFileSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, extname, join } from "node:path";
 
 import { expect, test } from "@playwright/test";
 
-import { binaries, repoRoot, tree } from "../../fixtures/app";
+import {
+  binaries,
+  repoRoot,
+  startServer,
+  stopProcessTree,
+} from "../../fixtures/app";
 import {
   createSandbox,
   runOrq,
   seedConfiguration,
-  type Sandbox,
 } from "../../fixtures/hosted";
 
 const skillDir = join(repoRoot, "skill", "orquestador");
@@ -116,16 +114,6 @@ function writeJson(path: string, value: unknown): string {
   return path;
 }
 
-function withEnvironment(
-  sandbox: Sandbox,
-  overrides: NodeJS.ProcessEnv,
-): Sandbox {
-  return {
-    ...sandbox,
-    environment: { ...sandbox.environment, ...overrides },
-  };
-}
-
 test("the skill is Markdown only and every cited orq command matches the CLI help", () => {
   const files = skillFiles();
   expect(files.filter((file) => extname(file) !== ".md")).toEqual([]);
@@ -196,7 +184,7 @@ test("workers report their build caches for the orchestrator to clean up", () =>
   }
 });
 
-test("a simulated orchestrator follows the skill sequence and migrates an older skill copy", () => {
+test("a simulated orchestrator follows the skill sequence and a first install gets its configuration from the app", async () => {
   const sandbox = createSandbox();
   const target = createSandbox();
   try {
@@ -336,54 +324,18 @@ test("a simulated orchestrator follows the skill sequence and migrates an older 
       ]),
     );
 
-    const legacy = dirname(target.dataDir);
-    const home = join(legacy, "home");
-    const localAppData = join(legacy, "local");
-    const clones = [".claude", ".agents"].map((root) =>
-      join(home, root, "skills", "orquestador"),
-    );
-    for (const clone of clones) {
-      mkdirSync(clone, { recursive: true });
-      writeFileSync(join(clone, "SKILL.md"), "# orquestador anterior\n");
-      for (const name of [
-        "proveedores.json",
-        "politica.json",
-        "historico.sqlite3",
-      ]) {
-        copyFileSync(join(sandbox.dataDir, name), join(clone, name));
-      }
-    }
-    mkdirSync(join(localAppData, "orquestador"), { recursive: true });
-    copyFileSync(
-      join(sandbox.dataDir, "historico.sqlite3"),
-      join(localAppData, "orquestador", "historico.sqlite3"),
-    );
-    const sources = tree(home);
-    const migrating = withEnvironment(target, {
-      USERPROFILE: home,
-      LOCALAPPDATA: localAppData,
+    const firstRun = spawnSync(binaries.orq, ["validar"], {
+      env: target.environment,
+      encoding: "utf8",
     });
-
-    const migration = runOrq(migrating, ["migrar", "--desde", clones[0]]) as {
-      ok: boolean;
-      cambiado: boolean;
-      avisos: string[];
-    };
-    expect(migration).toMatchObject({ ok: true, cambiado: true });
-    expect(
-      clones.every((clone) =>
-        migration.avisos.some((warning) =>
-          warning.includes(join(clone, "historico.sqlite3")),
-        ),
-      ),
-    ).toBe(true);
-    expect(runOrq(migrating, ["validar"])).toMatchObject({ ok: true });
-    expect(runOrq(migrating, ["historial", "--json"])).toEqual(history);
-    expect(runOrq(migrating, ["migrar", "--desde", clones[0]])).toMatchObject({
-      ok: true,
-      cambiado: false,
-    });
-    expect(tree(home)).toEqual(sources);
+    expect(firstRun.status).toBe(1);
+    expect(firstRun.stderr).toBe(
+      `error: no hay configuración en ${target.dataDir}; abre Orquestador Desktop para instalar la configuración inicial o copia ahí proveedores.json y politica.json\n`,
+    );
+    const server = await startServer(target.environment);
+    await stopProcessTree(server.process);
+    expect(runOrq(target, ["validar"])).toMatchObject({ ok: true });
+    expect(runOrq(target, ["historial", "--json"])).toEqual([]);
   } finally {
     target.remove();
     sandbox.remove();

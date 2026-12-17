@@ -135,11 +135,6 @@ pub enum CliCommand {
         about = "activa o desactiva un proveedor configurado"
     )]
     Provider(ProviderArgs),
-    #[command(
-        name = "migrar",
-        about = "importa la configuración y el histórico de la skill anterior"
-    )]
-    Migrate(MigrateArgs),
 }
 
 #[derive(Debug, Args)]
@@ -391,19 +386,6 @@ pub enum ProviderAction {
 #[derive(Debug, Args)]
 pub struct ProviderIdArgs {
     pub id: String,
-}
-
-#[derive(Debug, Args)]
-pub struct MigrateArgs {
-    #[arg(long = "desde", help = "carpeta de la skill de origen")]
-    pub from: PathBuf,
-    #[arg(long = "historico", help = "histórico SQLite de origen")]
-    pub history: Option<PathBuf>,
-    #[arg(
-        long = "sobrescribir",
-        help = "reemplaza datos distintos tras guardar una copia"
-    )]
-    pub overwrite: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -727,8 +709,6 @@ mod tests {
         ));
         let cli = parse_from(["orq", "validar-plan", "{\"tareas\":[]}"]).unwrap();
         assert!(matches!(cli.command, CliCommand::ValidatePlan(_)));
-        let cli = parse_from(["orq", "migrar", "--desde", "C:\\skill", "--sobrescribir"]).unwrap();
-        assert!(matches!(cli.command, CliCommand::Migrate(ref args) if args.overwrite));
     }
 
     #[test]

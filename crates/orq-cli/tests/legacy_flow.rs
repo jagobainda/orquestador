@@ -44,7 +44,6 @@ impl Flow {
         command
             .env("PATH", self.path("bin"))
             .env("ORQ_DATA_DIR", self.path("datos"))
-            .env("ORQUESTADOR_HISTORICO", self.path("legado.sqlite3"))
             .env("ORQUESTADOR_SIMULADO", "1")
             .env("ORQ_SIMULATED_BIN", fake_worker())
             .arg("--config")

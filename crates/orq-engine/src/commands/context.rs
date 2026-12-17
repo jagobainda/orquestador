@@ -1,5 +1,4 @@
 use std::cell::Cell;
-use std::path::Path;
 
 use orq_core::config::{Budget, Config, ConfigError, Policy, load, parse_document};
 use orq_core::provider::ProviderDescriptor;
@@ -7,7 +6,7 @@ use orq_core::provider::ProviderDescriptor;
 use crate::providers::Registry;
 use crate::store::config::{ConfigDocument, ConfigStoreError, read};
 use crate::store::legacy::{History, HistoryError};
-use crate::store::paths::{DataFiles, DataRoot, Overrides, PathEnv, SharedLock};
+use crate::store::paths::{DataFiles, DataRoot, Overrides, SharedLock};
 use crate::store::portable;
 
 pub struct CommandContext {
@@ -18,7 +17,6 @@ pub struct CommandContext {
     pub policy: Policy,
     pub registry: Registry<'static>,
     lock: Cell<Option<SharedLock>>,
-    foreign_history: bool,
 }
 
 impl CommandContext {
@@ -52,9 +50,6 @@ impl CommandContext {
             policy,
             registry: *registry,
             lock: Cell::new(lock),
-            foreign_history: overrides
-                .db
-                .is_some_and(|db| PathEnv::python_skill().protects_history(db)),
         })
     }
 
@@ -63,25 +58,11 @@ impl CommandContext {
     }
 
     pub fn read_history(&self) -> Result<Option<History>, HistoryError> {
-        if self.foreign_history {
-            History::open_foreign(&self.files.history)
-        } else {
-            History::open_read(&self.files.history)
-        }
+        History::open_read(&self.files.history)
     }
 
     pub fn write_history(&self) -> Result<History, HistoryError> {
-        History::open(self.writable_history()?)
-    }
-
-    pub fn writable_history(&self) -> Result<&Path, HistoryError> {
-        if self.foreign_history {
-            return Err(HistoryError::Rejected(format!(
-                "{} es el histórico de la skill anterior y es de solo lectura; impórtalo con 'orq migrar'",
-                self.files.history.display()
-            )));
-        }
-        Ok(&self.files.history)
+        History::open(&self.files.history)
     }
 
     pub fn budgets_in_document_order(&self) -> Result<Vec<(&str, &Budget)>, ConfigError> {

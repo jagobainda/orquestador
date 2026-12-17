@@ -82,10 +82,6 @@ impl Orq {
             .env("TEMP", self.temp.path())
             .env("TMPDIR", self.temp.path())
             .env("ORQ_DATA_DIR", self.dir.path().join("datos"))
-            .env(
-                "ORQUESTADOR_HISTORICO",
-                self.dir.path().join("legado.sqlite3"),
-            )
             .arg("--config")
             .arg(fixture("selection", "proveedores.json"))
             .arg("--politica")
@@ -353,7 +349,7 @@ fn older_and_newer_schemas_are_refused_without_migration() {
     assert_eq!(
         text(&outdated.stderr),
         format!(
-            "error: {} tiene el esquema 2; mígralo con 'orq historial', o con 'orq migrar' si es el histórico de la skill anterior, y repite\n",
+            "error: {} tiene el esquema 2; mígralo con 'orq historial' y repite\n",
             orq.db().display()
         )
     );

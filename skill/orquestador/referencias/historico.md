@@ -12,8 +12,6 @@ Ubicación: `historico.sqlite3` en la carpeta de datos de Orquestador Desktop, c
 - Otros sistemas: el directorio local de datos de la plataforma más `OrquestadorDesktop`.
 - Alternativa: variable `ORQ_DATA_DIR` (toda la carpeta de datos) o `--db` (solo para ese comando).
 
-El histórico de la versión anterior de la skill (`%LOCALAPPDATA%\orquestador\historico.sqlite3` o `ORQUESTADOR_HISTORICO`) solo se lee como origen de `orq migrar` ([proveedores.md](proveedores.md#carpeta-de-datos-y-primera-instalación)); `orq` nunca escribe en él.
-
 El histórico queda fuera del alcance asignado a cada trabajador. El orquestador y el supervisor gestionan sus escrituras. Un código más antiguo que el esquema del archivo se niega a abrirlo.
 
 ## Contenido
@@ -68,6 +66,6 @@ orq modelo listar|pendientes [--capacidad <capacidad.json>] [--json]
 orq modelo autorizar|banear|desbanear --proveedor <p> --modelo <m> [--motivo "..."]
 ```
 
-La consulta de `orq metricas` no crea, migra ni escribe el histórico: lee una copia temporal. Antes, como cualquier comando que usa la carpeta de datos por defecto, solo puede completar una sustitución pendiente de `orq migrar`. Cruza tareas y asignaciones por `(ejecucion_id, id)` y normaliza los roles antiguos (`implementador`, `integrador`, `revisor`). Las fechas son días UTC inclusivos (`AAAA-MM-DD`).
+La consulta de `orq metricas` no crea, migra ni escribe el histórico: lee una copia temporal. Antes, como cualquier comando que usa la carpeta de datos por defecto, solo puede completar una sustitución pendiente. Cruza tareas y asignaciones por `(ejecucion_id, id)` y normaliza los roles antiguos (`implementador`, `integrador`, `revisor`). Las fechas son días UTC inclusivos (`AAAA-MM-DD`).
 
 Para consultas ad hoc, el archivo se abre con cualquier cliente SQLite en solo lectura.

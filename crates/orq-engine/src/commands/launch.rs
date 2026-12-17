@@ -85,16 +85,11 @@ pub fn launch(
         }
     })?;
     let causes = context.escalation_causes();
-    let assignment = worker
-        .assignment
-        .map(|id| {
-            context.writable_history().map(|history| Assignment {
-                id,
-                history,
-                causes: &causes,
-            })
-        })
-        .transpose()?;
+    let assignment = worker.assignment.map(|id| Assignment {
+        id,
+        history: &context.files.history,
+        causes: &causes,
+    });
     context.release_lock();
     Ok(worker::launch(WorkerLaunch {
         adapter: prepared.adapter,
@@ -112,14 +107,12 @@ pub fn launch(
 
 fn close_unstarted(context: &CommandContext, id: i64) {
     let causes = context.escalation_causes();
-    if let Ok(history) = context.writable_history() {
-        let assignment = Assignment {
-            id,
-            history,
-            causes: &causes,
-        };
-        let _ = worker::close_unstarted(&assignment, &context.root);
-    }
+    let assignment = Assignment {
+        id,
+        history: &context.files.history,
+        causes: &causes,
+    };
+    let _ = worker::close_unstarted(&assignment, &context.root);
 }
 
 fn ready<'a>(

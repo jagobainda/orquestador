@@ -147,7 +147,7 @@ pub enum HistoryError {
     #[error("no se pudo preparar el histórico: {0}")]
     Io(#[from] io::Error),
     #[error(
-        "{} tiene el esquema {version}; mígralo con 'orq historial', o con 'orq migrar' si es el histórico de la skill anterior, y repite",
+        "{} tiene el esquema {version}; mígralo con 'orq historial' y repite",
         path.display()
     )]
     Outdated { path: PathBuf, version: i64 },
@@ -223,33 +223,6 @@ impl History {
                 drop(conn);
                 Self::open(path).map(Some)
             }
-        }
-    }
-
-    pub fn open_foreign(path: &Path) -> Result<Option<Self>, HistoryError> {
-        if !path.try_exists()? {
-            return Ok(None);
-        }
-        let resolved = path.canonicalize()?;
-        let pending_wal = match fs::metadata(with_suffix(&resolved, "-wal")) {
-            Ok(metadata) => metadata.len() > 0,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-            Err(error) => return Err(error.into()),
-        };
-        if pending_wal {
-            return Err(rejected(format!(
-                "{} tiene transacciones sin consolidar en {}; cierra la skill anterior y repite",
-                path.display(),
-                with_suffix(path, "-wal").display()
-            )));
-        }
-        match readable(super::open_immutable(&resolved)?)? {
-            (0, _) => Ok(None),
-            (SCHEMA_VERSION, conn) => Ok(Some(Self { conn })),
-            (version, _) => Err(rejected(format!(
-                "{} tiene el esquema {version} y es de solo lectura; impórtalo con 'orq migrar'",
-                path.display()
-            ))),
         }
     }
 

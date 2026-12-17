@@ -97,7 +97,6 @@ impl Orq {
         command
             .env("PATH", self.path("bin"))
             .env("ORQ_DATA_DIR", self.root())
-            .env("ORQUESTADOR_HISTORICO", self.path("legado.sqlite3"))
             .env(RESPONSES_ENV, self.path("respuestas"));
         command
     }
@@ -882,15 +881,20 @@ fn proveedor_sin_verificar_no_se_activa() {
 }
 
 #[test]
-fn sin_configuracion_pide_migrar() {
+fn sin_configuracion_indica_como_instalarla() {
     let orq = Orq::new();
     let mut command = orq.bare();
     command.arg("validar");
     let result = output(command, None);
     assert_eq!(result.status.code(), Some(1));
     let stderr = text(&result.stderr);
-    assert!(stderr.starts_with("error: no hay configuración en "));
-    assert!(stderr.contains("orq migrar --desde"));
+    assert_eq!(
+        stderr,
+        format!(
+            "error: no hay configuración en {}; abre Orquestador Desktop para instalar la configuración inicial o copia ahí proveedores.json y politica.json\n",
+            orq.root().display()
+        )
+    );
 }
 
 #[test]

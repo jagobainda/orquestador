@@ -15,7 +15,6 @@ use super::{data, policy, seed};
 fn context_with_corrections(dir: &Path, counts: [i64; 2]) -> CommandContext {
     let root = DataRoot::resolve(&PathEnv {
         data_dir: Some(dir.join("datos").into()),
-        legacy_history: None,
         local_data: Some(dir.to_path_buf()),
     })
     .unwrap();

@@ -23,7 +23,6 @@ impl Store {
         let dir = TempDir::new().unwrap();
         let root = DataRoot::resolve(&PathEnv {
             data_dir: Some(dir.path().join("datos").into()),
-            legacy_history: None,
             local_data: Some(dir.path().to_path_buf()),
         })
         .unwrap();

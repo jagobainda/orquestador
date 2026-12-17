@@ -5,8 +5,6 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
 
-use orq_core::config::{ValidationRegistry, load};
-use orq_core::secrets::contains_secret;
 use sha2::{Digest, Sha256};
 
 use super::paths::{DataFiles, DataRoot, Overrides};
@@ -24,27 +22,10 @@ type Sha = [u8; 32];
 pub enum PortableError {
     #[error("{0}")]
     Invalid(String),
-    #[error("se ha detectado material sensible en {0}")]
-    Unsafe(String),
     #[error("error de SQLite en los datos portátiles: {0}")]
     Sqlite(#[from] rusqlite::Error),
     #[error("no se pudo completar la operación de datos: {0}")]
     Io(#[from] io::Error),
-}
-
-pub(crate) fn check_config(
-    providers: &str,
-    policy: &str,
-    registry: &ValidationRegistry<'_>,
-) -> Result<(), PortableError> {
-    for (name, text) in [(PROVIDERS, providers), (POLICY, policy)] {
-        if contains_secret(text) {
-            return Err(PortableError::Unsafe(name.into()));
-        }
-    }
-    load(providers, policy, registry)
-        .map(drop)
-        .map_err(|error| invalid(error.to_string()))
 }
 
 fn invalid(message: impl Into<String>) -> PortableError {

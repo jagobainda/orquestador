@@ -57,7 +57,7 @@ pub fn load_context(cli: &Cli) -> Result<CommandContext, CliError> {
 
 fn missing_default_error(root: &DataRoot) -> CliError {
     CliError::runtime(format!(
-        "error: no hay configuración en {}; impórtala con 'orq migrar --desde <carpeta de la skill>' o abre la aplicación",
+        "error: no hay configuración en {}; abre Orquestador Desktop para instalar la configuración inicial o copia ahí proveedores.json y politica.json",
         root.path().display()
     ))
 }

@@ -96,10 +96,6 @@ impl Orq {
         let mut child = support::clean_orq_command()
             .env("PATH", self.dir.path())
             .env("ORQ_DATA_DIR", self.dir.path().join("datos"))
-            .env(
-                "ORQUESTADOR_HISTORICO",
-                self.dir.path().join("legado.sqlite3"),
-            )
             .arg("--config")
             .arg(config)
             .arg("--politica")
