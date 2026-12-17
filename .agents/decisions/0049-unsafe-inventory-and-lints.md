@@ -2,7 +2,7 @@
 
 ## Context
 
-A few Windows calls have no safe equivalent in std, process-wrap or Tauri 2: checking whether another PID is alive, coloring the title bar and clearing handle inheritance in a test fixture. The project forbids comments in code, so `// SAFETY:` comments cannot record why each call is sound, and nothing stopped new `unsafe` from appearing in the pure crates.
+A few Windows calls have no safe equivalent in std, process-wrap or Tauri 2: checking whether another PID is alive, keeping the system awake, coloring the title bar and clearing handle inheritance in a test fixture. The project forbids comments in code, so `// SAFETY:` comments cannot record why each call is sound, and nothing stopped new `unsafe` from appearing in the pure crates.
 
 ## Decision
 
@@ -12,6 +12,7 @@ The root manifest sets `unsafe_code = "deny"` in `[workspace.lints.rust]` and ev
 | --- | --- | --- |
 | `open_for_wait` in `crates/orq-engine/src/supervisor/process/mod.rs` | `OpenProcess(PROCESS_SYNCHRONIZE)` | The PID is a `NonZeroU32`. `HandleOrNull` rejects the null failure and the resulting `OwnedHandle` is the only owner, closing the handle once. |
 | `is_signaled` in the same module | `WaitForSingleObject` with a zero timeout | The `BorrowedHandle` keeps the handle open during the call, and the zero timeout never blocks. |
+| `set_system_required` in `crates/orq-engine/src/supervisor/power.rs` | `SetThreadExecutionState(ES_CONTINUOUS \| ES_SYSTEM_REQUIRED)` and `SetThreadExecutionState(ES_CONTINUOUS)` | The call takes only constant flags and touches no memory. A zero return becomes `io::last_os_error`. The state belongs to the calling thread, so the `KeepAwake` guard is neither `Send` nor `Sync` and resets it in `Drop` on the thread that set it. |
 | `paint_title_bar` in `src-tauri/src/main.rs` | `DwmSetWindowAttribute(DWMWA_CAPTION_COLOR)` | The HWND comes from the live `WebviewWindow`. The pointer and size describe a local `COLORREF` that outlives the call. The `HRESULT` is ignored because the color is cosmetic. |
 | `stop_inheriting` in `crates/orq-engine/tests/process/fixture.rs`, test only | `SetHandleInformation(HANDLE_FLAG_INHERIT, 0)` | The `BorrowedHandle` keeps the std handle valid, and only its inherit flag changes. |
 
