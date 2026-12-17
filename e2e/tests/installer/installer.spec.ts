@@ -34,7 +34,7 @@ import {
   type RegistryValue,
 } from "./windows";
 
-const VERSION = "0.9.12";
+const VERSION = "0.9.13";
 const releases = join(repoRoot, "releases");
 const setupExecutable = join(
   releases,
