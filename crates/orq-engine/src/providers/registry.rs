@@ -10,16 +10,6 @@ use super::{METER_DIAGNOSTIC, ProviderAdapter, generic};
 static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9-]{1,31}$").unwrap());
 static COLOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^#[0-9A-Fa-f]{6}$").unwrap());
 
-macro_rules! register_providers {
-    ($($module:ident),* $(,)?) => {
-        $(pub mod $module;)*
-
-        pub static REGISTRY: Registry<'static> = Registry::new(&[$(&$module::Adapter),*]);
-    };
-}
-
-pub(super) use register_providers;
-
 #[derive(Clone, Copy)]
 pub struct Registry<'a> {
     adapters: &'a [&'a dyn ProviderAdapter],

@@ -16,11 +16,16 @@ use uuid::Uuid;
 
 use crate::store::paths::SKILL_HOMES;
 
+pub mod antigravity;
+pub mod claude;
+pub mod codex;
 #[cfg(test)]
 pub mod contract;
 pub mod generic;
 mod io;
+pub mod kimi;
 mod registry;
+pub mod simulated;
 
 pub use io::{
     CommandOutput, CommandRequest, CommandRunner, Environment, FileReader, HttpRequest,
@@ -29,13 +34,13 @@ pub use io::{
 };
 pub use registry::{Registry, RegistryError};
 
-registry::register_providers! {
-    claude,
-    codex,
-    kimi,
-    antigravity,
-    simulated,
-}
+pub static REGISTRY: Registry<'static> = Registry::new(&[
+    &claude::Adapter,
+    &codex::Adapter,
+    &kimi::Adapter,
+    &antigravity::Adapter,
+    &simulated::Adapter,
+]);
 
 pub const METER_DIAGNOSTIC: &str = "objeto con 'scope' (Claude) o 'limit_id' (Codex/Kimi/Antigravity), o vacío para lectura manual";
 pub const QUOTA_CAUSE: &str = "cuota";
