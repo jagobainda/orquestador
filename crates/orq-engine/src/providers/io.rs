@@ -8,8 +8,9 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use rusqlite::Connection;
 
-use super::{AdapterError, user_home};
+use super::AdapterError;
 use crate::store::open_immutable;
+use crate::store::paths::user_home;
 
 #[derive(Clone)]
 pub struct ProviderIo {

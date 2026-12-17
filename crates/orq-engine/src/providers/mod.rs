@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
+use crate::store::paths::SKILL_HOMES;
+
 #[cfg(test)]
 pub mod contract;
 pub mod generic;
@@ -42,7 +44,6 @@ const VERSION_TIMEOUT: Duration = Duration::from_secs(20);
 const VERSION_DETAIL_CHARS: usize = 300;
 const STDERR_LIMIT: u64 = 64 << 20;
 const RECORD_LIMIT: usize = 16 << 20;
-pub(crate) const SKILL_HOMES: [&str; 2] = [".claude", ".agents"];
 
 static QUOTA_ERROR: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(individual quota reached|quota\b.*(reached|exceeded|exhausted)|rate.?limit|usage[ _]limit|RESOURCE_EXHAUSTED|\b429\b)")
@@ -230,13 +231,6 @@ fn dedup_key(path: &Path) -> String {
     } else {
         text.into_owned()
     }
-}
-
-pub(crate) fn user_home() -> Option<PathBuf> {
-    std::env::var_os("USERPROFILE")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .or_else(dirs::home_dir)
 }
 
 fn skill_dirs(io: &ProviderIo) -> Vec<PathBuf> {

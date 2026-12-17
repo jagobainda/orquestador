@@ -12,9 +12,10 @@ use serde_json::Value;
 use tempfile::TempDir;
 
 use super::legacy::{History, HistoryError, SCHEMA_VERSION};
-use super::paths::{DataFiles, DataRoot, ExclusiveLock, Overrides, PathEnv};
+use super::paths::{
+    DataFiles, DataRoot, ExclusiveLock, Overrides, PathEnv, SKILL_HOMES, user_home,
+};
 use super::portable::{self, PortableError, database};
-use crate::providers::{SKILL_HOMES, user_home};
 
 const PROVIDERS: &str = "proveedores.json";
 const POLICY: &str = "politica.json";

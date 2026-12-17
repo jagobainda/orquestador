@@ -12,6 +12,7 @@ const LEGACY_DIR: &str = "orquestador";
 const PROVIDERS: &str = "proveedores.json";
 const POLICY: &str = "politica.json";
 const HISTORY: &str = "historico.sqlite3";
+pub(crate) const SKILL_HOMES: [&str; 2] = [".claude", ".agents"];
 
 #[derive(Debug, Clone, Default)]
 pub struct PathEnv {
@@ -209,6 +210,12 @@ impl DataRoot {
             .truncate(false)
             .open(path)
     }
+}
+
+pub(crate) fn user_home() -> Option<PathBuf> {
+    non_empty(&std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .or_else(dirs::home_dir)
 }
 
 fn non_empty(value: &Option<OsString>) -> Option<&OsString> {
