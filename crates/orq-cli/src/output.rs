@@ -1,5 +1,6 @@
 use std::io::{self, Write};
 
+use orq_core::secrets::redact_secrets;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -13,6 +14,10 @@ pub fn print_text(text: &str) -> Result<(), CliError> {
     writeln!(io::stdout().lock(), "{text}").map_err(|error| {
         CliError::runtime(format!("error: no se pudo escribir la salida: {error}"))
     })
+}
+
+pub fn print_diagnostic(text: &str) {
+    eprint!("{}", redact_secrets(text));
 }
 
 pub fn table(rows: &[impl Serialize], columns: &[&str]) -> Result<String, CliError> {

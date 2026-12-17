@@ -303,3 +303,30 @@ async fn concurrent_toggles_keep_mutation_response_and_etag_consistent() {
     assert_eq!(etag(&listed), next);
     assert_eq!(*provider(&listed.json(), winner_id), winner_provider);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn configuration_errors_reach_the_client_redacted() {
+    let dir = configured();
+    let secret = "sk-ABCDEFGHIJKLMNOP";
+    let mut policy: Value = serde_json::from_str(DEFAULT_POLICY).unwrap();
+    policy["escalado"]["causas"][secret] = json!({"penaliza": "no", "accion": "escalar"});
+    fs::write(
+        data_dir(dir.path()).join("politica.json"),
+        policy.to_string(),
+    )
+    .unwrap();
+    let app = open(dir).await;
+
+    let reply = app.get(PROVIDERS).await;
+
+    reply.assert_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid_data");
+    let body = reply.json();
+    assert_eq!(body.as_object().unwrap().len(), 1);
+    assert_eq!(body["error"].as_object().unwrap().len(), 2);
+    let message = body["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("escalado.causas.[redactado].penaliza: tipo no válido (cadena)"),
+        "{message}"
+    );
+    assert!(!message.contains(secret), "{message}");
+}

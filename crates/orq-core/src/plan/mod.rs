@@ -1,9 +1,10 @@
 use std::collections::{HashMap, HashSet};
 
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-use crate::selection::{flag, null_or_default};
-use crate::text::quoted_list;
+use crate::selection::null_or_default;
+use crate::text::{boolean_flag, quoted_list};
 
 const READ_ONLY: &str = "solo_lectura";
 
@@ -22,7 +23,7 @@ pub struct Task {
     pub state: Option<String>,
     #[serde(rename = "archivos", default)]
     pub files: Vec<String>,
-    #[serde(rename = "solo_lectura", default, deserialize_with = "read_only_flag")]
+    #[serde(rename = "solo_lectura", default, deserialize_with = "null_or_default")]
     pub read_only: bool,
     #[serde(rename = "reasignada_desde", default)]
     pub reassigned_from: Option<String>,
@@ -30,10 +31,6 @@ pub struct Task {
     pub session: Option<String>,
     #[serde(rename = "modelo", default)]
     pub model: Option<String>,
-}
-
-fn read_only_flag<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
-    flag(deserializer, READ_ONLY)
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,21 +53,23 @@ pub enum PlanError {
 
 impl Plan {
     pub fn from_text(text: &str) -> Result<Self, PlanError> {
-        serde_json::from_str(text).map_err(|error| {
-            let message = error.to_string();
-            let location = format!(" at line {} column {}", error.line(), error.column());
-            let detail = message.strip_suffix(&location).unwrap_or(&message);
-            if error.is_data() && detail.starts_with("missing field `id`") {
-                PlanError::MissingTaskId
-            } else if error.is_data() && detail.starts_with(READ_ONLY) {
-                PlanError::InvalidFlag(detail.to_owned())
-            } else {
-                PlanError::InvalidDocument {
-                    line: error.line(),
-                    column: error.column(),
-                }
+        let document: Value = serde_json::from_str(text).map_err(invalid_document)?;
+        let tasks = document["tareas"].as_array().into_iter().flatten();
+        for task in tasks.filter_map(Value::as_object) {
+            boolean_flag(task.get(READ_ONLY).unwrap_or(&Value::Null), READ_ONLY)
+                .map_err(PlanError::InvalidFlag)?;
+            if !task.contains_key("id") {
+                return Err(PlanError::MissingTaskId);
             }
-        })
+        }
+        serde_json::from_str(text).map_err(invalid_document)
+    }
+}
+
+fn invalid_document(error: serde_json::Error) -> PlanError {
+    PlanError::InvalidDocument {
+        line: error.line(),
+        column: error.column(),
     }
 }
 

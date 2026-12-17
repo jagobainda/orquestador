@@ -4,10 +4,11 @@ use std::env;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -1763,29 +1764,32 @@ fn el_falso_servidor_kimi_solo_sirve_sus_dos_endpoints() {
     let orq = Orq::installed();
     orq.respond("kimi_api_v1_otro.json", "{}");
     orq.respond("kimi_api_v1_models.json", "{}");
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
     let kimi = orq
         .path("bin")
         .join(format!("kimi{}", env::consts::EXE_SUFFIX));
     let status = |path: &str| {
         let mut server = support::ChildGuard::new(
             Command::new(&kimi)
-                .args(["web", "--port", &port.to_string()])
+                .args(["web", "--port", "0"])
                 .env(RESPONSES_ENV, orq.path("respuestas"))
                 .stdout(Stdio::piped())
                 .spawn()
                 .unwrap(),
         );
-        let mut ready = String::new();
-        BufReader::new(server.as_mut().stdout.as_mut().unwrap())
-            .read_line(&mut ready)
+        let mut announced = BufReader::new(server.as_mut().stdout.as_mut().unwrap()).lines();
+        let port: u16 = announced
+            .next()
+            .unwrap()
+            .unwrap()
+            .strip_prefix("Puerto: ")
+            .unwrap()
+            .parse()
             .unwrap();
-        assert_eq!(ready.trim_end(), "Token: prueba");
+        assert_eq!(announced.next().unwrap().unwrap(), "Token: prueba");
         let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(15)))
+            .unwrap();
         write!(
             stream,
             "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer prueba\r\n\r\n"

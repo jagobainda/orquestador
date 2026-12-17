@@ -786,11 +786,17 @@ fn metrics_text(metrics: &Value) -> Result<Option<String>, HistoryError> {
     let object = metrics
         .as_object()
         .ok_or_else(|| rejected("cierre.metricas: objeto"))?;
-    let quotas = object
-        .get("cuota")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten();
+    let quotas = match object.get("cuota") {
+        None | Some(Value::Null) => &[][..],
+        Some(Value::Array(quotas)) => quotas,
+        Some(other) => {
+            return Err(rejected(invalid_type(
+                "cierre.metricas.cuota",
+                other,
+                "una lista",
+            )));
+        }
+    };
     for quota in quotas {
         let observed = quota
             .as_object()

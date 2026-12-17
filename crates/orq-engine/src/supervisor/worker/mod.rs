@@ -327,16 +327,16 @@ impl Worker<'_> {
                     error.to_string().into(),
                 )])))
             })
-            .filter(|metadata| !metadata.0.is_empty())
-            .map(|mut metadata| {
-                if let Some(error) = metadata.0.get_mut("error") {
-                    redact_value(error);
-                }
-                metadata
-            });
-        if let Some(metadata) = &metadata {
+            .filter(|metadata| !metadata.0.is_empty());
+        let published = metadata.clone().map(|mut metadata| {
+            if let Some(error) = metadata.0.get_mut("error") {
+                redact_value(error);
+            }
+            metadata
+        });
+        if let Some(published) = &published {
             self.meta
-                .insert("metadatos".into(), metadata.0.clone().into());
+                .insert("metadatos".into(), published.0.clone().into());
         }
         let report = self
             .adapter
@@ -356,18 +356,15 @@ impl Worker<'_> {
         if let Some(warning) = warning {
             self.meta.insert("aviso".into(), warning.into());
         }
-        let error = error_text(metadata.as_ref());
-        if let Some(detail) = error
-            .as_deref()
-            .map(|error| one_line(error, ERROR_DETAIL_CHARS))
+        if let Some(detail) = error_text(published.as_ref())
+            .map(|error| one_line(&error, ERROR_DETAIL_CHARS))
             .filter(|detail| !detail.is_empty())
         {
             self.meta.insert("detalle_error".into(), detail.into());
         }
         if outcome.cause.as_deref().or(warning) == Some(QUOTA_CAUSE)
-            && let Some(reset) = error
-                .as_deref()
-                .and_then(|error| quota_reset(error, finished))
+            && let Some(reset) =
+                error_text(metadata.as_ref()).and_then(|error| quota_reset(&error, finished))
         {
             self.meta
                 .insert("reset_cuota".into(), utc_seconds(reset).into());
@@ -435,7 +432,21 @@ fn redact_value(value: &mut Value) {
     match value {
         Value::String(text) => *text = redact_secrets(text).into_owned(),
         Value::Array(items) => items.iter_mut().for_each(redact_value),
-        Value::Object(fields) => fields.values_mut().for_each(redact_value),
+        Value::Object(fields) => {
+            let mut redacted = Map::with_capacity(fields.len());
+            for (key, mut field) in std::mem::take(fields) {
+                redact_value(&mut field);
+                let base = redact_secrets(&key).into_owned();
+                let mut key = base.clone();
+                let mut copy = 1;
+                while redacted.contains_key(&key) {
+                    copy += 1;
+                    key = format!("{base}#{copy}");
+                }
+                redacted.insert(key, field);
+            }
+            *fields = redacted;
+        }
         _ => {}
     }
 }

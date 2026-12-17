@@ -1198,7 +1198,7 @@ fn read_queries_leave_no_sqlite_sidecars() {
 }
 
 #[test]
-fn invalid_observed_flag_cannot_poison_history() {
+fn invalid_quota_metrics_cannot_poison_history() {
     let orq = Orq::seeded();
     let mut recorded = task("T1", "implementacion", "implementacion", "media");
     recorded["ejecucion_id"] = "E1".into();
@@ -1207,10 +1207,13 @@ fn invalid_observed_flag_cannot_poison_history() {
         ["asignacion", {"ejecucion_id": "E1", "tarea_id": "T1", "proveedor": "sim", "modelo": "a",
                         "version_modelo": "1", "adaptador": "simulado"}]
     ]));
-    let close = |observed: Value| {
-        let data = json!({"asignacion_id": ids[0], "estado": "terminado",
-                          "metricas": {"cuota": [{"presupuesto": "sim-plan", "delta_pct": 2, "observado": observed}]}});
+    let close_quota = |quota: Value| {
+        let data =
+            json!({"asignacion_id": ids[0], "estado": "terminado", "metricas": {"cuota": quota}});
         orq.run(&["registrar", "cierre", "--datos", &data.to_string()])
+    };
+    let close = |observed: Value| {
+        close_quota(json!([{"presupuesto": "sim-plan", "delta_pct": 2, "observado": observed}]))
     };
     let stored = || -> (String, Option<String>) {
         rusqlite::Connection::open(orq.db())
@@ -1233,6 +1236,25 @@ fn invalid_observed_flag_cannot_poison_history() {
             text(&output.stderr),
             format!(
                 "error: cierre.metricas.cuota[].observado: tipo no válido ({type_name}), se esperaba un booleano\n"
+            )
+        );
+        assert_eq!(stored(), ("lanzado".into(), None));
+    }
+    for (invalid, type_name) in [
+        (
+            json!({"presupuesto": "sim-plan", "observado": true}),
+            "objeto",
+        ),
+        (json!("sim-plan"), "cadena"),
+        (json!(1), "número"),
+        (json!(true), "booleano"),
+    ] {
+        let output = close_quota(invalid);
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(
+            text(&output.stderr),
+            format!(
+                "error: cierre.metricas.cuota: tipo no válido ({type_name}), se esperaba una lista\n"
             )
         );
         assert_eq!(stored(), ("lanzado".into(), None));

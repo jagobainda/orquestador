@@ -3,6 +3,7 @@ use std::fmt::Display;
 use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use orq_core::secrets::redact_secrets;
 use orq_engine::commands::CommandError;
 use orq_engine::store::config::ConfigStoreError;
 use serde::Serialize;
@@ -31,7 +32,7 @@ impl ApiError {
             body: ErrorBody {
                 error: ErrorDetail {
                     code,
-                    message: message.into(),
+                    message: redact_secrets(&message.into()).into_owned(),
                 },
             },
         }

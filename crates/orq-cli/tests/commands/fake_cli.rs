@@ -89,6 +89,7 @@ fn web(args: &[String]) {
         .and_then(|index| args.get(index + 1))
         .unwrap();
     let listener = TcpListener::bind(format!("127.0.0.1:{port}")).unwrap();
+    println!("Puerto: {}", listener.local_addr().unwrap().port());
     println!("Token: prueba");
     io::stdout().flush().unwrap();
     let (mut stream, _) = listener.accept().unwrap();

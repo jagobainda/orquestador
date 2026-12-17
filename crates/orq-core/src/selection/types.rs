@@ -96,10 +96,7 @@ where
     Option::deserialize(deserializer).map(Option::unwrap_or_default)
 }
 
-pub(crate) fn flag<'de, D: Deserializer<'de>>(
-    deserializer: D,
-    field: &str,
-) -> Result<bool, D::Error> {
+fn flag<'de, D: Deserializer<'de>>(deserializer: D, field: &str) -> Result<bool, D::Error> {
     boolean_flag(&Value::deserialize(deserializer)?, field).map_err(de::Error::custom)
 }
 

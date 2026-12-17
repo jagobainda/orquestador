@@ -223,6 +223,17 @@ impl Orq {
     }
 
     fn launch(&self, provider: &Provider, extra: &[&str], stdin: impl AsRef<[u8]>) -> Output {
+        let mut child = self.launch_command(provider, extra).spawn().unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(stdin.as_ref())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    }
+
+    fn launch_command(&self, provider: &Provider, extra: &[&str]) -> Command {
         let path = |name: &str| self.path(name).display().to_string();
         let mut command = self.command();
         command
@@ -238,14 +249,7 @@ impl Orq {
                 format!("--salida={}", self.report(provider).display()),
             ])
             .args(extra);
-        let mut child = command.spawn().unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(stdin.as_ref())
-            .unwrap();
-        child.wait_with_output().unwrap()
+        command
     }
 
     fn received_brief(&self, provider: &Provider) -> String {
@@ -969,4 +973,111 @@ fn structured_provider_error_redacts_secrets_before_compaction_and_cut() {
         assert!(!text.contains(secret), "{text}");
     }
     assert_eq!(orq.closed(&assignment).1.as_deref(), Some("cuota"));
+}
+
+fn launch_antigravity_error(orq: &Orq, error: &Value) -> (Output, String) {
+    let agy = &PROVIDERS[1];
+    orq.fake(
+        agy,
+        "jsonl",
+        &format!(
+            "{}\n",
+            json!({"event": "result", "result": {"conversation_id": "conv-err", "status": "ERROR", "error": error}})
+        ),
+    );
+    let assignment = orq.assignment(agy, "antigravity-cli");
+    let output = orq.launch(agy, &["--brief=-", "--asignacion", &assignment], "Pista");
+    (output, assignment)
+}
+
+#[test]
+fn quota_classification_uses_the_provider_error_before_redaction() {
+    let orq = Orq::new();
+    let secret = "sk-ABCDEFGHIJKLMNOP";
+    let error =
+        json!({"short_error": format!("clave {secret}-RESOURCE_EXHAUSTED. Resets in 1h1m3s.")});
+
+    let (output, assignment) = launch_antigravity_error(&orq, &error);
+
+    assert_eq!(output.status.code(), Some(1));
+    let meta = meta(&output);
+    assert_eq!(meta["estado"], "fallido");
+    assert_eq!(meta["causa_fallo"], "cuota");
+    assert_eq!(seconds_between(&meta["reset_cuota"], &meta["fin"]), 3663);
+    let redacted = json!({"short_error": "clave [redactado]. Resets in 1h1m3s."});
+    assert_eq!(meta["metadatos"]["error"], redacted);
+    assert_eq!(meta["detalle_error"], redacted.to_string());
+    assert!(!text(&output.stdout).contains(secret));
+    assert_eq!(orq.closed(&assignment).1.as_deref(), Some("cuota"));
+}
+
+#[test]
+fn structured_provider_error_redacts_object_keys_without_losing_entries() {
+    let orq = Orq::new();
+    let (first, second) = ("sk-ABCDEFGHIJKLMNOP", "sk-QRSTUVWXYZABCDEF");
+    let error = json!({
+        "short_error": AGY_429,
+        first: "uno",
+        second: {first: "dos"},
+    });
+
+    let (output, _) = launch_antigravity_error(&orq, &error);
+
+    let meta = meta(&output);
+    assert_eq!(meta["causa_fallo"], "cuota");
+    let redacted = json!({
+        "short_error": AGY_429,
+        "[redactado]": "uno",
+        "[redactado]#2": {"[redactado]": "dos"},
+    });
+    assert_eq!(meta["metadatos"]["error"], redacted);
+    assert_eq!(meta["detalle_error"], redacted.to_string());
+    let saved = fs::read_to_string(orq.path("antigravity.meta.json")).unwrap();
+    for text in [text(&output.stdout), &saved] {
+        assert!(!text.contains(first) && !text.contains(second), "{text}");
+    }
+}
+
+#[test]
+fn launch_history_warning_is_redacted() {
+    let orq = Orq::new();
+    let codex = &PROVIDERS[0];
+    let assignment = orq.assignment(codex, "codex-cli");
+    let secret = "sk-ABCDEFGHIJKLMNOP";
+    let data = orq.path(secret);
+    fs::create_dir(&data).unwrap();
+    for name in ["proveedores.json", "politica.json", "historico.sqlite3"] {
+        fs::copy(orq.path("datos").join(name), data.join(name)).unwrap();
+    }
+    let sentinel = orq.path("continuar");
+    orq.fake(codex, "esperar", &sentinel.display().to_string());
+    let mut command = orq.launch_command(codex, &["--brief=-", "--asignacion", &assignment]);
+    let mut child = ChildGuard::new(command.env("ORQ_DATA_DIR", &data).spawn().unwrap());
+    child
+        .as_mut()
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"Pista")
+        .unwrap();
+    let brief = orq
+        .path("falso")
+        .join(format!("{}.brief", codex.executable));
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !brief.exists() {
+        assert!(Instant::now() < deadline, "worker did not start");
+        thread::sleep(Duration::from_millis(50));
+    }
+    fs::remove_file(data.join("historico.sqlite3")).unwrap();
+    fs::write(&sentinel, "ok").unwrap();
+
+    let output = child.into_inner().wait_with_output().unwrap();
+
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.starts_with("aviso: el histórico ") && stderr.contains("[redactado]"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains(secret), "{stderr}");
 }

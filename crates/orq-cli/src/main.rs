@@ -2,7 +2,7 @@ use std::process::ExitCode;
 
 use orq_cli::args;
 use orq_cli::error::usage_message;
-use orq_core::secrets::redact_secrets;
+use orq_cli::output::print_diagnostic;
 
 fn main() -> ExitCode {
     let (code, diagnostic) = match args::parse_from(std::env::args_os()) {
@@ -17,7 +17,7 @@ fn main() -> ExitCode {
             Err(error) => (i32::from(error.code), format!("{error}\n")),
         },
     };
-    eprint!("{}", redact_secrets(&diagnostic));
+    print_diagnostic(&diagnostic);
     exit_code(code)
 }
 

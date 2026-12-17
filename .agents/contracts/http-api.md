@@ -1,6 +1,6 @@
 # HTTP contract
 
-Axum serves the Providers page and a same-origin versioned API. There is no WebSocket. JSON uses UTF-8 and camelCase. Timestamps are UTC RFC 3339. Errors are `{"error":{"code":"revision_conflict","message":"La configuración ha cambiado."}}`. Messages are Spanish and exclude raw OS errors, command input and tokens.
+Axum serves the Providers page and a same-origin versioned API. There is no WebSocket. JSON uses UTF-8 and camelCase. Timestamps are UTC RFC 3339. Errors are `{"error":{"code":"revision_conflict","message":"La configuración ha cambiado."}}`. Messages are Spanish and exclude raw OS errors, command input and tokens. Every error message passes through the shared secret redaction, so a secret pattern, such as one in a configuration key named by a `422 invalid_data`, reaches the client as `[redactado]` with the same status and body structure.
 
 ## Server startup
 

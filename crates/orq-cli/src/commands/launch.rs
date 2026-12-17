@@ -9,7 +9,7 @@ use orq_engine::supervisor::worker::ProgressSink;
 use crate::args::{Cli, LaunchArgs, LaunchWorkerArgs};
 use crate::context::{load_context, read_stdin};
 use crate::error::CliError;
-use crate::output::print_json;
+use crate::output::{print_diagnostic, print_json};
 
 const STDIN_BRIEF: &str = "-";
 
@@ -46,7 +46,7 @@ pub(super) fn launch(cli: &Cli, io: &ProviderIo, args: &LaunchWorkerArgs) -> Res
     )?;
     print_json(&outcome.meta)?;
     if let Some(warning) = &outcome.history_warning {
-        eprintln!("{warning}");
+        print_diagnostic(&format!("{warning}\n"));
     }
     if outcome.completed() {
         Ok(())
