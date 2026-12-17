@@ -18,12 +18,14 @@ El histórico queda fuera del alcance asignado a cada trabajador. El orquestador
 
 | Tabla | Datos |
 | --- | --- |
-| `ejecuciones` | ID, fecha, proveedor/modelo/versión del orquestador, ruta del scratchpad, estado |
+| `ejecuciones` | ID, fecha, proveedor/modelo/versión del orquestador, ruta del scratchpad, estado, modo (`normal` \| `noche`) |
 | `tareas` | Rol, categorías, subcategoría, complejidad, criticidad, descripción ≤ 200 caracteres |
 | `selecciones` | Elegido, acción, exploración, confianza, motivo y resumen de candidatos |
 | `asignaciones` | Intento, proveedor, modelo, versión, familia, esfuerzo, adaptador, exploración, escalado desde, inicio/fin/duración, estado, causa de fallo, código de salida, PID, métricas, evidencias |
 | `evaluaciones` | Fuente, evaluador, confianza, resultado, calidad, cumplimiento de requisitos e instrucciones, pruebas superadas/fallidas, iteraciones, correcciones, intervenciones humanas, notas ≤ 500, evidencias |
 | `autorizaciones_modelos` | Proveedor, modelo, versión (o `''` para baneo global de todas las versiones), estado (`autorizado` \| `baneado`), fecha y motivo |
+
+El esquema va por la versión 4, que añadió `modo` a `ejecuciones`. Un histórico anterior que se consulta sin migrar o es de solo lectura se lee con todas sus ejecuciones en modo `normal`.
 
 Las intervenciones humanas son veces que el usuario tuvo que desbloquear, corregir o rehacer algo del trabajador. Las evidencias son referencias (nombres o rutas del scratchpad: informes, logs, capturas), no su contenido.
 
@@ -43,7 +45,7 @@ Campos por tipo (`orq registrar --help` muestra lo mismo). Las claves desconocid
 
 | Tipo | Obligatorios | Opcionales y valores | Respuesta |
 | --- | --- | --- | --- |
-| `ejecucion` | `id`, `orquestador_proveedor`, `orquestador_modelo` | `orquestador_version`, `fecha` (ahora por defecto), `scratchpad` (≤ 300) | `{ejecucion_id}` |
+| `ejecucion` | `id`, `orquestador_proveedor`, `orquestador_modelo` | `orquestador_version`, `fecha` (ahora por defecto), `scratchpad` (≤ 300), `modo` (`normal` por defecto \| `noche`; si la ejecución ya existe con otro modo, código 2) | `{ejecucion_id}` |
 | `tarea` | `ejecucion_id`, `id`, `rol`, `categorias` (lista no vacía de la taxonomía), `complejidad` (1–5), `criticidad` (`baja`\|`media`\|`alta`\|`critica`) | `subcategoria` (de una de sus categorías), `descripcion` (≤ 200) | `{ok}` |
 | `asignacion` | `ejecucion_id`, `tarea_id`, `proveedor`, `modelo`, `adaptador` (`claude-agent`, `claude-cli`, `codex-cli`, `kimi-cli`, `antigravity-cli`) | `version_modelo` y `familia` (de la configuración si faltan), `esfuerzo`, `exploracion` (booleano), `escalado_desde`, `seleccion_id`, `inicio`, `pid` | `{asignacion_id}` |
 | `cierre` | `asignacion_id`, o bien `tarea_id` + `proveedor` (la única asignación `lanzado` de esa tarea y proveedor); `estado` (`terminado`\|`fallido`\|`timeout`\|`cancelado`) | `causa_fallo` (una de `escalado.causas`), `codigo_salida`, `duracion_s`, `fin`, `metricas` (objeto; `cuota: [{presupuesto, delta_pct, observado}]`), `evidencias` (≤ 20 textos de ≤ 300), `aviso` y `reset_cuota` (texto ≤ 300; se fusionan en `metricas`), `tokens` (enteros no negativos `entrada`, `salida`, `pensamiento`, `cache_leida`, `total`; se fusionan en `metricas`) | `{ok}` |

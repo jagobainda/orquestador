@@ -41,7 +41,7 @@ Se informa: tareas, peso efectivo `n_eff`, media, cota inferior unilateral al 95
 
 ## Etapas
 
-1. **Filtros duros.** Modelo no baneado por el usuario en `historico.sqlite3` (`autorizaciones_modelos`); no descartado con `--excluir` (repetible o separado por comas) para esta tarea; no prohibido por `modelos_prohibidos` (decisión del usuario: nunca highspeed ni versiones antiguas); proveedor y modelo habilitados; adaptador verificado; integración usable desde el orquestador (`solo_desde`); rol admitido; escritura para implementar o integrar; `escritura_comandos` si es `integracion`, `requiere_build` o `requiere_escritura_comandos`; `red` si `requiere_red`; solo lectura `forzada` o `parcial` para revisar o explorar; esfuerzo resoluble sin rebaja; modelo no marcado `no_disponible`; cuota no agotada ni en reserva, salvo la [reserva liberada antes del reset](cuotas.md#reservas-configurables); perfil de presupuesto (`perfil: "breve"` solo acepta tareas `duracion: "corta"`, `revision`/`exploracion` o `implementacion` de complejidad ≤ 2, nunca `duracion: "larga"` ni pistas largas); concurrencia de presupuesto (`max_en_vuelo`, 1 para `breve`) y de proveedor libre. Con cuota en presión o desconocida, una sola tarea en vuelo en ese proveedor.
+1. **Filtros duros.** Modelo no baneado por el usuario en `historico.sqlite3` (`autorizaciones_modelos`); no descartado con `--excluir` (repetible o separado por comas) para esta tarea; no prohibido por `modelos_prohibidos` (decisión del usuario: nunca highspeed ni versiones antiguas); proveedor y modelo habilitados; adaptador verificado; integración usable desde el orquestador (`solo_desde`); rol admitido; escritura para implementar o integrar; `escritura_comandos` si es `integracion`, `requiere_build` o `requiere_escritura_comandos`; `red` si `requiere_red`; solo lectura `forzada` o `parcial` para revisar o explorar; esfuerzo resoluble sin rebaja; modelo no marcado `no_disponible`; cuota no agotada ni en reserva, salvo la [reserva liberada antes del reset](cuotas.md#reservas-configurables); perfil de presupuesto (`perfil: "breve"` solo acepta tareas `duracion: "corta"`, `revision`/`exploracion` o `implementacion` de complejidad ≤ 2, nunca `duracion: "larga"` ni pistas largas); concurrencia de presupuesto (`max_en_vuelo`, 1 para `breve`) y de proveedor libre. Con cuota en presión o desconocida, una sola tarea en vuelo en ese proveedor. En una ejecución en [modo noche](#modo-noche), además, la barrera de ese modo.
 2. **Clases de calidad** con `min_muestras` y `calidad_minima` de la criticidad:
    - 0, *demostrada*: `n_eff ≥ min_muestras` y `lcb ≥ calidad_minima`.
    - 2, *demostrada insuficiente*: `n_eff ≥ min_muestras` y media < `calidad_minima`. Se excluye aunque tenga mucha cuota.
@@ -68,6 +68,18 @@ Si el candidato elegido no aparece aún en `historico.sqlite3` (ni en `autorizac
 Para autorizar en lote al principio de una ejecución con histórico vacío, `orq modelo pendientes --capacidad <capacidad.json> [--criticidad baja|media|alta|critica]` devuelve todos los candidatos plausibles aún sin autorizar ni banear.
 
 Las familias de `familias_confirmacion_lanzamiento` en `politica.json` quedan fuera de esa consulta al usuario en lote. Si falta el campo, se aplican los valores por defecto `claude-fable`, `gpt-astra`, `gemini-carbon`. Cuando la `familia` del `elegido` está en la lista, `orq seleccionar` devuelve `requiere_confirmacion_lanzamiento: true` y lo indica en `explicacion`, también con `--forzar` o si el modelo ya está autorizado. El orquestador pide [confirmación por lanzamiento](../SKILL.md#confirmación-por-lanzamiento-para-fable-astra-y-carbon) en cada uso.
+
+### Modo noche
+
+Con `--ejecucion <id>` de una ejecución registrada con `"modo": "noche"`, un filtro duro más, evaluado después de los demás (un candidato ya excluido conserva su motivo), deja `excluido: "modo noche: <razón>"`:
+
+- R1: `la familia <familia> requiere confirmación del usuario en cada lanzamiento`, si la `familia` está en `familias_confirmacion_lanzamiento` (con sus valores por defecto si falta).
+- R2: `<proveedor>/<modelo> no está autorizado ni probado`, justo cuando hoy devolvería `requiere_autorizacion_usuario: true`.
+- Si se cumplen ambas, R1.
+
+La salida añade `"modo": "noche"` justo después de `"tarea"`, nunca trae `requiere_autorizacion_usuario: true` ni `requiere_confirmacion_lanzamiento`, y `autorizacion_pendiente` es `null`. `--forzar` sobre un modelo que cumple R1 o R2 sale con código 2, `error: la ejecución <id> está en modo noche: <razón>`, sin registrar nada. Una `--ejecucion` inexistente se trata en modo normal (con `--registrar` ya falla, porque la ejecución debe existir). En modo normal la salida no cambia.
+
+La misma barrera, con ese error y código 2 sin escribir, se aplica en `registrar asignacion`, que cubre también a los trabajadores Claude nativos, y en `comando` y `lanzar` con `--asignacion`: el modo es el de la ejecución de la asignación, la barrera se evalúa sobre `--proveedor`/`--modelo` y R2 no cuenta la propia asignación. Si `lanzar` rechaza, cierra la asignación como `fallido`/`infraestructura` sin arrancar nada. Sin `--asignacion` no hay ejecución asociada y rige el modo normal.
 
 ### Arranque sin histórico
 

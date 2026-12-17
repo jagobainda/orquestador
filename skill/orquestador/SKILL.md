@@ -48,6 +48,29 @@ Condicionales, cada uno con su criterio. Anota en `estado.md` si aplicas cada un
 - Revisión visual: si hay interfaz (sección 6).
 - `security-audit` y end-to-end: los decide el prompt de `/prompt-orquestador` cuando lo hay; si no, los decides tú. **Ante la duda, se incluyen**: es mejor hacer trabajo de más que encontrarse luego un fallo o algo que no funciona. Solo se omiten cuando está claro que no aplican, con el motivo anotado.
 
+## Inicio programado y modo noche
+
+El encargo puede traer las líneas `Inicio: <HH:MM | fecha y hora ISO 8601>` y `Modo: noche|normal`. Con `Inicio` sin `Modo`, pregunta el modo antes de esperar. Con `Modo: noche` sin `Inicio`, empieza ya, tras las comprobaciones previas. Sin ninguna de las dos, sigue el flujo normal.
+
+Comprobaciones previas, con el usuario delante y sin gastar cuota de proveedores:
+
+- `orq` está en el `PATH` y `orq validar` termina bien.
+- La sesión no se detendrá por permisos del harness: su modo de permisos no pide confirmación para los comandos que usarás. Si no es así, díselo ahora.
+- Si tu modelo es de una familia con [confirmación por lanzamiento](#confirmación-por-lanzamiento-para-fable-astra-y-carbon), avísalo: la skill no puede cambiar el modelo de la sesión principal.
+- Confirma en una línea el modo y, con `Inicio`, la hora local de inicio con el campo `hasta_local` de `orq esperar --hasta <valor> --comprobar`. No calcules tú la hora.
+
+Con `Inicio`, ejecuta después `orq esperar --hasta <valor>`; en Claude Code, en segundo plano, para que el harness reactive la sesión al terminar (otros entornos: [referencias/cli.md](referencias/cli.md#inicio-programado-y-modo-noche)). Hasta entonces no explores, no planifiques ni leas el repositorio, para no gastar cuota antes de la hora. Al despertar, sigue el flujo completo desde la sección 1.
+
+En modo noche:
+
+- Registra la ejecución con `"modo": "noche"` (sección 1) y lanza justo después, en segundo plano, `orq despierto --ejecucion <id>`, que mantiene el equipo despierto hasta que `orq registrar fin-ejecucion` cierra la ejecución.
+- Desde la hora de inicio no hagas ninguna pregunta al usuario. Ante una duda, elige la opción más conservadora dentro del alcance y anótala en `estado.md` y en «Decisiones tomadas sin consultar» del resumen final.
+- `orq` impone la barrera: `seleccionar`, `registrar asignacion`, `comando` y `lanzar` excluyen o rechazan Fable, Astra, Carbon y los modelos sin autorizar ni probar, también con `--forzar` ([referencias/seleccion.md](referencias/seleccion.md#modo-noche)). Por eso nunca hay confirmación por lanzamiento ni autorización de primera prueba que pedir.
+- Pasa siempre `--asignacion` a `orq lanzar` y `orq comando`, y `asignacion` en la cabecera del plugin: sin asignación, `orq` aplica el modo normal. Para trabajadores Claude nativos, toma los parámetros de `orq comando --asignacion <id>` y nunca pases `model: fable` a la herramienta Agent.
+- Cuota agotada sin alternativa: con reset conocido, `orq esperar --hasta <reset>` y continúa; si el reset es desconocido o `orq esperar` lo rechaza, cierra con estado reanudable.
+- Una tarea bloqueada (por ejemplo, por `max_intentos_tarea`) se documenta y se sigue con el trabajo independiente.
+- Nunca bajes el esfuerzo ni hagas acciones externas o irreversibles que el encargo no pida.
+
 ## 1. Preparación mínima
 
 1. Crea un scratchpad de ejecución con identificador único, fuera de los entregables y respetando la ubicación temporal del entorno, y guarda en él, literal, el encargo recibido como `<scratch>/encargo.md`. Es el alcance original que recibirá el revisor final, y evita que el resumen que tú hagas del encargo sustituya al original. En el scratchpad van también `estado.md`, `capacidad.json`, briefs, informes, logs y evidencias. No introduzcas este material en un commit del producto.
@@ -61,8 +84,10 @@ Condicionales, cada uno con su criterio. Anota en `estado.md` si aplicas cada un
    orq capacidad --orquestador <proveedor>/<modelo> --capacidad <scratch>/capacidad.json
    orq comprobar --orquestador <proveedor> --catalogo --capacidad <scratch>/capacidad.json
    orq cuota --proveedor <id> --capacidad <scratch>/capacidad.json        (por cada proveedor habilitado)
-   orq registrar ejecucion --datos <json con id, orquestador_proveedor, orquestador_modelo, scratchpad>
+   orq registrar ejecucion --datos <json con id, orquestador_proveedor, orquestador_modelo, scratchpad y, opcional, modo>
    ```
+
+   `modo` es `normal` (por defecto) o `noche` ([Inicio programado y modo noche](#inicio-programado-y-modo-noche)).
 
    Sigue [referencias/cuotas.md](referencias/cuotas.md) para interpretar lecturas y las rutas manuales cuando no haya telemetría automática.
 6. Consigue el mapa de archivos, las convenciones, los comandos reales de verificación y las dependencias, leyendo tú o delegando según el criterio de Roles. Usa ese mapa para elegir la estrategia y dividir las pistas. No leas todo el repositorio para redactar el encargo.
@@ -92,7 +117,7 @@ Lee la `explicacion` devuelta: tarea, seleccionado, motivo y confianza. Cópiala
 
 ### Confirmación por lanzamiento para Fable, Astra y Carbon
 
-`familias_confirmacion_lanzamiento` de `politica.json` contiene las familias que requieren confirmación (por defecto `claude-fable`, `gpt-astra`, `gemini-carbon`). La exploración controlada excluye esas familias. Si el elegido pertenece a una, `orq seleccionar` indica `requiere_confirmacion_lanzamiento: true`.
+`familias_confirmacion_lanzamiento` de `politica.json` contiene las familias que requieren confirmación (por defecto `claude-fable`, `gpt-astra`, `gemini-carbon`). La exploración controlada excluye esas familias. Si el elegido pertenece a una, `orq seleccionar` indica `requiere_confirmacion_lanzamiento: true`. En modo noche esas familias no se lanzan y no se pregunta nada ([Inicio programado y modo noche](#inicio-programado-y-modo-noche)).
 
 **Antes de cada lanzamiento de un subagente de una de esas familias, pide confirmación explícita al usuario y espera su respuesta.** Aplica la regla por familia aunque cambie la versión o el alias, tanto con herramientas nativas como por CLI y en cualquier fase, incluidos reintentos en sesiones nuevas y escalados. Una autorización registrada, una aprobación anterior o la selección de `orq` no sustituyen esta confirmación.
 
@@ -106,7 +131,7 @@ Si el modelo tope de gama requiere también autorización de primera prueba, pue
 
 ### Autorización de primera vez y baneo permanente
 
-Cuando `orq seleccionar` devuelva `"requiere_autorizacion_usuario": true` (es decir, la versión de ese modelo aún no está registrada en el histórico de `orq`, ni autorizada ni usada antes):
+En modo noche no se autoriza ni se prueba ningún modelo nuevo, ni siquiera con `orq modelo pendientes`: `orq` los excluye ([Inicio programado y modo noche](#inicio-programado-y-modo-noche)). En modo normal, cuando `orq seleccionar` devuelva `"requiere_autorizacion_usuario": true` (es decir, la versión de ese modelo aún no está registrada en el histórico de `orq`, ni autorizada ni usada antes):
 
 1. **No lances el trabajador todavía.**
 2. **Pregunta explícitamente al usuario con la herramienta de preguntas del entorno** (`AskUserQuestion` en Claude Code, `ask_question` en Antigravity o su equivalente en el harness activo; solo en texto plano si el entorno no ofrece herramienta de preguntas).
@@ -218,10 +243,11 @@ Actualiza el histórico cuando conozcas los resultados relevantes, no cuando un 
 
 Confirma que no quedan escritores, previews temporales ni procesos propios abiertos, y elimina los worktrees que creaste (`git worktree remove`) cuando estén fusionados. Cada trabajador guarda sus cachés y salidas escribibles de build (`CARGO_TARGET_DIR`, `node_modules` temporales, salidas generadas) en `<scratch>/cache/<ID-tarea>/`, las declara en su informe y no las borra. El orquestador las borra al cerrar, después de confirmar que los procesos del trabajador terminaron, y anota en `estado.md` las que no pueda borrar.
 
-Conserva informes y evidencias útiles en el scratchpad, cierra la ejecución en el histórico (`orq registrar fin-ejecucion`) y actualiza el punto de reanudación. No hagas commit/push salvo petición del usuario.
+Conserva informes y evidencias útiles en el scratchpad, cierra la ejecución en el histórico (`orq registrar fin-ejecucion`, que también termina `orq despierto`) y actualiza el punto de reanudación. No hagas commit/push salvo petición del usuario.
 
 Entrega un resumen breve con:
 
+- En modo noche, las horas reales de inicio y fin y una sección «Decisiones tomadas sin consultar» ([Inicio programado y modo noche](#inicio-programado-y-modo-noche)).
 - Qué quedó terminado y qué falta.
 - Verificaciones realizadas, fallos y evidencias visuales cuando proceda.
 - Una sección «Árbol de subagentes», con el orquestador como raíz y una rama por cada sesión realmente lanzada. Para cada subagente indica el rol, proveedor/modelo exacto, esfuerzo, acción concreta que realizó y resultado. Distingue los intentos fallidos y los relevos; si no se llegó a ejecutar la acción, indícalo. No incluyas candidatos ni tareas solo planificadas. Si no hubo lanzamientos, indica «No se lanzaron subagentes».

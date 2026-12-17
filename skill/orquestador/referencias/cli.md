@@ -24,6 +24,7 @@ Los adaptadores del motor `orq` aíslan las diferencias por proveedor: disponibi
 - `orq` solo escribe en `salida` el último mensaje del trabajador cuando el archivo no existe al terminar (y lo marca en `salida_origen`): un informe que escribió el trabajador nunca se sobrescribe. Ningún adaptador pasa `salida` al CLI del proveedor.
 - Los trabajadores Claude por CLI emiten `stream-json` y los de Codex, eventos `--json`; `orq lanzar` guarda en `meta.json` el ID de sesión o de hilo.
 - `--add-dir` (repetible en `orq comando`/`lanzar`) añade directorios adicionales legibles por el trabajador, por ejemplo registros de dependencias locales (`~/.cargo/registry/src`, cachés de paquetes o especificaciones externas). Úsalo solo con directorios necesarios.
+- `orq comando --asignacion <id>` valida sin escribir nada la asignación y, si su ejecución está en modo noche, la barrera sobre el modelo que se va a lanzar; `orq lanzar --asignacion <id>` aplica la misma barrera ([seleccion.md](seleccion.md#modo-noche)). Sin `--asignacion` rige el modo normal.
 - Da en el brief una sola ruta absoluta por skill obligatoria (`always`, más `checklist` y `security-audit` cuando correspondan), la del proveedor del trabajador, sin alternativas. Antigravity y Kimi ya añaden `~/.claude/skills` y `~/.agents/skills`; en solo lectura (revisión o exploración), incluye en `add_dir` (mediante `--add-dir` o la cabecera del plugin) solo los directorios de skills que queden fuera de esas raíces.
 - Deadline por rol (`timeouts_s`) o `--timeout` (súbelo por encima de los 1800 s por defecto en exploraciones o revisiones densas); al vencer o al pedir `orq cancelar --meta <meta.json>`, el supervisor termina solo su propio árbol (un Job de Windows propio, grupo de procesos en POSIX).
 - Desde Git Bash, MSYS convierte argumentos que empiezan por `/` en rutas de Windows (`/usage` llegó como `C:/Program Files/Git/usage`). Esto también afecta a `orq.exe`: lanza `orq` y los CLI desde PowerShell, con argv directo o con `MSYS_NO_PATHCONV=1`.
@@ -49,6 +50,22 @@ Antes de cada tanda con más de un escritor o con relevos, la tabla de tareas se
 - Errores: archivos con comodines; exploración o revisión que no es de solo lectura o que posee archivos; dos escritores en vuelo sobre la misma ruta o una ruta que contiene a otra; relevo (`reasignada_desde`) antes de que termine el escritor anterior; más de un integrador en vuelo, o un integrador con pistas sin terminar; un revisor que reutiliza la sesión de un autor.
 - Aviso: un revisor con el mismo modelo que un autor.
 - No exige integrador ni revisor: decidir si hacen falta es del orquestador.
+
+## Inicio programado y modo noche
+
+`orq esperar --hasta <valor> [--comprobar]` espera hasta un instante sin leer configuración ni histórico y sin tomar el bloqueo de datos:
+
+- `HH:MM` o `H:MM`: la próxima vez que llega esa hora local, hoy si aún no ha pasado y si no mañana. `YYYY-MM-DDTHH:MM[:SS]` sin zona: hora local. RFC 3339 con `Z` o `±HH:MM`, con o sin segundos: instante exacto. Una hora local inexistente por el cambio de primavera pasa al primer minuto válido posterior; una ambigua de otoño es la primera de las dos.
+- Sale con código 2, sin esperar, ante un formato no válido, un instante que ya ha pasado o uno a más de 7 días.
+- Con `--comprobar` imprime el JSON y sale con 0 de inmediato. Sin él mantiene el equipo despierto (la pantalla puede apagarse), duerme en tramos de 30 s como máximo comparando con el reloj del sistema, de modo que una suspensión o un cambio de hora no lo retrasan más allá del primer tramo tras reanudar, y al llegar imprime el JSON y sale con 0. Si no puede impedir la suspensión, avisa en stderr y espera igualmente.
+- JSON, una línea: `{"hasta":"2026-12-18T02:00:00+00:00","hasta_local":"2026-12-18T03:00:00+01:00","esperado_s":29400}`. `hasta` va en UTC, `hasta_local` en hora local con su desplazamiento y `esperado_s` son los segundos hasta el objetivo calculados al empezar.
+
+`orq despierto --ejecucion <id> [--max-horas <N>]` mantiene el equipo despierto mientras la ejecución está `en_curso`. Lo comprueba cada 30 s y termina cuando deja de estarlo (`orq registrar fin-ejecucion`) o a las `N` horas (1–48, 12 por defecto) contadas con el reloj del sistema. Imprime `{"ejecucion":"<id>","motivo":"fin_ejecucion"|"max_horas","despierto_s":<segundos>}` y sale con 0 en ambos casos. Una ejecución inexistente sale con 2; una que ya no está `en_curso` termina enseguida con `fin_ejecucion` y `despierto_s: 0`; si no puede impedir la suspensión, sale con 1.
+
+Por entorno:
+
+- Claude Code: ejecuta `orq esperar` y `orq despierto` como comandos de shell en segundo plano (`run_in_background`). El harness reactiva la sesión cuando el comando termina, así que no hace falta polling ni `sleep`; la sesión debe seguir abierta.
+- Codex, Kimi y Antigravity no reactivan una sesión por un proceso en segundo plano. Resuelve la hora con `orq esperar --hasta <valor> --comprobar` y ejecuta en primer plano `orq esperar --hasta <hasta>`, con el `hasta` en UTC de ese JSON. Si la herramienta de shell lo corta por su límite de tiempo, repítelo con el mismo instante hasta que salga con 0; un código 2 «ya ha pasado» con ese mismo instante significa que la hora llegó entre dos llamadas. Cada repetición gasta un turno breve. Si el entorno no deja `orq despierto` vivo en segundo plano, anótalo como limitación en `estado.md`: el equipo puede suspenderse durante la ejecución según su configuración de energía.
 
 ## Orquestador distinto de Claude
 
