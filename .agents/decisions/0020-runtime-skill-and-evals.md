@@ -1,5 +1,7 @@
 # Runtime skill and evaluation fixtures
 
+Partly superseded by [ADR 0051](0051-retire-python-prototype.md): there is no `orq.py` left to replace in `evals/`.
+
 ## Context
 
 The runtime skill must contain only Markdown. The installed skill clones also hold `evals/`, which includes YAML cases, is not runtime content and must be preserved.

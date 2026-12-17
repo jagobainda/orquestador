@@ -23,11 +23,11 @@ Each ADR records one non-obvious decision. Add the next number and a row here wh
 | [0017](0017-windows-release-packaging.md) | Windows release packaging |  |
 | [0018](0018-safe-markdown.md) | Safe markdown | [0038](0038-providers-only-interface.md) in part |
 | [0019](0019-atomic-provider-toggle.md) | Atomic provider toggle | [0038](0038-providers-only-interface.md) in part |
-| [0020](0020-runtime-skill-and-evals.md) | Runtime skill and evaluation fixtures |  |
+| [0020](0020-runtime-skill-and-evals.md) | Runtime skill and evaluation fixtures | [0051](0051-retire-python-prototype.md) in part |
 | [0021](0021-hosted-worker-handoff.md) | Hosted worker handoff | [0038](0038-providers-only-interface.md) |
 | [0022](0022-desktop-smoke.md) | Desktop smoke |  |
 | [0023](0023-stdio-host-interactions.md) | Stdio host interactions | [0038](0038-providers-only-interface.md) |
-| [0024](0024-provider-io-capabilities.md) | Provider IO capabilities |  |
+| [0024](0024-provider-io-capabilities.md) | Provider IO capabilities | [0051](0051-retire-python-prototype.md) in part |
 | [0025](0025-transcript-attribution-and-dedup.md) | Transcript attribution and dedup | [0038](0038-providers-only-interface.md) |
 | [0026](0026-hosted-run-lifecycle.md) | Hosted run lifecycle | [0038](0038-providers-only-interface.md) |
 | [0027](0027-desktop-window-lifecycle.md) | Desktop window lifecycle | [0038](0038-providers-only-interface.md) in part |
@@ -40,7 +40,7 @@ Each ADR records one non-obvious decision. Add the next number and a row here wh
 | [0034](0034-selectable-orchestrator-model.md) | Selectable orchestrator model | [0038](0038-providers-only-interface.md) |
 | [0035](0035-hosted-run-pause.md) | Hosted run pause | [0038](0038-providers-only-interface.md) |
 | [0036](0036-native-subagent-task-id.md) | Native subagent task ID | [0038](0038-providers-only-interface.md) |
-| [0037](0037-medium-criticality-exploration.md) | Medium criticality exploration |  |
+| [0037](0037-medium-criticality-exploration.md) | Medium criticality exploration | [0051](0051-retire-python-prototype.md) in part |
 | [0038](0038-providers-only-interface.md) | Providers-only interface | [0051](0051-retire-python-prototype.md) in part |
 | [0039](0039-workers-as-native-subagents.md) | Workers as native subagents | [0047](0047-worker-token-usage.md) in part |
 | [0040](0040-launch-progress-from-owned-logs.md) | Launch progress from owned logs |  |

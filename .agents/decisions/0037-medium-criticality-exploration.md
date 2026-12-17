@@ -1,5 +1,7 @@
 # Medium criticality exploration
 
+Partly superseded by [ADR 0051](0051-retire-python-prototype.md): there is no Python reference or parity suite.
+
 ## Context
 
 Selection ranks by demonstrated quality and uses quota only to break ties between equivalent candidates. Exploration was limited to low criticality tasks, which orchestrators rarely declare. A model with a long history therefore stayed the only demonstrated candidate and won every medium and high task, while models with spare subscription quota never collected evidence. In practice Claude Opus took almost every task with its weekly quota at 31 % while Codex and Antigravity sat mostly unused.

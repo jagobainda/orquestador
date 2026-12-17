@@ -24,6 +24,7 @@ This ADR supersedes ADRs 0012 and 0013. The behavior ADR 0012 recorded as differ
 - 0028: the foreign `--db` guard and the legacy history resolution.
 - 0038: keeping the replacement primitive for `orq migrar`.
 - 0041: reading the legacy Python history and migrating it with `orq migrar`.
+- 0020, 0024 and 0037: their references to `orq.py`, the Python reference and the parity suite.
 
 ## Consequences
 

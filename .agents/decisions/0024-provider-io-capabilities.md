@@ -1,5 +1,7 @@
 # Provider IO capabilities
 
+Partly superseded by [ADR 0051](0051-retire-python-prototype.md): tri-state availability no longer follows a Python reference.
+
 ## Context
 
 Adapters need processes, interactive sessions, loopback HTTP, files and environment, and the contract suite must exercise them without real CLIs or quotas.
