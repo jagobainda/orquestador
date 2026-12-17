@@ -1,9 +1,9 @@
 use std::path::Path;
 
-use chrono::{SecondsFormat, Utc};
+use chrono::Utc;
 use orq_core::config::{Provider, find_provider, parse_document};
 use orq_core::provider::IntegrationKind;
-use orq_core::python::{python_text, python_truth};
+use orq_core::python::{python_iso_seconds, python_text, python_truth};
 use serde_json::{Map, Value, json};
 
 use super::CommandError;
@@ -296,5 +296,5 @@ fn number(value: &Value) -> f64 {
 }
 
 fn now() -> String {
-    Utc::now().to_rfc3339_opts(SecondsFormat::Secs, false)
+    python_iso_seconds(Utc::now())
 }

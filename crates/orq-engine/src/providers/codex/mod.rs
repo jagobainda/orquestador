@@ -11,7 +11,7 @@ use orq_core::config::Integration;
 use orq_core::provider::{
     IntegrationDescriptor, IntegrationKind, ProviderDescriptor, ProviderFeature,
 };
-use orq_core::python::python_truth;
+use orq_core::python::{python_iso_seconds, python_truth};
 use serde_json::{Map, Value, json};
 
 use self::app_server::AppServer;
@@ -290,10 +290,7 @@ impl ProviderAdapter for Adapter {
         integration: &Integration,
         io: &ProviderIo,
     ) -> Result<Option<QuotaSnapshot>, AdapterError> {
-        let observed_at = io
-            .environment
-            .now()
-            .to_rfc3339_opts(SecondsFormat::Secs, false);
+        let observed_at = python_iso_seconds(io.environment.now());
         match AppServer::run(executable(integration)?, io, |server| {
             server.call(RATE_LIMITS, None)
         }) {

@@ -5,11 +5,11 @@ mod provider_contract_claude;
 
 use std::time::Duration;
 
-use chrono::SecondsFormat;
 use orq_core::config::Integration;
 use orq_core::provider::{
     IntegrationDescriptor, IntegrationKind, ProviderDescriptor, ProviderFeature,
 };
+use orq_core::python::python_iso_seconds;
 use serde_json::{Map, Value, json};
 
 use super::{
@@ -247,10 +247,7 @@ impl ProviderAdapter for Adapter {
             stdin: None,
             timeout: QUOTA_TIMEOUT,
         };
-        let observed_at = io
-            .environment
-            .now()
-            .to_rfc3339_opts(SecondsFormat::Secs, false);
+        let observed_at = python_iso_seconds(io.environment.now());
         match io.commands.run(&request) {
             Ok(output) => Ok(Some(parse_usage(
                 &String::from_utf8_lossy(&output.stdout),

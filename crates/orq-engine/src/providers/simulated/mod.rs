@@ -1,8 +1,8 @@
 use std::path::Path;
 
-use chrono::SecondsFormat;
 use orq_core::config::Integration;
 use orq_core::provider::{IntegrationDescriptor, IntegrationKind, ProviderDescriptor};
+use orq_core::python::python_iso_seconds;
 
 use super::{
     AdapterError, Availability, LaunchRequest, LaunchSpec, ObservedEvent, ObservedRun,
@@ -137,10 +137,7 @@ impl ProviderAdapter for Adapter {
             None => Ok(Some(QuotaSnapshot {
                 provider: DESCRIPTOR.id.into(),
                 source: QUOTA_SOURCE.into(),
-                observed_at: io
-                    .environment
-                    .now()
-                    .to_rfc3339_opts(SecondsFormat::Secs, false),
+                observed_at: python_iso_seconds(io.environment.now()),
                 meters: Vec::new(),
                 warnings: vec!["simulado sin telemetría".into()],
                 extra_usage: None,

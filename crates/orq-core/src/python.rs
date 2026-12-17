@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::fmt::Write;
 
+use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
@@ -140,5 +141,22 @@ pub fn python_text_mode(text: &str) -> String {
         text.replace('\n', "\r\n")
     } else {
         text.to_owned()
+    }
+}
+
+pub fn python_iso_seconds(time: DateTime<Utc>) -> String {
+    time.to_rfc3339_opts(SecondsFormat::Secs, false)
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::DateTime;
+
+    use super::python_iso_seconds;
+
+    #[test]
+    fn formats_like_python_isoformat_with_seconds() {
+        let time = DateTime::from_timestamp(1_797_501_600, 987_654_321).unwrap();
+        assert_eq!(python_iso_seconds(time), "2026-12-17T10:00:00+00:00");
     }
 }

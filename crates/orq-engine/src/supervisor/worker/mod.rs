@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, Utc};
 use orq_core::config::Integration;
-use orq_core::python::python_text_mode;
+use orq_core::python::{python_iso_seconds, python_text_mode};
 use orq_core::rounding::round_half_even;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -23,7 +23,7 @@ pub use assignment::{Assignment, close_unstarted};
 pub use progress::{ProgressSink, one_line};
 
 use self::assignment::Tracked;
-use self::legacy::{iso, now, path_text, read_briefs, suffixed, write_meta};
+use self::legacy::{now, path_text, read_briefs, suffixed, write_meta};
 use self::outcome::{classify, exit_code, exit_state};
 use self::progress::Progress;
 use super::process::{CommandSpec, FileProcess, resolve_executable, spawn_files, validate_argv};
@@ -179,7 +179,7 @@ fn prepare(launch: WorkerLaunch<'_>) -> Result<Worker<'_>, LaunchError> {
     let meta: Map<String, Value> = Map::from_iter([
         ("argv".into(), json!(argv)),
         ("cwd".into(), path_text(&request.project).into()),
-        ("inicio".into(), iso(started_at).into()),
+        ("inicio".into(), python_iso_seconds(started_at).into()),
         ("estado".into(), "en_curso".into()),
         ("timeout_s".into(), timeout_s.into()),
         ("stdout".into(), path_text(&stdout).into()),
@@ -293,7 +293,8 @@ impl Worker<'_> {
         let finished = now();
         let exit_code = exit.status.and_then(exit_code);
         let state = exit_state(exit.reason, exit_code);
-        self.meta.insert("fin".into(), iso(finished).into());
+        self.meta
+            .insert("fin".into(), python_iso_seconds(finished).into());
         self.meta.insert(
             "duracion_s".into(),
             round_half_even(elapsed.as_secs_f64(), 1).into(),
@@ -362,7 +363,8 @@ impl Worker<'_> {
                 .as_deref()
                 .and_then(|error| quota_reset(error, finished))
         {
-            self.meta.insert("reset_cuota".into(), iso(reset).into());
+            self.meta
+                .insert("reset_cuota".into(), python_iso_seconds(reset).into());
         }
         let written = self.write_report(report.as_deref());
         self.assignment.close(&mut self.meta)?;

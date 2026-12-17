@@ -6,12 +6,11 @@ mod provider_contract_antigravity;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use chrono::SecondsFormat;
 use orq_core::config::{Integration, MODEL};
 use orq_core::provider::{
     IntegrationDescriptor, IntegrationKind, ProviderDescriptor, ProviderFeature,
 };
-use orq_core::python::{python_text, python_truth};
+use orq_core::python::{python_iso_seconds, python_text, python_truth};
 use orq_core::rounding::round_half_even;
 use regex::Regex;
 use serde_json::{Map, Value, json};
@@ -397,10 +396,7 @@ impl ProviderAdapter for Adapter {
             stdin: None,
             timeout: COMMAND_TIMEOUT,
         };
-        let observed_at = io
-            .environment
-            .now()
-            .to_rfc3339_opts(SecondsFormat::Secs, false);
+        let observed_at = python_iso_seconds(io.environment.now());
         match io.commands.run(&request) {
             Ok(output) => Ok(Some(parse_usage(
                 &String::from_utf8_lossy(&output.stdout),

@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use chrono::{SecondsFormat, Utc};
+use chrono::Utc;
+use orq_core::python::python_iso_seconds;
 use rusqlite::types::{Value as SqlValue, ValueRef};
 use rusqlite::{Connection, ErrorCode, OpenFlags, Params, TransactionBehavior, params};
 use rusqlite_migration::{M, Migrations};
@@ -421,7 +422,7 @@ fn migrate(conn: &mut Connection) -> Result<(), HistoryError> {
 }
 
 fn now() -> String {
-    Utc::now().to_rfc3339_opts(SecondsFormat::Secs, false)
+    python_iso_seconds(Utc::now())
 }
 
 fn json_value(value: ValueRef<'_>) -> Value {

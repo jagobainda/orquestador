@@ -4,12 +4,11 @@ mod web;
 #[cfg(test)]
 mod provider_contract_kimi;
 
-use chrono::SecondsFormat;
 use orq_core::config::Integration;
 use orq_core::provider::{
     IntegrationDescriptor, IntegrationKind, ProviderDescriptor, ProviderFeature,
 };
-use orq_core::python::{python_text, python_truth};
+use orq_core::python::{python_iso_seconds, python_text, python_truth};
 use orq_core::rounding::round_half_even;
 use serde_json::{Map, Value, json};
 
@@ -235,10 +234,7 @@ impl ProviderAdapter for Adapter {
         io: &ProviderIo,
     ) -> Result<Option<QuotaSnapshot>, AdapterError> {
         let executable = executable(integration)?;
-        let observed_at = io
-            .environment
-            .now()
-            .to_rfc3339_opts(SecondsFormat::Secs, false);
+        let observed_at = python_iso_seconds(io.environment.now());
         let result = match io.http.free_port() {
             Ok(port) => web::query(web::start(executable, port, io)?, port, io, USAGE_PATH),
             Err(error) => Err(error),

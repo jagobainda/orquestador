@@ -2,7 +2,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, SecondsFormat, SubsecRound, Utc};
+use chrono::{DateTime, SubsecRound, Utc};
 use orq_core::python::python_text_mode;
 use serde_json::{Map, Value};
 
@@ -12,10 +12,6 @@ use crate::store::config::write_atomic;
 
 pub(super) fn now() -> DateTime<Utc> {
     Utc::now().trunc_subsecs(0)
-}
-
-pub(super) fn iso(time: DateTime<Utc>) -> String {
-    time.to_rfc3339_opts(SecondsFormat::Secs, false)
 }
 
 pub(super) fn path_text(path: &Path) -> String {
