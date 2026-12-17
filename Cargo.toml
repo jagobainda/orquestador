@@ -9,6 +9,9 @@ rust-version = "1.95"
 license = "UNLICENSED"
 publish = false
 
+[workspace.lints.rust]
+unsafe_code = "deny"
+
 [workspace.dependencies]
 orq-core = { path = "crates/orq-core" }
 orq-engine = { path = "crates/orq-engine" }

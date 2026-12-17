@@ -93,6 +93,7 @@ fn open_window(app: &App, launch: Url) -> tauri::Result<()> {
     paint_title_bar(&window.build()?)
 }
 
+#[allow(unsafe_code)]
 fn paint_title_bar(window: &WebviewWindow) -> tauri::Result<()> {
     let hwnd = window.hwnd()?;
     let color = TITLE_BAR_COLOR;

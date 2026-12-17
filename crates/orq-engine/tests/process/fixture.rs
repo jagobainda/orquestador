@@ -137,6 +137,7 @@ fn fake_cli() {
     }
 }
 
+#[allow(unsafe_code)]
 fn stop_inheriting(handle: BorrowedHandle<'_>) -> io::Result<()> {
     if unsafe { SetHandleInformation(handle.as_raw_handle(), HANDLE_FLAG_INHERIT, 0) } == 0 {
         return Err(io::Error::last_os_error());

@@ -117,6 +117,7 @@ pub fn pid_is_alive(pid: u32) -> bool {
 }
 
 #[cfg(windows)]
+#[allow(unsafe_code)]
 fn open_for_wait(pid: NonZeroU32) -> io::Result<OwnedHandle> {
     use std::os::windows::io::HandleOrNull;
 
@@ -130,6 +131,7 @@ fn open_for_wait(pid: NonZeroU32) -> io::Result<OwnedHandle> {
 }
 
 #[cfg(windows)]
+#[allow(unsafe_code)]
 fn is_signaled(process: BorrowedHandle<'_>) -> io::Result<bool> {
     use std::os::windows::io::AsRawHandle;
 
