@@ -194,5 +194,9 @@ fn plan_defaults_absent_task_lists_and_requires_boolean_read_only() {
     assert_eq!(result.errors, ["E1: exploracion debe ser de solo lectura"]);
     let error = Plan::from_text(r#"{"tareas":[{"id":"R1","fase":"revision","solo_lectura":1}]}"#)
         .unwrap_err();
-    assert!(matches!(error, PlanError::InvalidDocument { .. }));
+    assert!(matches!(error, PlanError::InvalidFlag(_)));
+    assert_eq!(
+        error.to_string(),
+        "plan: solo_lectura: tipo no válido (número), se esperaba un booleano"
+    );
 }

@@ -3,7 +3,8 @@ mod support;
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
@@ -1691,4 +1692,110 @@ fn comprobar_y_comando_usan_el_ejecutable_nativo_tras_el_shim_npm() {
         format!("error: argumento con metacaracteres de cmd.exe no permitido: {extra:?}\n")
     );
     assert!(!meta.exists());
+}
+
+#[test]
+fn configuracion_parcial_nombra_el_archivo_que_falta() {
+    for (present, missing) in [
+        ("proveedores.json", "politica.json"),
+        ("politica.json", "proveedores.json"),
+    ] {
+        let orq = Orq::installed();
+        fs::remove_file(orq.root().join(missing)).unwrap();
+        let mut command = orq.bare();
+        command.arg("validar");
+        let result = output(command, None);
+        assert_eq!(result.status.code(), Some(1), "{present}");
+        assert_eq!(
+            text(&result.stderr),
+            format!(
+                "error: falta {missing} en {}; restáuralo o cópialo de otra instalación\n",
+                orq.root().display()
+            )
+        );
+        assert!(orq.root().join(present).exists());
+    }
+}
+
+#[test]
+fn registrar_tarea_con_secreto_en_la_descripcion_falla_sin_escribir() {
+    let orq = Orq::new();
+    orq.record(
+        "ejecucion",
+        json!({"id": "E1", "orquestador_proveedor": "sim", "orquestador_modelo": "a"}),
+    );
+    let secret = format!("sk-{}", "a1".repeat(10));
+    let task = json!({"ejecucion_id": "E1", "id": "T1", "rol": "implementacion",
+                      "categorias": ["implementacion"], "complejidad": 2, "criticidad": "media",
+                      "descripcion": format!("clave {secret}")});
+    let result = orq.run(&["registrar", "tarea", "--datos", &task.to_string()]);
+    assert_eq!(result.status.code(), Some(2));
+    assert_eq!(
+        text(&result.stderr),
+        "error: descripcion: parece contener un secreto; no se registra\n"
+    );
+    assert!(!text(&result.stdout).contains(&secret));
+    let tasks: i64 = rusqlite::Connection::open(orq.path("d").join("h.sqlite3"))
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM tareas", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(tasks, 0);
+}
+
+#[test]
+fn los_diagnosticos_de_stderr_redactan_secretos() {
+    let orq = Orq::installed();
+    let secret = "sk-ABCDEFGHIJKLMNOPQRST";
+    assert_eq!(
+        orq.fails(&["proveedor", "activar", secret], 2),
+        "error: proveedor desconocido: [redactado]\n"
+    );
+    let usage = orq.fails(&["registrar", secret], 2);
+    assert!(
+        usage.starts_with("error: valor no válido '[redactado]' para "),
+        "{usage}"
+    );
+    assert!(!usage.contains(secret));
+}
+
+#[test]
+fn el_falso_servidor_kimi_solo_sirve_sus_dos_endpoints() {
+    let orq = Orq::installed();
+    orq.respond("kimi_api_v1_otro.json", "{}");
+    orq.respond("kimi_api_v1_models.json", "{}");
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let kimi = orq
+        .path("bin")
+        .join(format!("kimi{}", env::consts::EXE_SUFFIX));
+    let status = |path: &str| {
+        let mut server = support::ChildGuard::new(
+            Command::new(&kimi)
+                .args(["web", "--port", &port.to_string()])
+                .env(RESPONSES_ENV, orq.path("respuestas"))
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let mut ready = String::new();
+        BufReader::new(server.as_mut().stdout.as_mut().unwrap())
+            .read_line(&mut ready)
+            .unwrap();
+        assert_eq!(ready.trim_end(), "Token: prueba");
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(
+            stream,
+            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer prueba\r\n\r\n"
+        )
+        .unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        server.into_inner().wait().unwrap();
+        response.lines().next().unwrap_or_default().to_owned()
+    };
+    assert_eq!(status("/api/v1/models"), "HTTP/1.1 200 OK");
+    assert_eq!(status("/api/v1/otro"), "HTTP/1.1 404 Not Found");
 }

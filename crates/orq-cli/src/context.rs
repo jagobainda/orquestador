@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::fs;
 use std::io::{self, Read};
+use std::path::Path;
 
 use orq_core::config::ConfigError;
 use orq_engine::commands::context::CommandContext;
@@ -16,15 +17,15 @@ use crate::error::CliError;
 pub fn load_context(cli: &Cli) -> Result<CommandContext, CliError> {
     let root = DataRoot::resolve(&PathEnv::current())?;
     let pending_recovery = has_pending_recovery(&root).unwrap_or(true);
-    let missing_default = !pending_recovery
-        && [
+    if !pending_recovery
+        && let Some((_, missing)) = [
             (cli.config.is_none(), root.providers()),
             (cli.policy.is_none(), root.policy()),
         ]
         .into_iter()
-        .any(|(default, path)| default && !path.exists());
-    if missing_default {
-        return Err(missing_default_error(&root));
+        .find(|(default, path)| *default && !path.exists())
+    {
+        return Err(missing_default_error(&root, &missing));
     }
     let overrides = Overrides {
         config: cli.config.as_deref(),
@@ -49,17 +50,24 @@ pub fn load_context(cli: &Cli) -> Result<CommandContext, CliError> {
                 && ((cli.config.is_none() && path == root.providers())
                     || (cli.policy.is_none() && path == root.policy())) =>
         {
-            missing_default_error(&root)
+            missing_default_error(&root, &path)
         }
         error => error.into(),
     })
 }
 
-fn missing_default_error(root: &DataRoot) -> CliError {
-    CliError::runtime(format!(
-        "error: no hay configuración en {}; abre Orquestador Desktop para instalar la configuración inicial o copia ahí proveedores.json y politica.json",
-        root.path().display()
-    ))
+fn missing_default_error(root: &DataRoot, missing: &Path) -> CliError {
+    let folder = root.path().display();
+    CliError::runtime(if root.providers().exists() || root.policy().exists() {
+        format!(
+            "error: falta {} en {folder}; restáuralo o cópialo de otra instalación",
+            missing.file_name().unwrap_or_default().display()
+        )
+    } else {
+        format!(
+            "error: no hay configuración en {folder}; abre Orquestador Desktop para instalar la configuración inicial o copia ahí proveedores.json y politica.json"
+        )
+    })
 }
 
 pub fn read_stdin(flag: &str) -> Result<String, CliError> {

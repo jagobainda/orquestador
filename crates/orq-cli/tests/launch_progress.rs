@@ -936,3 +936,37 @@ fn a_relative_repo_is_rejected_before_writing_the_combined_brief() {
     assert!(!orq.path("m.brief.md").exists());
     assert!(!meta.exists());
 }
+
+#[test]
+fn structured_provider_error_redacts_secrets_before_compaction_and_cut() {
+    let orq = Orq::new();
+    let agy = &PROVIDERS[1];
+    let secret = "sk-ABCDEFGHIJKLMNOP";
+    let error = json!({"relleno": "0".repeat(105), "short_error": AGY_429, "clave": secret});
+    orq.fake(
+        agy,
+        "jsonl",
+        &format!(
+            "{}\n",
+            json!({"event": "result", "result": {"conversation_id": "conv-err", "status": "ERROR", "error": error}})
+        ),
+    );
+    let assignment = orq.assignment(agy, "antigravity-cli");
+
+    let output = orq.launch(agy, &["--brief=-", "--asignacion", &assignment], "Pista");
+
+    assert_eq!(output.status.code(), Some(1));
+    let meta = meta(&output);
+    assert_eq!(meta["estado"], "fallido");
+    assert_eq!(meta["causa_fallo"], "cuota");
+    assert_eq!(seconds_between(&meta["reset_cuota"], &meta["fin"]), 3663);
+    let mut redacted = error.clone();
+    redacted["clave"] = "[redactado]".into();
+    assert_eq!(meta["metadatos"]["error"], redacted);
+    assert_eq!(meta["detalle_error"], redacted.to_string());
+    let saved = fs::read_to_string(orq.path("antigravity.meta.json")).unwrap();
+    for text in [text(&output.stdout), text(&output.stderr), &saved] {
+        assert!(!text.contains(secret), "{text}");
+    }
+    assert_eq!(orq.closed(&assignment).1.as_deref(), Some("cuota"));
+}

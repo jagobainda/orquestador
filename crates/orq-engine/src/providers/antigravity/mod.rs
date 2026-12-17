@@ -174,10 +174,10 @@ fn meter(name: &Value, limit_id: &str, bucket: &Value) -> Option<Map<String, Val
     let fraction = bucket["remaining_fraction"].as_f64()?;
     let remaining = round_to(fraction.clamp(0.0, 1.0) * 100.0, 1);
     let window = &bucket["window"];
-    let id = match (non_empty_str(&bucket["id"]), non_empty_str(window)) {
-        (Some(id), _) => id.to_owned(),
-        (None, Some(window)) => format!("{limit_id}:{window}"),
-        (None, None) => format!("{limit_id}:ventana"),
+    let id = match non_empty_str(&bucket["id"]) {
+        Some(id) => id.to_owned(),
+        None if window.is_null() || window == "" => format!("{limit_id}:ventana"),
+        None => format!("{limit_id}:{}", value_text(window)),
     };
     let meter = json!({
         "id": id,

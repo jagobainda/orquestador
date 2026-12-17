@@ -677,14 +677,28 @@ pub fn validate_policy(policy: &Value) -> Vec<String> {
             "seleccion.peso_fuente: debe definir usuario, objetiva, revision y orquestador".into(),
         );
     }
-    if policy
+    let causes = policy
         .get("escalado")
-        .and_then(|escalation| escalation["causas"].as_object())
-        .is_none_or(Object::is_empty)
-    {
+        .and_then(|escalation| escalation["causas"].as_object());
+    if causes.is_none_or(Object::is_empty) {
         errors.push("escalado.causas: objeto causa -> {penaliza, accion}".into());
     }
-    if let Some(criticalities) = field(policy, "exploracion").get("criticidades")
+    for (cause, rule) in causes.into_iter().flatten() {
+        if let Some(penalizes) = rule.get("penaliza") {
+            boolean(
+                penalizes,
+                &format!("escalado.causas.{cause}.penaliza"),
+                &mut errors,
+            );
+        }
+    }
+    let exploration = field(policy, "exploracion");
+    for name in ["habilitada", "requiere_verificable", "requiere_reversible"] {
+        if let Some(flag) = exploration.get(name) {
+            boolean(flag, &format!("exploracion.{name}"), &mut errors);
+        }
+    }
+    if let Some(criticalities) = exploration.get("criticidades")
         && !subset(criticalities, &["baja", "media"])
     {
         errors.push(

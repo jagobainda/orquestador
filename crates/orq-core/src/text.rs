@@ -34,6 +34,21 @@ pub fn json_type_name(value: &Value) -> &'static str {
     }
 }
 
+pub fn invalid_type(field: &str, value: &Value, expected: &str) -> String {
+    format!(
+        "{field}: tipo no válido ({}), se esperaba {expected}",
+        json_type_name(value)
+    )
+}
+
+pub fn boolean_flag(value: &Value, field: &str) -> Result<bool, String> {
+    match value {
+        Value::Null => Ok(false),
+        Value::Bool(flag) => Ok(*flag),
+        other => Err(invalid_type(field, other, "un booleano")),
+    }
+}
+
 pub fn non_empty_str(value: &Value) -> Option<&str> {
     value.as_str().filter(|text| !text.is_empty())
 }
@@ -102,6 +117,20 @@ mod tests {
             [
                 "null", "cadena", "booleano", "número", "número", "lista", "objeto"
             ]
+        );
+    }
+
+    #[test]
+    fn boolean_flag_reads_null_as_false_and_names_the_field_without_the_value() {
+        assert_eq!(boolean_flag(&json!(null), "x"), Ok(false));
+        assert_eq!(boolean_flag(&json!(true), "x"), Ok(true));
+        assert_eq!(
+            boolean_flag(&json!("sk-ABCDEFGHIJKLMNOP"), "requiere_red"),
+            Err("requiere_red: tipo no válido (cadena), se esperaba un booleano".into())
+        );
+        assert_eq!(
+            boolean_flag(&json!(1), "exploracion"),
+            Err("exploracion: tipo no válido (número), se esperaba un booleano".into())
         );
     }
 

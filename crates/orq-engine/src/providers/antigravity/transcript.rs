@@ -6,7 +6,7 @@ use orq_core::event::{
     EventBody, INPUT_SUMMARY_LIMIT, Message, ResultOutcome, ResultScope, Speaker, Status,
     StatusState, TEXT_LIMIT, ToolResult, ToolUse, TurnResult,
 };
-use orq_core::secrets::{bounded_text, redact_secrets};
+use orq_core::secrets::bounded_text;
 use orq_core::text::{has_content, non_empty_str};
 use regex::Regex;
 use serde_json::{Map, Value, json};
@@ -123,7 +123,7 @@ pub(super) fn session_metadata(
                 })
             });
         if let Some(error) = error {
-            fields.insert("error".into(), redact_secrets(&error).into_owned().into());
+            fields.insert("error".into(), error.into());
         }
     }
     Ok((!fields.is_empty()).then_some(SessionMetadata(fields)))

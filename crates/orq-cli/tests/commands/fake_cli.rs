@@ -105,10 +105,12 @@ fn web(args: &[String]) {
     let authorized = request
         .lines()
         .any(|line| line.eq_ignore_ascii_case("authorization: Bearer prueba"));
-    let (status, body) = match authorized
-        .then(|| response(&format!("kimi{}.json", path.replace('/', "_"))))
-        .flatten()
-    {
+    let file = match path {
+        "/api/v1/oauth/usage" => Some("kimi_api_v1_oauth_usage.json"),
+        "/api/v1/models" => Some("kimi_api_v1_models.json"),
+        _ => None,
+    };
+    let (status, body) = match file.filter(|_| authorized).and_then(response) {
         Some(body) => ("200 OK", body),
         None => ("404 Not Found", String::new()),
     };

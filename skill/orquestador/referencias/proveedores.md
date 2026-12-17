@@ -6,7 +6,7 @@
 
 `proveedores.json`, `politica.json` e `historico.sqlite3` existen en una sola copia, en la carpeta de datos de Orquestador Desktop (`%LOCALAPPDATA%\OrquestadorDesktop` en Windows, o `ORQ_DATA_DIR`), compartida por cualquier orquestador. Edítalos ahí; la skill no tiene copia propia. `--config`, `--politica` y `--db` solo sustituyen un archivo para un comando concreto.
 
-Si `orq` responde que no hay configuración, la carpeta de datos está vacía. Con confirmación del usuario, abre Orquestador Desktop, que instala la configuración inicial al arrancar, o copia ahí `proveedores.json` y `politica.json`.
+Si `orq` responde que no hay configuración, la carpeta de datos está vacía. Con confirmación del usuario, abre Orquestador Desktop, que instala la configuración inicial al arrancar, o copia ahí `proveedores.json` y `politica.json`. Si responde que falta solo uno de los dos, la aplicación no lo repone: con confirmación del usuario, restáuralo o cópialo de otra instalación.
 
 Para llevar la configuración y el histórico a otro equipo, copia `proveedores.json`, `politica.json` e `historico.sqlite3` de la carpeta de datos cuando no haya ninguna ejecución de `orq` en curso.
 

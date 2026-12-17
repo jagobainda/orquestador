@@ -534,7 +534,7 @@ fn quota_parser_keeps_warnings_slugs_and_clamps() {
         usage(&groups.to_string())["medidores"],
         json!([
             {"id": "antigravity:monthly", "limit_id": "antigravity", "nombre": "¡¡¡", "duracion_min": null, "consumido_pct": 0.0, "restante_pct": 100.0, "reset": null, "bloqueado": false},
-            {"id": "antigravity:ventana", "limit_id": "antigravity", "nombre": "¡¡¡", "duracion_min": null, "consumido_pct": 100.0, "restante_pct": 0.0, "reset": null, "bloqueado": true},
+            {"id": "antigravity:7", "limit_id": "antigravity", "nombre": "¡¡¡", "duracion_min": null, "consumido_pct": 100.0, "restante_pct": 0.0, "reset": null, "bloqueado": true},
             {"id": "antigravity:ventana", "limit_id": "antigravity", "nombre": null, "duracion_min": null, "consumido_pct": 100.0, "restante_pct": 0.0, "reset": "2026-12-03T00:00:00Z", "bloqueado": true},
             {"id": "m", "limit_id": "mixto-grupo-2", "nombre": "  Mixto__Grupo 2 ", "duracion_min": null, "consumido_pct": 66.7, "restante_pct": 33.3, "reset": null, "bloqueado": false}
         ])

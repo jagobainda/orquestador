@@ -498,11 +498,9 @@ fn stats_reports_operational_only_models() {
                "fallos_operativos": 1})
     );
     assert_eq!(operational[1]["categoria"], "testing");
-    assert!(
-        rows.iter()
-            .filter(|row| row["modelo"] == "a")
-            .all(|row| row["fallos_operativos"] == 1)
-    );
+    let scored: Vec<&Value> = rows.iter().filter(|row| row["modelo"] == "a").collect();
+    assert!(!scored.is_empty());
+    assert!(scored.iter().all(|row| row["fallos_operativos"] == 1));
     let filtered = orq.json(&["stats", "--categoria", "devops", "--json"]);
     assert_eq!(filtered.as_array().unwrap().len(), 1);
 }
@@ -1197,4 +1195,161 @@ fn read_queries_leave_no_sqlite_sidecars() {
             assert!(!Path::new(&sidecar).exists(), "{args:?}{suffix}");
         }
     }
+}
+
+#[test]
+fn invalid_observed_flag_cannot_poison_history() {
+    let orq = Orq::seeded();
+    let mut recorded = task("T1", "implementacion", "implementacion", "media");
+    recorded["ejecucion_id"] = "E1".into();
+    let ids = orq.apply(json!([
+        ["tarea", recorded],
+        ["asignacion", {"ejecucion_id": "E1", "tarea_id": "T1", "proveedor": "sim", "modelo": "a",
+                        "version_modelo": "1", "adaptador": "simulado"}]
+    ]));
+    let close = |observed: Value| {
+        let data = json!({"asignacion_id": ids[0], "estado": "terminado",
+                          "metricas": {"cuota": [{"presupuesto": "sim-plan", "delta_pct": 2, "observado": observed}]}});
+        orq.run(&["registrar", "cierre", "--datos", &data.to_string()])
+    };
+    let stored = || -> (String, Option<String>) {
+        rusqlite::Connection::open(orq.db())
+            .unwrap()
+            .query_row(
+                "SELECT estado, metricas FROM asignaciones WHERE id=?",
+                [ids[0]],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap()
+    };
+    for (invalid, type_name) in [
+        (json!(1), "número"),
+        (json!("false"), "cadena"),
+        (json!({}), "objeto"),
+    ] {
+        let output = close(invalid);
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(
+            text(&output.stderr),
+            format!(
+                "error: cierre.metricas.cuota[].observado: tipo no válido ({type_name}), se esperaba un booleano\n"
+            )
+        );
+        assert_eq!(stored(), ("lanzado".into(), None));
+    }
+    let selection = task("T2", "implementacion", "implementacion", "media");
+    for observed in [json!(true), json!(false), json!(null)] {
+        let output = close(observed);
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+        assert_eq!(stored().0, "terminado");
+        assert!(
+            !orq.json(&["stats", "--json"])
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(orq.select(selection.clone(), &[])["elegido"].is_object());
+    }
+}
+
+#[test]
+fn invalid_boolean_diagnostics_do_not_echo_secret_values() {
+    let orq = Orq::new();
+    let secret = "sk-ABCDEFGHIJKLMNOPQRST";
+    let capacity = orq.capacity();
+    for flag in [
+        "verificable",
+        "reversible",
+        "requiere_build",
+        "requiere_red",
+        "requiere_escritura_comandos",
+        "sin_sandbox_autorizado",
+    ] {
+        let mut task = task("T1", "implementacion", "implementacion", "media");
+        task[flag] = secret.into();
+        let task = task.to_string();
+        let output = orq.run(&["seleccionar", "--tarea", &task, "--capacidad", &capacity]);
+        assert_eq!(output.status.code(), Some(1), "{flag}");
+        assert_eq!(
+            text(&output.stderr),
+            format!(
+                "error: tarea no válida: {flag}: tipo no válido (cadena), se esperaba un booleano\n"
+            )
+        );
+        assert!(!text(&output.stdout).contains(secret));
+    }
+
+    let mut blocked: Value = serde_json::from_str(&read_fixture("capacidad.json")).unwrap();
+    blocked["presupuestos"]["sim-plan"]["bloqueado"] = secret.into();
+    let blocked_path = orq.dir.path().join("capacidad-bloqueada.json");
+    fs::write(&blocked_path, blocked.to_string()).unwrap();
+    let blocked_path = blocked_path.display().to_string();
+    let valid = task("T1", "implementacion", "implementacion", "media").to_string();
+    let output = orq.run(&[
+        "seleccionar",
+        "--tarea",
+        &valid,
+        "--capacidad",
+        &blocked_path,
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.starts_with(&format!(
+            "error: capacidad no válida en {blocked_path}: bloqueado: tipo no válido (cadena), se esperaba un booleano"
+        )),
+        "{stderr}"
+    );
+    assert!(!stderr.contains(secret));
+
+    let plan = json!({"tareas": [{"id": "P1", "solo_lectura": secret}]}).to_string();
+    let output = orq.run(&["validar-plan", &plan]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        text(&output.stderr),
+        "error: plan: solo_lectura: tipo no válido (cadena), se esperaba un booleano\n"
+    );
+    assert!(!text(&output.stdout).contains(secret));
+    assert!(!orq.db().exists());
+}
+
+#[test]
+fn unescaped_stored_categories_reach_stats_and_count_operational_failures() {
+    let orq = Orq::new();
+    let mut task = task("T", "implementacion", "implementacion", "media");
+    task["ejecucion_id"] = "E1".into();
+    let assignment = json!({"ejecucion_id": "E1", "tarea_id": "T", "proveedor": "sim", "modelo": "a",
+                            "adaptador": "otro"});
+    let ids = orq.apply(json!([
+        ["ejecucion", {"id": "E1", "orquestador_proveedor": "sim", "orquestador_modelo": "a"}],
+        ["tarea", task],
+        ["asignacion", assignment],
+        ["cierre", {"asignacion_id": 1, "estado": "fallido", "causa_fallo": "infraestructura"}],
+        ["asignacion", assignment],
+        ["cierre", {"asignacion_id": 2, "estado": "terminado"}],
+        ["evaluacion", {"asignacion_id": 2, "fuente": "usuario", "confianza": 1, "resultado": "exito",
+                        "fecha": "2099-01-01T00:00:00+00:00"}]
+    ]));
+    assert_eq!(ids, [1, 2]);
+    let set_state = |sql: &str| {
+        rusqlite::Connection::open(orq.db())
+            .unwrap()
+            .execute_batch(sql)
+            .unwrap();
+    };
+    set_state(
+        "UPDATE tareas SET categorias='[\"diseño\"]'; UPDATE asignaciones SET estado='lanzado' WHERE id=1;",
+    );
+    let scored = orq.json(&["stats", "--json"]);
+    let [row] = scored.as_array().unwrap().as_slice() else {
+        panic!("{scored}");
+    };
+    assert_eq!(
+        (&row["modelo"], &row["categoria"], &row["fallos_operativos"]),
+        (&json!("a"), &json!("diseño"), &json!(0))
+    );
+    set_state("UPDATE asignaciones SET estado='fallido' WHERE id=1;");
+    let mut expected = row.clone();
+    expected["fallos_operativos"] = 1.into();
+    assert_eq!(orq.json(&["stats", "--json"]), json!([expected]));
 }

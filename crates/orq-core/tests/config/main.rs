@@ -416,7 +416,6 @@ fn configuration_preserves_optional_notes_nulls_and_unvalidated_policy_values() 
     provider["modelos"][0]["esfuerzo_predeterminado"] = Value::Null;
     policy["seleccion"]["semivida_dias"] = Value::Null;
     policy["seleccion"]["min_muestras"]["baja"] = json!("unchecked");
-    policy["exploracion"]["habilitada"] = Value::Null;
     policy["escalado"]["max_reintentos_mismo_modelo"] = Value::Null;
     policy["escalado"]["_escalation"] = json!({"whatever": null});
     let (loaded, typed_policy) =
@@ -611,6 +610,44 @@ fn reserve_release_policy_requires_a_nonnegative_number_when_present() {
             validate_policy(&policy),
             ["reserva_libre_antes_reset_min: debe ser un número mayor o igual que 0"]
         );
+    }
+}
+
+#[test]
+fn policy_rejects_non_boolean_escalation_and_exploration_flags() {
+    let (providers, policy) = raw();
+    for path in [
+        &["escalado", "causas", "capacidad", "penaliza"][..],
+        &["exploracion", "habilitada"],
+        &["exploracion", "requiere_verificable"],
+        &["exploracion", "requiere_reversible"],
+    ] {
+        let (name, parents) = path.split_last().unwrap();
+        for (invalid, type_name) in [
+            (json!(null), "null"),
+            (json!("false"), "cadena"),
+            (json!(1), "número"),
+        ] {
+            let mut changed = policy.clone();
+            let parent = parents
+                .iter()
+                .fold(&mut changed, |value, key| &mut value[*key]);
+            parent[*name] = invalid;
+            let expected = vec![format!("{}: tipo no válido ({type_name})", path.join("."))];
+            assert_eq!(validate_policy(&changed), expected);
+            assert_eq!(
+                load_values(providers.clone(), changed, &registry())
+                    .unwrap_err()
+                    .errors,
+                expected
+            );
+        }
+        let mut absent = policy.clone();
+        let parent = parents
+            .iter()
+            .fold(&mut absent, |value, key| &mut value[*key]);
+        parent.as_object_mut().unwrap().shift_remove(*name);
+        assert!(validate_policy(&absent).is_empty(), "{path:?}");
     }
 }
 

@@ -1356,3 +1356,125 @@ fn an_unconfigured_adapter_is_recorded_as_given() {
         "otro"
     );
 }
+
+fn assignment_count(fixture: &Fixture) -> i64 {
+    fixture
+        .raw()
+        .query_row("SELECT COUNT(*) FROM asignaciones", [], |row| row.get(0))
+        .unwrap()
+}
+
+#[test]
+fn numeric_assignment_version_cannot_skip_version_ban() {
+    let mut fixture = Fixture::new();
+    execution(&mut fixture, "E", "claude", "opus");
+    fixture
+        .task(json!({
+            "ejecucion_id": "E", "id": "T", "rol": "implementacion",
+            "categorias": ["testing"], "complejidad": 2, "criticidad": "baja"
+        }))
+        .unwrap();
+    fixture
+        .history
+        .ban_model("sim", "a", "1", Some("versión 1 no"))
+        .unwrap();
+    let assignment = |version: Value| {
+        data(json!({
+            "ejecucion_id": "E", "tarea_id": "T", "proveedor": "sim", "modelo": "a",
+            "version_modelo": version, "adaptador": "simulado"
+        }))
+    };
+    for invalid in [
+        json!(1),
+        json!(1.0),
+        json!(true),
+        json!(["1"]),
+        json!({"v": "1"}),
+    ] {
+        let message = rejected(
+            fixture
+                .history
+                .record_assignment(&assignment(invalid.clone())),
+        );
+        assert!(
+            message.starts_with("asignacion.version_modelo: tipo no válido ("),
+            "{invalid}: {message}"
+        );
+        assert!(message.ends_with("), se esperaba una cadena"), "{message}");
+    }
+    assert_eq!(
+        rejected(fixture.history.record_assignment(&assignment(json!("1")))),
+        "sim/a está baneado por el usuario: versión 1 no"
+    );
+    assert_eq!(assignment_count(&fixture), 0);
+    let allowed = fixture
+        .history
+        .record_assignment(&assignment(json!("2")))
+        .unwrap();
+    assert_eq!(
+        column(
+            &fixture,
+            "SELECT version_modelo FROM asignaciones WHERE id=?",
+            allowed
+        ),
+        "2"
+    );
+}
+
+#[test]
+fn assignment_exploration_must_be_a_boolean() {
+    let mut fixture = Fixture::new();
+    execution(&mut fixture, "E", "claude", "opus");
+    fixture
+        .task(json!({
+            "ejecucion_id": "E", "id": "T", "rol": "implementacion",
+            "categorias": ["testing"], "complejidad": 2, "criticidad": "baja"
+        }))
+        .unwrap();
+    let assignment = |exploration: Option<Value>| {
+        let mut row = data(json!({
+            "ejecucion_id": "E", "tarea_id": "T", "proveedor": "sim", "modelo": "a",
+            "adaptador": "simulado"
+        }));
+        if let Some(exploration) = exploration {
+            row.insert("exploracion".into(), exploration);
+        }
+        row
+    };
+    for (invalid, type_name) in [
+        (json!(1), "número"),
+        (json!("true"), "cadena"),
+        (json!([true]), "lista"),
+    ] {
+        assert_eq!(
+            rejected(
+                fixture
+                    .history
+                    .record_assignment(&assignment(Some(invalid)))
+            ),
+            format!(
+                "asignacion.exploracion: tipo no válido ({type_name}), se esperaba un booleano"
+            )
+        );
+    }
+    assert_eq!(assignment_count(&fixture), 0);
+    for (exploration, stored) in [
+        (Some(json!(true)), 1),
+        (Some(json!(false)), 0),
+        (Some(json!(null)), 0),
+        (None, 0),
+    ] {
+        let id = fixture
+            .history
+            .record_assignment(&assignment(exploration))
+            .unwrap();
+        assert_eq!(
+            column(
+                &fixture,
+                "SELECT exploracion FROM asignaciones WHERE id=?",
+                id
+            ),
+            stored
+        );
+    }
+}

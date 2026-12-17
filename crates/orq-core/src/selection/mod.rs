@@ -24,8 +24,8 @@ pub use evidence::{
 pub use quota::{assess_quota, orchestrator_budgets};
 pub use types::*;
 
-pub(crate) use types::null_or_default;
 use types::optional_date;
+pub(crate) use types::{flag, null_or_default};
 
 pub struct SelectionInput<'a> {
     pub config: &'a Config,

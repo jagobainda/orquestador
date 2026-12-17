@@ -6,7 +6,9 @@ use super::CommandError;
 pub fn validate(plan: &Value) -> Result<PlanValidation, CommandError> {
     let plan = Plan::from_text(&plan.to_string()).map_err(|error| match error {
         PlanError::MissingTaskId => CommandError::Rejected(error.to_string()),
-        PlanError::InvalidDocument { .. } => CommandError::Invalid(error.to_string()),
+        PlanError::InvalidFlag(_) | PlanError::InvalidDocument { .. } => {
+            CommandError::Invalid(error.to_string())
+        }
     })?;
     Ok(validate_plan(&plan))
 }

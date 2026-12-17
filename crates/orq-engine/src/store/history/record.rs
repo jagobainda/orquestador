@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use orq_core::config::{CRITICALITIES, Config, same_model, validate_task_taxonomy};
 use orq_core::secrets::contains_secret;
-use orq_core::text::{non_empty_str, quoted_list, value_text};
+use orq_core::text::{boolean_flag, invalid_type, non_empty_str, quoted_list, value_text};
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{OptionalExtension, params, params_from_iter};
 use serde::Serialize;
@@ -135,12 +135,26 @@ impl History {
             Some("es el ID numérico de la selección"),
         )?;
         let pid = positive_integer(field(data, "pid"), "asignacion.pid", None)?;
+        let version = match field(data, "version_modelo") {
+            Value::Null => None,
+            Value::String(version) => Some(version.as_str()),
+            other => {
+                return Err(rejected(invalid_type(
+                    "asignacion.version_modelo",
+                    other,
+                    "una cadena",
+                )));
+            }
+        };
+        let exploration =
+            boolean_flag(field(data, "exploracion"), "asignacion.exploracion").map_err(rejected)?;
         let (provider, model) = (value_text(&data["proveedor"]), value_text(&data["modelo"]));
-        let version = non_empty_str(field(data, "version_modelo")).unwrap_or_default();
         let execution = &data["ejecucion_id"];
         let task = &data["tarea_id"];
         let tx = self.conn.transaction()?;
-        if let Some(reason) = stored_ban_reason(&tx, &provider, &model, version)? {
+        if let Some(reason) =
+            stored_ban_reason(&tx, &provider, &model, version.unwrap_or_default())?
+        {
             return Err(rejected(format!(
                 "{provider}/{model} está baneado por el usuario: {reason}"
             )));
@@ -200,11 +214,11 @@ impl History {
                 selection_id,
                 sql(&data["proveedor"])?,
                 sql(&data["modelo"])?,
-                sql(field(data, "version_modelo"))?,
+                version,
                 sql(field(data, "familia"))?,
                 sql(field(data, "esfuerzo"))?,
                 sql(&data["adaptador"])?,
-                i64::from(field(data, "exploracion").as_bool() == Some(true)),
+                i64::from(exploration),
                 escalated_from,
                 or_now(field(data, "inicio"))?,
                 pid,
@@ -778,14 +792,11 @@ fn metrics_text(metrics: &Value) -> Result<Option<String>, HistoryError> {
         .into_iter()
         .flatten();
     for quota in quotas {
-        if !quota
+        let observed = quota
             .as_object()
-            .is_some_and(|quota| quota.contains_key("observado"))
-        {
-            return Err(rejected(
-                "cierre.metricas.cuota[]: indica 'observado': true|false",
-            ));
-        }
+            .and_then(|quota| quota.get("observado"))
+            .ok_or_else(|| rejected("cierre.metricas.cuota[]: indica 'observado': true|false"))?;
+        boolean_flag(observed, "cierre.metricas.cuota[].observado").map_err(rejected)?;
     }
     Ok(Some(metrics.to_string()).filter(|_| !object.is_empty()))
 }

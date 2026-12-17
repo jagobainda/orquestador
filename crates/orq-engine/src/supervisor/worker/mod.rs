@@ -15,6 +15,7 @@ use std::time::{Duration, Instant, SystemTime};
 use chrono::{DateTime, Utc};
 use orq_core::config::Integration;
 use orq_core::rounding::round_to;
+use orq_core::secrets::redact_secrets;
 use orq_core::time::utc_seconds;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -326,7 +327,13 @@ impl Worker<'_> {
                     error.to_string().into(),
                 )])))
             })
-            .filter(|metadata| !metadata.0.is_empty());
+            .filter(|metadata| !metadata.0.is_empty())
+            .map(|mut metadata| {
+                if let Some(error) = metadata.0.get_mut("error") {
+                    redact_value(error);
+                }
+                metadata
+            });
         if let Some(metadata) = &metadata {
             self.meta
                 .insert("metadatos".into(), metadata.0.clone().into());
@@ -421,5 +428,14 @@ fn rejected(path: &Path) -> impl Fn(io::Error) -> LaunchError + '_ {
             LaunchError::Rejected(error.to_string())
         }
         _ => access(path)(error),
+    }
+}
+
+fn redact_value(value: &mut Value) {
+    match value {
+        Value::String(text) => *text = redact_secrets(text).into_owned(),
+        Value::Array(items) => items.iter_mut().for_each(redact_value),
+        Value::Object(fields) => fields.values_mut().for_each(redact_value),
+        _ => {}
     }
 }

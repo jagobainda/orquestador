@@ -1,8 +1,10 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, NaiveDateTime, Utc};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::{Number, Value};
+
+use crate::text::boolean_flag;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Task {
@@ -20,28 +22,32 @@ pub struct Task {
     pub description: Option<String>,
     #[serde(rename = "duracion", default)]
     pub duration: Option<String>,
-    #[serde(rename = "verificable", default, deserialize_with = "null_or_default")]
+    #[serde(rename = "verificable", default, deserialize_with = "verifiable_flag")]
     pub verifiable: bool,
-    #[serde(rename = "reversible", default, deserialize_with = "null_or_default")]
+    #[serde(rename = "reversible", default, deserialize_with = "reversible_flag")]
     pub reversible: bool,
     #[serde(
         rename = "requiere_build",
         default,
-        deserialize_with = "null_or_default"
+        deserialize_with = "requires_build_flag"
     )]
     pub requires_build: bool,
-    #[serde(rename = "requiere_red", default, deserialize_with = "null_or_default")]
+    #[serde(
+        rename = "requiere_red",
+        default,
+        deserialize_with = "requires_network_flag"
+    )]
     pub requires_network: bool,
     #[serde(
         rename = "requiere_escritura_comandos",
         default,
-        deserialize_with = "null_or_default"
+        deserialize_with = "requires_command_write_flag"
     )]
     pub requires_command_write: bool,
     #[serde(
         rename = "sin_sandbox_autorizado",
         default,
-        deserialize_with = "null_or_default"
+        deserialize_with = "unsandboxed_authorized_flag"
     )]
     pub unsandboxed_authorized: bool,
 }
@@ -74,7 +80,7 @@ pub struct Orchestrator {
 pub struct BudgetObservation {
     #[serde(rename = "restante_pct", default)]
     pub remaining_pct: Option<Number>,
-    #[serde(rename = "bloqueado", default, deserialize_with = "null_or_default")]
+    #[serde(rename = "bloqueado", default, deserialize_with = "blocked_flag")]
     pub blocked: bool,
     #[serde(rename = "hora", default, deserialize_with = "optional_date")]
     pub observed_at: Option<DateTime<Utc>>,
@@ -88,6 +94,45 @@ where
     T: Deserialize<'de> + Default,
 {
     Option::deserialize(deserializer).map(Option::unwrap_or_default)
+}
+
+pub(crate) fn flag<'de, D: Deserializer<'de>>(
+    deserializer: D,
+    field: &str,
+) -> Result<bool, D::Error> {
+    boolean_flag(&Value::deserialize(deserializer)?, field).map_err(de::Error::custom)
+}
+
+fn verifiable_flag<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    flag(deserializer, "verificable")
+}
+
+fn reversible_flag<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    flag(deserializer, "reversible")
+}
+
+fn requires_build_flag<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    flag(deserializer, "requiere_build")
+}
+
+fn requires_network_flag<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    flag(deserializer, "requiere_red")
+}
+
+fn requires_command_write_flag<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<bool, D::Error> {
+    flag(deserializer, "requiere_escritura_comandos")
+}
+
+fn unsandboxed_authorized_flag<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<bool, D::Error> {
+    flag(deserializer, "sin_sandbox_autorizado")
+}
+
+fn blocked_flag<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    flag(deserializer, "bloqueado")
 }
 
 pub(super) fn optional_date<'de, D: Deserializer<'de>>(

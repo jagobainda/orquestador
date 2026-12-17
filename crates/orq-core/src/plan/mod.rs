@@ -1,9 +1,11 @@
 use std::collections::{HashMap, HashSet};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::selection::null_or_default;
+use crate::selection::{flag, null_or_default};
 use crate::text::quoted_list;
+
+const READ_ONLY: &str = "solo_lectura";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Plan {
@@ -20,7 +22,7 @@ pub struct Task {
     pub state: Option<String>,
     #[serde(rename = "archivos", default)]
     pub files: Vec<String>,
-    #[serde(rename = "solo_lectura", default, deserialize_with = "null_or_default")]
+    #[serde(rename = "solo_lectura", default, deserialize_with = "read_only_flag")]
     pub read_only: bool,
     #[serde(rename = "reasignada_desde", default)]
     pub reassigned_from: Option<String>,
@@ -28,6 +30,10 @@ pub struct Task {
     pub session: Option<String>,
     #[serde(rename = "modelo", default)]
     pub model: Option<String>,
+}
+
+fn read_only_flag<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    flag(deserializer, READ_ONLY)
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,6 +48,8 @@ pub struct PlanValidation {
 pub enum PlanError {
     #[error("plan: falta 'id' en una tarea")]
     MissingTaskId,
+    #[error("plan: {0}")]
+    InvalidFlag(String),
     #[error("plan: JSON o estructura no válida en línea {line}, columna {column}")]
     InvalidDocument { line: usize, column: usize },
 }
@@ -49,8 +57,13 @@ pub enum PlanError {
 impl Plan {
     pub fn from_text(text: &str) -> Result<Self, PlanError> {
         serde_json::from_str(text).map_err(|error| {
-            if error.is_data() && error.to_string().starts_with("missing field `id`") {
+            let message = error.to_string();
+            let location = format!(" at line {} column {}", error.line(), error.column());
+            let detail = message.strip_suffix(&location).unwrap_or(&message);
+            if error.is_data() && detail.starts_with("missing field `id`") {
                 PlanError::MissingTaskId
+            } else if error.is_data() && detail.starts_with(READ_ONLY) {
+                PlanError::InvalidFlag(detail.to_owned())
             } else {
                 PlanError::InvalidDocument {
                     line: error.line(),
