@@ -1,20 +1,8 @@
 use std::io::{self, Write};
 
-use orq_core::python::python_string_repr;
 use serde::Serialize;
 use serde_json::Value;
 use serde_json::ser::{Formatter, Serializer};
-
-pub(super) fn list<'a>(items: impl IntoIterator<Item = &'a str>) -> String {
-    format!("[{}]", join(items.into_iter().map(python_string_repr)))
-}
-
-pub(super) fn tuple(items: &[&str]) -> String {
-    format!(
-        "({})",
-        join(items.iter().map(|item| python_string_repr(item)))
-    )
-}
 
 pub(super) fn dumps(value: &Value, ascii: bool) -> String {
     let mut bytes = Vec::new();
@@ -25,10 +13,6 @@ pub(super) fn dumps(value: &Value, ascii: bool) -> String {
         ))
         .expect("JSON value serializes");
     String::from_utf8(bytes).expect("serialized JSON is UTF-8")
-}
-
-fn join(items: impl Iterator<Item = String>) -> String {
-    items.collect::<Vec<_>>().join(", ")
 }
 
 struct PythonFormatter {

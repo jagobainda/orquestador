@@ -1,14 +1,14 @@
 use std::collections::BTreeMap;
 
 use orq_core::config::{CRITICALITIES, Config, same_model, validate_task_taxonomy};
-use orq_core::python::{python_text, python_truth};
+use orq_core::python::{python_string_list, python_text, python_truth, python_tuple};
 use orq_core::secrets::contains_secret;
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{OptionalExtension, params, params_from_iter};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::python::{dumps, list, tuple};
+use super::python::dumps;
 use super::query::stored_ban_reason;
 use super::{
     ASSIGNMENT_STATES, History, HistoryError, RESULTS, Row, SOURCES, field, now, rejected,
@@ -321,7 +321,7 @@ impl History {
         {
             return Err(rejected(format!(
                 "evaluacion.fuente: una de {}",
-                tuple(&SOURCES)
+                python_tuple(SOURCES)
             )));
         }
         if !field(data, "resultado")
@@ -330,7 +330,7 @@ impl History {
         {
             return Err(rejected(format!(
                 "evaluacion.resultado: uno de {}",
-                tuple(&RESULTS)
+                python_tuple(RESULTS)
             )));
         }
         let confidence = fraction(data, "confianza")?;
@@ -504,7 +504,7 @@ fn insert_task(
     {
         return Err(rejected(format!(
             "tarea.criticidad: una de {}",
-            tuple(criticalities)
+            python_tuple(criticalities.iter().copied())
         )));
     }
     let complexity = field(data, "complejidad")
@@ -659,7 +659,7 @@ fn closing_update(data: &Row, causes: &[&str]) -> Result<ClosingUpdate, HistoryE
     {
         return Err(rejected(format!(
             "cierre.estado: uno de {}",
-            tuple(closed_states)
+            python_tuple(closed_states.iter().copied())
         )));
     }
     let cause = field(data, "causa_fallo");
@@ -668,7 +668,7 @@ fn closing_update(data: &Row, causes: &[&str]) -> Result<ClosingUpdate, HistoryE
         sorted.sort_unstable();
         return Err(rejected(format!(
             "cierre.causa_fallo: una de {}",
-            list(sorted)
+            python_string_list(sorted)
         )));
     }
     for key in ["aviso", "reset_cuota"] {
