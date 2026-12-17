@@ -4,11 +4,16 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use orq_core::config::{CRITICALITIES, Policy};
+use orq_core::selection::ExecutionMode;
+use orq_engine::commands::CommandError;
+use orq_engine::commands::awake::{AwakeEnd, AwakeRequest, stay_awake};
 use orq_engine::store::history::{
     History, HistoryError, ModelKey, SCHEMA_V1, SCHEMA_V2, SCHEMA_VERSION,
 };
+use orq_engine::store::paths::{DataRoot, PathEnv};
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
 use tempfile::TempDir;
@@ -175,7 +180,7 @@ fn test_version_de_esquema() {
         .unwrap();
     assert_eq!(
         rejected(History::open(&fixture.path).map(drop)),
-        "histórico con esquema 4, más nuevo que este código (3)"
+        "histórico con esquema 5, más nuevo que este código (4)"
     );
 }
 
@@ -1477,4 +1482,176 @@ fn assignment_exploration_must_be_a_boolean() {
             stored
         );
     }
+}
+
+#[test]
+fn execution_mode_is_validated_and_kept_once_registered() {
+    let mut fixture = Fixture::new();
+    let record = |history: &mut History, mode: Value| {
+        history.record_execution(&data(json!({
+            "id": "N1", "orquestador_proveedor": "claude", "orquestador_modelo": "x", "modo": mode
+        })))
+    };
+    for invalid in [json!("dia"), json!(1), json!(["noche"]), json!("")] {
+        assert_eq!(
+            rejected(record(&mut fixture.history, invalid)),
+            "ejecucion.modo: uno de 'normal', 'noche'"
+        );
+    }
+    assert_eq!(fixture.history.execution_mode("N1").unwrap(), None);
+    record(&mut fixture.history, json!("noche")).unwrap();
+    assert_eq!(
+        fixture.history.execution_mode("N1").unwrap(),
+        Some(ExecutionMode::Night)
+    );
+    assert_eq!(
+        rejected(record(&mut fixture.history, json!("normal"))),
+        "la ejecución N1 ya existe con modo noche"
+    );
+    record(&mut fixture.history, json!("noche")).unwrap();
+    record(&mut fixture.history, Value::Null).unwrap();
+    assert_eq!(
+        fixture.history.execution_mode("N1").unwrap(),
+        Some(ExecutionMode::Night)
+    );
+    execution(&mut fixture, "N2", "claude", "x");
+    assert_eq!(
+        fixture.history.execution_mode("N2").unwrap(),
+        Some(ExecutionMode::Normal)
+    );
+}
+
+#[test]
+fn a_tampered_execution_mode_is_never_interpreted() {
+    let mut fixture = Fixture::new();
+    execution(&mut fixture, "N1", "claude", "x");
+    let raw = fixture.raw();
+    raw.pragma_update(None, "ignore_check_constraints", "ON")
+        .unwrap();
+    raw.execute("UPDATE ejecuciones SET modo='dia' WHERE id='N1'", [])
+        .unwrap();
+    drop(raw);
+    let expected = "la ejecución N1 tiene un modo no válido en el histórico: dia";
+    assert_eq!(rejected(fixture.history.execution_mode("N1")), expected);
+    assert_eq!(
+        rejected(fixture.history.record_execution(&data(json!({
+            "id": "N1", "orquestador_proveedor": "claude", "orquestador_modelo": "x", "modo": "noche"
+        })))),
+        expected
+    );
+}
+
+#[test]
+fn model_states_can_leave_out_one_assignment() {
+    let mut fixture = Fixture::new();
+    let ids = fixture.seed("E1", 1);
+    let key = ModelKey {
+        provider: "codex".into(),
+        model: "gpt-6.1-sol".into(),
+        version: "6.1".into(),
+    };
+    assert!(
+        fixture
+            .history
+            .model_states()
+            .unwrap()
+            .authorized
+            .contains(&key)
+    );
+    assert!(
+        !fixture
+            .history
+            .model_states_without(Some(ids[0]))
+            .unwrap()
+            .authorized
+            .contains(&key)
+    );
+}
+
+fn awake_request<'a>(
+    root: &'a DataRoot,
+    path: &'a Path,
+    execution: &'a str,
+    max: Duration,
+) -> AwakeRequest<'a> {
+    AwakeRequest {
+        root,
+        history: path,
+        execution,
+        max,
+        poll: Duration::from_millis(20),
+    }
+}
+
+fn outside_root(fixture: &Fixture) -> DataRoot {
+    DataRoot::resolve(&PathEnv {
+        data_dir: Some(fixture.dir.path().join("datos").into()),
+        local_data: None,
+    })
+    .unwrap()
+}
+
+#[test]
+fn awake_rejects_an_unknown_execution_and_ends_at_once_when_not_running() {
+    let mut fixture = Fixture::new();
+    let root = outside_root(&fixture);
+    let missing = stay_awake(&awake_request(&root, &fixture.path, "X", Duration::MAX));
+    assert!(
+        matches!(&missing, Err(CommandError::Rejected(message)) if message == "no existe la ejecución X"),
+        "{missing:?}"
+    );
+    execution(&mut fixture, "E1", "claude", "x");
+    fixture
+        .history
+        .finish_execution(&data(json!({"id": "E1"})))
+        .unwrap();
+    let outcome = stay_awake(&awake_request(&root, &fixture.path, "E1", Duration::MAX)).unwrap();
+    assert_eq!(
+        serde_json::to_string(&outcome).unwrap(),
+        r#"{"ejecucion":"E1","motivo":"fin_ejecucion","despierto_s":0}"#
+    );
+}
+
+#[test]
+fn awake_ends_when_the_execution_finishes() {
+    let mut fixture = Fixture::new();
+    let root = outside_root(&fixture);
+    execution(&mut fixture, "E1", "claude", "x");
+    let started = Instant::now();
+    let outcome = thread::scope(|scope| {
+        let path = &fixture.path;
+        scope.spawn(move || {
+            thread::sleep(Duration::from_millis(300));
+            History::open(path)
+                .unwrap()
+                .finish_execution(&data(json!({"id": "E1"})))
+                .unwrap();
+        });
+        stay_awake(&awake_request(&root, path, "E1", Duration::from_secs(60))).unwrap()
+    });
+    assert_eq!(outcome.end, AwakeEnd::ExecutionEnd);
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert!(!fixture.dir.path().join("datos").exists());
+}
+
+#[test]
+fn awake_ends_at_the_maximum_while_the_execution_runs() {
+    let mut fixture = Fixture::new();
+    let root = outside_root(&fixture);
+    execution(&mut fixture, "E1", "claude", "x");
+    let started = Instant::now();
+    let outcome = stay_awake(&awake_request(
+        &root,
+        &fixture.path,
+        "E1",
+        Duration::from_millis(200),
+    ))
+    .unwrap();
+    assert_eq!(outcome.end, AwakeEnd::MaxHours);
+    assert!(started.elapsed() >= Duration::from_millis(200));
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert_eq!(
+        fixture.history.execution_state("E1").unwrap().as_deref(),
+        Some("en_curso")
+    );
 }

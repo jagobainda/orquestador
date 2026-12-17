@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use chrono::Utc;
 use orq_core::time::utc_seconds;
 use rusqlite::types::{Value as SqlValue, ValueRef};
-use rusqlite::{Connection, ErrorCode, OpenFlags, Params, TransactionBehavior, params};
+use rusqlite::{Connection, ErrorCode, MAIN_DB, OpenFlags, Params, TransactionBehavior, params};
 use rusqlite_migration::{M, Migrations};
 use serde_json::{Map, Value};
 
@@ -22,7 +22,7 @@ pub(crate) use record::normalized_tokens;
 
 pub type Row = Map<String, Value>;
 
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 pub(super) const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
 pub const SOURCES: [&str; 4] = ["usuario", "objetiva", "revision", "orquestador"];
 pub const RESULTS: [&str; 3] = ["exito", "parcial", "fallo"];
@@ -128,7 +128,16 @@ pub const SCHEMA_V3: &str = "
 ALTER TABLE asignaciones ADD COLUMN pid INTEGER;
 ";
 
-static STEPS: [M<'static>; 3] = [M::up(SCHEMA_V1), M::up(SCHEMA_V2), M::up(SCHEMA_V3)];
+pub const SCHEMA_V4: &str = "
+ALTER TABLE ejecuciones ADD COLUMN modo TEXT NOT NULL DEFAULT 'normal' CHECK (modo IN ('normal', 'noche'));
+";
+
+static STEPS: [M<'static>; 4] = [
+    M::up(SCHEMA_V1),
+    M::up(SCHEMA_V2),
+    M::up(SCHEMA_V3),
+    M::up(SCHEMA_V4),
+];
 static MIGRATIONS: Migrations<'static> = Migrations::from_slice(&STEPS);
 
 #[derive(Debug, thiserror::Error)]
@@ -218,6 +227,9 @@ impl History {
         match readable(conn)? {
             (0, _) => Ok(None),
             (SCHEMA_VERSION, conn) => Ok(Some(Self { conn })),
+            (version, conn) if version == SCHEMA_VERSION - 1 && conn.is_readonly(MAIN_DB)? => {
+                Ok(Some(Self { conn }))
+            }
             (_, conn) => {
                 drop(conn);
                 Self::open(path).map(Some)

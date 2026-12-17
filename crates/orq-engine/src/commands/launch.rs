@@ -4,11 +4,12 @@ use orq_core::config::{
     Integration, Policy, Provider, find_model, find_provider, prohibition, resolve_effort,
 };
 use orq_core::projection::WorkerRole;
-use orq_core::selection::resolve_integration;
+use orq_core::selection::{NightCandidate, resolve_integration};
 use serde_json::{Map, Value, json};
 
 use super::CommandError;
 use super::context::CommandContext;
+use super::night::reject_night_launch;
 use crate::providers::{
     Brief, LaunchRequest, LaunchSpec, ProcessSpec, ProviderAdapter, ProviderIo, StdinKind,
 };
@@ -29,13 +30,13 @@ pub struct LaunchOptions<'a> {
     pub extra_dirs: &'a [PathBuf],
     pub read_only: bool,
     pub unsandboxed_authorized: bool,
+    pub assignment: Option<i64>,
     pub briefs: &'a [Brief],
 }
 
 pub struct WorkerOptions<'a> {
     pub meta: &'a Path,
     pub timeout: Option<i64>,
-    pub assignment: Option<i64>,
     pub progress: Option<ProgressSink<'a>>,
 }
 
@@ -79,12 +80,12 @@ pub fn launch(
     worker: WorkerOptions<'_>,
 ) -> Result<LaunchOutcome, CommandError> {
     let (prepared, timeout_s) = ready(context, options, worker.timeout).inspect_err(|_| {
-        if let Some(id) = worker.assignment {
+        if let Some(id) = options.assignment {
             close_unstarted(context, id);
         }
     })?;
     let causes = context.escalation_causes();
-    let assignment = worker.assignment.map(|id| Assignment {
+    let assignment = options.assignment.map(|id| Assignment {
         id,
         history: &context.files.history,
         causes: &causes,
@@ -142,7 +143,8 @@ fn prepare<'a>(
     let model = find_model(&context.config, provider_id, options.model)?;
     reject_prohibited(&context.policy, provider_id, &model.id)?;
     let reference = format!("{provider_id}/{}", model.id);
-    if let Some(history) = context.read_history()?
+    let history = context.read_history()?;
+    if let Some(history) = &history
         && let Some(reason) = history.ban_reason(
             provider_id,
             &model.id,
@@ -179,6 +181,15 @@ fn prepare<'a>(
     check_paths(options)?;
     let role = WorkerRole::from_role(options.role)
         .ok_or_else(|| CommandError::Rejected(format!("rol no válido: {}", options.role)))?;
+    if let Some(assignment) = options.assignment {
+        let candidate = NightCandidate {
+            provider: provider_id,
+            model: &model.id,
+            family: &model.family,
+            version: &model.version,
+        };
+        reject_night_launch(context, history.as_ref(), assignment, &candidate)?;
+    }
     let owned = |path: Option<&Path>| path.map(Path::to_path_buf);
     Ok(Prepared {
         provider,

@@ -1,13 +1,16 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use orq_core::selection::{ExecutionMode, ModelState};
+use orq_core::text::value_text;
 use rusqlite::types::{Value as SqlValue, ValueRef};
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{History, HistoryError, Row, sql};
+use super::{History, HistoryError, Row, json_value, rejected, sql, user_version};
 
 const UNSPECIFIED_BAN_REASON: &str = "decisión del usuario";
+const MODE_SCHEMA: i64 = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ModelKey {
@@ -20,6 +23,20 @@ pub struct ModelKey {
 pub struct ModelStates {
     pub authorized: BTreeSet<ModelKey>,
     pub banned: BTreeMap<ModelKey, String>,
+}
+
+impl From<ModelStates> for ModelState {
+    fn from(states: ModelStates) -> Self {
+        let key = |key: ModelKey| (key.provider, key.model, key.version);
+        Self {
+            authorized: states.authorized.into_iter().map(key).collect(),
+            banned: states
+                .banned
+                .into_iter()
+                .map(|(model, reason)| (key(model), reason))
+                .collect(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -41,6 +58,35 @@ pub struct RegisteredModel {
 }
 
 impl History {
+    pub fn execution_state(&self, execution_id: &str) -> Result<Option<String>, HistoryError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT estado FROM ejecuciones WHERE id=?",
+                [execution_id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn execution_mode(
+        &self,
+        execution_id: &str,
+    ) -> Result<Option<ExecutionMode>, HistoryError> {
+        stored_mode(&self.conn, &execution_id.into())
+    }
+
+    pub fn assignment_execution(&self, assignment_id: i64) -> Result<Option<String>, HistoryError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT ejecucion_id FROM asignaciones WHERE id=?",
+                [assignment_id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     pub fn assignment_identity(
         &self,
         assignment_id: i64,
@@ -167,11 +213,19 @@ impl History {
     }
 
     pub fn model_states(&self) -> Result<ModelStates, HistoryError> {
+        self.model_states_without(None)
+    }
+
+    pub fn model_states_without(
+        &self,
+        assignment_id: Option<i64>,
+    ) -> Result<ModelStates, HistoryError> {
         let mut states = ModelStates::default();
         let mut used = self.conn.prepare(
-            "SELECT DISTINCT proveedor, modelo, COALESCE(version_modelo, '') FROM asignaciones",
+            "SELECT DISTINCT proveedor, modelo, COALESCE(version_modelo, '') FROM asignaciones \
+             WHERE ?1 IS NULL OR id != ?1",
         )?;
-        for key in used.query_map([], |row| model_key(row, 0))? {
+        for key in used.query_map([assignment_id], |row| model_key(row, 0))? {
             states.authorized.insert(key?);
         }
         let mut decisions = self.conn.prepare(
@@ -273,6 +327,35 @@ pub(super) fn stored_ban_reason(
         )
         .optional()?;
     Ok(reason.map(stated_reason))
+}
+
+pub(super) fn stored_mode(
+    conn: &Connection,
+    execution_id: &Value,
+) -> Result<Option<ExecutionMode>, HistoryError> {
+    let column = if user_version(conn)? < MODE_SCHEMA {
+        "'normal'"
+    } else {
+        "modo"
+    };
+    let stored = conn
+        .query_row(
+            &format!("SELECT {column} FROM ejecuciones WHERE id=?"),
+            [sql(execution_id)?],
+            |row| Ok(json_value(row.get_ref(0)?)),
+        )
+        .optional()?;
+    stored
+        .map(|mode| {
+            mode.as_str().and_then(ExecutionMode::parse).ok_or_else(|| {
+                rejected(format!(
+                    "la ejecución {} tiene un modo no válido en el histórico: {}",
+                    value_text(execution_id),
+                    value_text(&mode)
+                ))
+            })
+        })
+        .transpose()
 }
 
 fn model_key(row: &rusqlite::Row<'_>, start: usize) -> rusqlite::Result<ModelKey> {

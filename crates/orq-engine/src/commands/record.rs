@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 
 use super::CommandError;
 use super::context::CommandContext;
+use super::night::reject_night_assignment;
 use crate::store::history::Row;
 
 pub fn record(context: &CommandContext, kind: &str, mut data: Row) -> Result<Value, CommandError> {
@@ -20,6 +21,7 @@ pub fn record(context: &CommandContext, kind: &str, mut data: Row) -> Result<Val
         }
         "asignacion" => {
             complete_model(context, &mut data);
+            reject_night_assignment(context, &history, &data)?;
             json!({"asignacion_id": history.record_assignment(&data)?})
         }
         "cierre" => {

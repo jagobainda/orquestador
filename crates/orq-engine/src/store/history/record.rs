@@ -2,13 +2,14 @@ use std::collections::BTreeMap;
 
 use orq_core::config::{CRITICALITIES, Config, same_model, validate_task_taxonomy};
 use orq_core::secrets::contains_secret;
+use orq_core::selection::ExecutionMode;
 use orq_core::text::{boolean_flag, invalid_type, non_empty_str, quoted_list, value_text};
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{OptionalExtension, params, params_from_iter};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::query::stored_ban_reason;
+use super::query::{stored_ban_reason, stored_mode};
 use super::{
     ASSIGNMENT_STATES, History, HistoryError, RESULTS, Row, SOURCES, field, now, rejected,
     required, sql,
@@ -45,10 +46,32 @@ impl History {
             }
         }
         let scratchpad = checked_text(field(data, "scratchpad"), "scratchpad", EVIDENCE_LIMIT)?;
+        let mode = match field(data, "modo") {
+            Value::Null => None,
+            mode => Some(
+                mode.as_str()
+                    .and_then(ExecutionMode::parse)
+                    .ok_or_else(|| {
+                        rejected(format!(
+                            "ejecucion.modo: uno de {}",
+                            quoted_list(ExecutionMode::NAMES)
+                        ))
+                    })?,
+            ),
+        };
         let tx = self.conn.transaction()?;
+        if let Some(stored) = stored_mode(&tx, &data["id"])?
+            && mode.is_some_and(|mode| mode != stored)
+        {
+            return Err(rejected(format!(
+                "la ejecución {} ya existe con modo {}",
+                value_text(&data["id"]),
+                stored.as_str()
+            )));
+        }
         tx.execute(
             "INSERT OR IGNORE INTO ejecuciones (id, fecha, orquestador_proveedor, orquestador_modelo, \
-             orquestador_version, scratchpad) VALUES (?,?,?,?,?,?)",
+             orquestador_version, scratchpad, modo) VALUES (?,?,?,?,?,?,?)",
             params![
                 sql(&data["id"])?,
                 or_now(field(data, "fecha"))?,
@@ -56,6 +79,7 @@ impl History {
                 sql(&data["orquestador_modelo"])?,
                 sql(field(data, "orquestador_version"))?,
                 scratchpad,
+                mode.unwrap_or_default().as_str(),
             ],
         )?;
         tx.commit()?;

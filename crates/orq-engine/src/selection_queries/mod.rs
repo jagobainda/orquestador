@@ -9,16 +9,16 @@ use orq_core::config::{
 };
 use orq_core::secrets::contains_secret;
 use orq_core::selection::{
-    Attempt, Capacity, FailedModel, ForcedChoice, HistoricalAssignment, ModelState, PendingModel,
-    PendingModelsInput, SelectionError, SelectionInput, SelectionOptions, SelectionResult,
-    StatisticsRow, Task, pending_models, select_with_override, statistics,
+    Attempt, Capacity, ExecutionMode, FailedModel, ForcedChoice, HistoricalAssignment, ModelState,
+    PendingModel, PendingModelsInput, SelectionError, SelectionInput, SelectionOptions,
+    SelectionResult, StatisticsRow, Task, pending_models, select_with_override, statistics,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::commands::context::CommandContext;
-use crate::store::history::{History, HistoryError, ModelDecision, ModelKey, RegisteredModel, Row};
+use crate::store::history::{History, HistoryError, ModelDecision, RegisteredModel, Row};
 use crate::supervisor::process::pid_is_alive;
 
 pub use metrics::{
@@ -162,6 +162,12 @@ pub fn select_task(
             history.attempts(execution, task_id)
         })?)?;
     }
+    let night_execution = match (request.execution, history.as_ref()) {
+        (Some(execution), Some(history)) => {
+            (history.execution_mode(execution)? == Some(ExecutionMode::Night)).then_some(execution)
+        }
+        _ => None,
+    };
     let assignments = assignments(history.as_ref(), None, None)?;
     let state = model_state(history.as_ref())?;
     let descriptors = context.descriptors();
@@ -180,6 +186,7 @@ pub fn select_task(
                 prior_explorations: prior_explorations.as_deref(),
                 attempts: &attempts,
                 model_state: Some(&state),
+                night_execution,
             },
             now: Utc::now(),
         },
@@ -392,18 +399,8 @@ fn explorations(history: Option<&History>, execution: &str) -> Result<Vec<bool>,
 }
 
 fn model_state(history: Option<&History>) -> Result<ModelState, HistoryError> {
-    let Some(history) = history else {
-        return Ok(ModelState::default());
-    };
-    let states = history.model_states()?;
-    let key = |key: ModelKey| (key.provider, key.model, key.version);
-    Ok(ModelState {
-        authorized: states.authorized.into_iter().map(key).collect(),
-        banned: states
-            .banned
-            .into_iter()
-            .map(|(model, reason)| (key(model), reason))
-            .collect(),
+    history.map_or(Ok(ModelState::default()), |history| {
+        history.model_states().map(ModelState::from)
     })
 }
 
