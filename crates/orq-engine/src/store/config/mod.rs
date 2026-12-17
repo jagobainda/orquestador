@@ -31,7 +31,7 @@ impl Revision {
             .finalize();
         let mut hex = String::with_capacity(64);
         for byte in digest {
-            write!(hex, "{byte:02x}").expect("writing to a String cannot fail");
+            let _ = write!(hex, "{byte:02x}");
         }
         Self(hex)
     }
