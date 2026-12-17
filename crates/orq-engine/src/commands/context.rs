@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::path::Path;
 
-use orq_core::config::{Config, Policy, load};
+use orq_core::config::{Budget, Config, ConfigError, Policy, load, parse_document};
 use orq_core::provider::ProviderDescriptor;
 
 use crate::providers::Registry;
@@ -82,6 +82,17 @@ impl CommandContext {
             )));
         }
         Ok(&self.files.history)
+    }
+
+    pub fn budgets_in_document_order(&self) -> Result<Vec<(&str, &Budget)>, ConfigError> {
+        let document = parse_document(&self.document.providers, "proveedores.json")?;
+        Ok(document["presupuestos"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(id, _)| self.config.budgets.get_key_value(id))
+            .map(|(id, budget)| (id.as_str(), budget))
+            .collect())
     }
 
     pub fn descriptors(&self) -> Vec<ProviderDescriptor> {

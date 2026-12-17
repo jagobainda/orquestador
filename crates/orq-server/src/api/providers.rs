@@ -4,7 +4,7 @@ use axum::http::{HeaderMap, HeaderName, StatusCode};
 use axum::routing::{get, patch};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
-use orq_core::config::{self, parse_document, validate_provider_toggle};
+use orq_core::config::{self, Budget, validate_provider_toggle};
 use orq_engine::commands::capacity;
 use orq_engine::commands::context::CommandContext;
 use orq_engine::commands::provider::set_enabled;
@@ -113,7 +113,8 @@ fn tagged(etag: String, body: Value) -> Tagged {
 }
 
 fn providers(context: &CommandContext) -> Result<Vec<Provider>, ApiError> {
-    let document = parse_document(&context.document.providers, "proveedores.json")
+    let budgets = context
+        .budgets_in_document_order()
         .map_err(ConfigStoreError::Invalid)?;
     let observed = capacity::read(Some(&context.root.capacity())).unwrap_or_default();
     let observations = observed.get("presupuestos");
@@ -122,7 +123,7 @@ fn providers(context: &CommandContext) -> Result<Vec<Provider>, ApiError> {
         .providers
         .iter()
         .map(|provider| {
-            let quotas = provider_quotas(context, &document, observations, &provider.id);
+            let quotas = provider_quotas(&budgets, observations, &provider.id);
             project(context, provider, provider.enabled, quotas)
         })
         .collect())
@@ -139,37 +140,23 @@ fn project_one(
         .iter()
         .find(|provider| provider.id == provider_id)
         .ok_or_else(ApiError::not_found)?;
-    let document = parse_document(&context.document.providers, "proveedores.json")
+    let budgets = context
+        .budgets_in_document_order()
         .map_err(ConfigStoreError::Invalid)?;
     let observed = capacity::read(Some(&context.root.capacity())).unwrap_or_default();
-    let quotas = provider_quotas(
-        context,
-        &document,
-        observed.get("presupuestos"),
-        &provider.id,
-    );
+    let quotas = provider_quotas(&budgets, observed.get("presupuestos"), &provider.id);
     Ok(project(context, provider, enabled, quotas))
 }
 
 fn provider_quotas(
-    context: &CommandContext,
-    document: &Value,
+    budgets: &[(&str, &Budget)],
     observations: Option<&Value>,
     provider_id: &str,
 ) -> Vec<Quota> {
-    document["presupuestos"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .map(|(budget_id, _)| budget_id)
-        .filter(|budget_id| {
-            context
-                .config
-                .budgets
-                .get(*budget_id)
-                .is_some_and(|budget| budget.provider == provider_id)
-        })
-        .map(|budget_id| {
+    budgets
+        .iter()
+        .filter(|(_, budget)| budget.provider == provider_id)
+        .map(|&(budget_id, _)| {
             quota(
                 budget_id,
                 observations.and_then(|budgets| budgets.get(budget_id)),

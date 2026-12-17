@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use chrono::Utc;
-use orq_core::config::{Provider, find_provider, parse_document};
+use orq_core::config::{Provider, find_provider};
 use orq_core::provider::IntegrationKind;
 use orq_core::python::{python_iso_seconds, python_text, python_truth};
 use serde_json::{Map, Value, json};
@@ -170,20 +170,13 @@ fn read_snapshot(
 }
 
 fn assign(context: &CommandContext, snapshot: &QuotaSnapshot) -> Result<Reading, CommandError> {
-    let document = parse_document(&context.document.providers, "proveedores.json")
+    let budgets = context
+        .budgets_in_document_order()
         .map_err(|error| CommandError::Invalid(error.to_string()))?;
     let mut used = vec![false; snapshot.meters.len()];
     let mut observations = Vec::new();
     let mut missing_meter_warnings = Vec::new();
-    for id in document["presupuestos"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .map(|(id, _)| id)
-    {
-        let Some(budget) = context.config.budgets.get(id) else {
-            continue;
-        };
+    for (id, budget) in budgets {
         if budget.provider != snapshot.provider || budget.quota_source != snapshot.source {
             continue;
         }
@@ -230,7 +223,7 @@ fn assign(context: &CommandContext, snapshot: &QuotaSnapshot) -> Result<Reading,
             })
             .collect();
         observations.push((
-            id.clone(),
+            id.to_owned(),
             json!({
                 "restante_pct": remaining.cloned().unwrap_or(Value::Null),
                 "bloqueado": matched
