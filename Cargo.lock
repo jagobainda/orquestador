@@ -2667,7 +2667,6 @@ name = "orq-core"
 version = "0.9.11"
 dependencies = [
  "chrono",
- "glob",
  "regex",
  "serde",
  "serde_json",

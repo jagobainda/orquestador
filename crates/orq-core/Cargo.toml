@@ -8,7 +8,6 @@ publish.workspace = true
 
 [dependencies]
 chrono.workspace = true
-glob.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
