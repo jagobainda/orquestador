@@ -13,8 +13,8 @@ use crate::rounding::round_to;
 
 use super::evidence::{EvidenceProfile, numeric};
 use super::{
-    CandidateSummary, Capacity, Confidence, ModelState, PendingModel, QuotaAssessment, QuotaState,
-    SelectionError, Task, assess_quota,
+    CandidateSummary, Capacity, Confidence, ModelState, NightCandidate, PendingModel,
+    QuotaAssessment, QuotaState, SelectionError, Task, assess_quota, night_mode_reason,
 };
 
 pub fn resolve_integration<'a>(
@@ -159,6 +159,7 @@ pub(super) struct Eligibility<'a> {
     pub state: &'a ModelState,
     pub authors: &'a [String],
     pub exclusions: &'a [String],
+    pub night_execution: Option<&'a str>,
     pub now: DateTime<Utc>,
 }
 
@@ -168,8 +169,29 @@ impl<'a> Eligibility<'a> {
         candidate: &mut Candidate<'a>,
         forced: bool,
     ) -> Result<(), SelectionError> {
-        candidate.excluded = self.exclusion(candidate, forced)?;
+        candidate.excluded = match self.exclusion(candidate, forced)? {
+            None if !forced => self
+                .night_exclusion(candidate)
+                .map(|(_, reason)| format!("modo noche: {reason}")),
+            excluded => excluded,
+        };
         Ok(())
+    }
+
+    pub fn night_exclusion(&self, candidate: &Candidate<'_>) -> Option<(&'a str, String)> {
+        let execution = self.night_execution?;
+        let model = candidate.model;
+        night_mode_reason(
+            self.policy,
+            self.state,
+            &NightCandidate {
+                provider: &candidate.provider.id,
+                model: &model.id,
+                family: &model.family,
+                version: &model.version,
+            },
+        )
+        .map(|reason| (execution, reason))
     }
 
     fn exclusion(

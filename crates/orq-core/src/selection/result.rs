@@ -5,8 +5,9 @@ use serde_json::{Number, Value};
 use crate::text::value_text;
 
 use super::{
-    AuthorizationOption, CandidateOutput, Confidence, Evidence, ModelState, PendingAuthorization,
-    SelectedModel, SelectionError, SelectionInput, SelectionResult, Task, Thresholds,
+    AuthorizationOption, CandidateOutput, Confidence, Evidence, ExecutionMode, ModelState,
+    PendingAuthorization, SelectedModel, SelectionError, SelectionInput, SelectionResult, Task,
+    Thresholds,
     candidates::{Candidate, EvidenceClass},
     evidence::numeric,
     profile, same_optional_text,
@@ -43,6 +44,11 @@ pub(super) fn build_result(
     );
     let mut result = SelectionResult {
         task: task.id.clone(),
+        mode: if input.options.night_execution.is_some() {
+            ExecutionMode::Night
+        } else {
+            ExecutionMode::Normal
+        },
         action: action.into(),
         chosen: None,
         exploration: false,

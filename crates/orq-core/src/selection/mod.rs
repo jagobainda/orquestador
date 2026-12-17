@@ -1,6 +1,7 @@
 mod candidates;
 mod escalation;
 mod evidence;
+mod night;
 mod quota;
 mod result;
 mod types;
@@ -21,6 +22,7 @@ pub use evidence::{
     HistoricalAssignment, HistoricalQuota, OperationalFailures, Sample, Score, StatisticsRow,
     build_evidence, profile, score, statistics,
 };
+pub use night::{ExecutionMode, NightCandidate, night_mode_reason, night_mode_rejection};
 pub use quota::{assess_quota, orchestrator_budgets};
 pub use types::*;
 
@@ -165,6 +167,7 @@ pub fn select_with_override(
         state,
         authors: options.authors,
         exclusions: options.excluded,
+        night_execution: options.night_execution,
         now,
     };
     let mut candidates = Vec::new();
@@ -201,6 +204,11 @@ pub fn select_with_override(
                     return Err(SelectionError::Rejected(format!(
                         "{}: {reason}",
                         candidate.reference
+                    )));
+                }
+                if let Some((execution, reason)) = eligibility.night_exclusion(&candidate) {
+                    return Err(SelectionError::Rejected(night_mode_rejection(
+                        execution, &reason,
                     )));
                 }
                 thresholds.classify(&mut candidate, &task.criticality, None, None);

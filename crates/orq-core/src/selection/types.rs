@@ -6,6 +6,8 @@ use serde_json::{Number, Value};
 
 use crate::text::boolean_flag;
 
+use super::ExecutionMode;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Task {
     #[serde(default)]
@@ -204,6 +206,7 @@ pub struct SelectionOptions<'a> {
     pub prior_explorations: Option<&'a [bool]>,
     pub attempts: &'a [Attempt],
     pub model_state: Option<&'a ModelState>,
+    pub night_execution: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -373,6 +376,8 @@ pub struct PendingAuthorization {
 pub struct SelectionResult {
     #[serde(rename = "tarea")]
     pub task: Option<Value>,
+    #[serde(rename = "modo", skip_serializing_if = "ExecutionMode::is_normal")]
+    pub mode: ExecutionMode,
     #[serde(rename = "accion")]
     pub action: String,
     #[serde(rename = "elegido")]

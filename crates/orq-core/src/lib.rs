@@ -4,6 +4,7 @@ pub mod plan;
 pub mod projection;
 pub mod provider;
 pub mod rounding;
+pub mod schedule;
 pub mod secrets;
 pub mod selection;
 pub mod text;
