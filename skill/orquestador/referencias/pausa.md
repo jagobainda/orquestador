@@ -18,29 +18,32 @@
 4. Al vencer el margen, corta lo que siga vivo:
    - En Claude Code, `TaskStop` sobre el subagente (nativo o `orquestador:<proveedor>`; en este último el plugin ejecuta `orq cancelar` y termina el árbol del trabajador).
    - En un `orq lanzar` directo o un `claude -p` supervisado, ejecuta `orq cancelar --meta <meta.json>`.
-   - Conserva en disco lo escrito: no reviertas ni limpies. Confirma que terminaron (`estado` final en `meta.json` y PID inexistente).
+   - Conserva en disco lo escrito: no reviertas ni limpies.
+   - Confirma que cada uno terminó antes de seguir: un Claude nativo, con su notificación de fin o de detención; uno con `orq lanzar` o del plugin, con su PID inexistente y la asignación cerrada en `orq historial`. Si un proceso propio resiste, repite el corte sobre su árbol.
 5. Histórico: cierra por ID, con `orq registrar cierre --datos <cierre.json>`, cada tarea cortada o que respondió con `INFORME DE PAUSA`. Contenido del archivo:
 
    ```json
    {"asignacion_id": 42, "estado": "cancelado", "causa_fallo": "infraestructura", "aviso": "pausa"}
    ```
 
-   Hazlo siempre: con el plugin, el subagente Claude que obedeció la orden ya figura como `terminado` y este cierre lo corrige. Los campos omitidos conservan su valor; sin el plugin añade `duracion_s` a los Claude nativos (`orq lanzar --asignacion <id>` ya la registra). Un trabajador que terminó de verdad dentro del margen conserva su cierre normal, queda sin evaluar y se evalúa al reanudar. No registres evaluaciones de los cortes.
+   Hazlo siempre: con el plugin, el subagente Claude que obedeció la orden ya figura como `terminado` y este cierre lo corrige. Los campos omitidos conservan su valor; sin el plugin añade `duracion_s` a los Claude nativos (`orq lanzar --asignacion <id>` ya la registra). Un trabajador que terminó por sí mismo dentro del margen conserva su cierre real (`terminado`, `fallido` o `timeout`), queda sin evaluar y se evalúa al reanudar. No registres evaluaciones de los cortes.
 6. Detén `orq despierto` y cualquier `orq esperar` en curso (`TaskStop` sobre el comando en segundo plano), y cierra dev servers, navegadores y demás procesos propios. Nunca toques procesos ajenos.
-7. Guarda el punto de reanudación en `estado.md`: por cada worktree, rama, `HEAD`, `git status --short` y `git hash-object` de cada archivo cambiado o nuevo; tareas terminadas, a medias y pendientes; IDs de agentes Claude continuables; rutas de informes y logs parciales; siguiente paso. En `plan.json`, pasa las tareas cortadas a `pendiente` y las que acabaron dentro del margen a `terminado`.
-8. Ejecuta `orq progreso --plan <scratch>/plan.json --ejecucion <id>` y responde con su campo `texto`, qué quedó hecho, qué se cortó, que ya se puede apagar el equipo y «escribe reanuda para seguir». Si aún no hay plan (pausa durante un inicio programado), responde sin progreso.
+7. Guarda el punto de reanudación en `estado.md`: por cada worktree, rama, `HEAD`, `git status --short` y `git hash-object` de cada archivo cambiado o nuevo; tareas terminadas, a medias y pendientes; IDs de agentes Claude continuables; rutas de informes y logs parciales; siguiente paso. En `plan.json`, pasa las tareas cortadas a `pendiente` y las que acabaron por sí mismas dentro del margen, a su estado real: `terminado` solo si el cierre es `terminado` y existe su entregable.
+8. Ejecuta `orq progreso --plan <scratch>/plan.json --ejecucion <id>` y responde con su campo `texto`, qué quedó hecho, qué se cortó, que ya se puede apagar el equipo y «escribe reanuda para seguir». Si no has podido confirmar el fin de algún proceso propio, di cuál y no digas que se puede apagar. Si aún no hay plan (pausa durante un inicio programado), responde sin progreso.
 
 ## Durante la pausa
 
-- Anota en `estado.md` las notificaciones tardías de trabajadores que terminan y cierra su asignación si hace falta (con cierre por pausa si fue un `INFORME DE PAUSA`; si acabó de verdad, con cierre normal y `terminado` en `plan.json`).
+- Anota en `estado.md` las notificaciones tardías de trabajadores que terminan y cierra su asignación si hace falta (con cierre por pausa si fue un `INFORME DE PAUSA`; si acabó por sí mismo, con su estado real, también en `plan.json`).
 - Contesta preguntas del usuario sin lanzar nada.
 - La ejecución sigue `en_curso` en el histórico: no ejecutes `orq registrar fin-ejecucion`.
 
 ## Reanudar
 
+Si la pausa interrumpió un inicio programado, aún no hay plan, ejecución ni asignaciones: relanza `orq esperar` con el instante guardado, o empieza ya si ha pasado, y sigue el flujo de «Inicio programado y modo noche» de [SKILL.md](../SKILL.md#inicio-programado-y-modo-noche) sin aplicar los pasos siguientes.
+
 1. Relee `estado.md` y `plan.json`. Compara la huella del árbol por cada worktree. Si el usuario cambió algo, tenlo en cuenta y conserva sus cambios; avisa solo si afecta a una tarea a medias o a un contrato congelado.
-2. Refresca cuotas (`orq cuota --proveedor <id> --capacidad <scratch>/capacidad.json`). En modo noche, relanza `orq despierto --ejecucion <id>`. Si había un `orq esperar`, relánzalo con el mismo instante; si ya pasó, sigue.
-3. Evalúa primero lo que terminó de verdad dentro del margen.
+2. Refresca cuotas (`orq cuota --proveedor <id> --capacidad <scratch>/capacidad.json`). En modo noche, relanza `orq despierto --ejecucion <id>`. Si esperabas a un reset de cuota con `orq esperar`, relánzalo con el mismo instante; si ya pasó, sigue.
+3. Evalúa primero lo que acabó por sí mismo dentro del margen; si acabó en `fallido` o `timeout`, sigue la corrección y el escalado normales.
 4. Para cada tarea cortada, registra una asignación nueva con `orq registrar asignacion` **antes** de continuar o relanzar (siguiente intento, mismo modelo, sin `--fallo`, porque el corte no es un fallo ni consume `max_intentos_tarea`; [seleccion.md](seleccion.md#corrección-y-escalado)). Solo vuelve a `orq seleccionar` si el presupuesto ya no tiene margen.
 5. Trabajador Claude nativo: continúa el mismo agente con `SendMessage`, que conserva su contexto tanto si respondió al informe como si se detuvo con `TaskStop` (comprobado en Claude Code). El comando que tenía a medias se perdió: pídele que relea los archivos afectados y repita ese paso, e indícale los cambios del usuario. Si el agente ya no existe (por ejemplo, se cerró la aplicación) y `SendMessage` falla, lánzalo como sesión nueva con la asignación que acabas de registrar, sin crear otra.
 6. Resto de trabajadores (Codex, Antigravity, Kimi o Claude no continuable): relánzalos con un informe nuevo, un `meta.json` nuevo si usan `orq lanzar`, y un brief que parta de lo que ya hay en disco y del informe o log parcial, indicando que continúe ese trabajo sin empezar de cero ni revertirlo.
@@ -55,8 +58,8 @@
 | Durante la integración | Corta el integrador igual que a cualquier escritor; al reanudar continúa la misma integración y no abras pistas nuevas. |
 | Durante la revisión | El corte no es una revisión válida; al reanudar, si el diff no cambió continúa el mismo revisor, y si cambió repítela sobre el diff nuevo. |
 | Modo noche | Atiende la pausa (es orden del usuario), detén `orq despierto` y relánzalo al reanudar manteniendo las reglas del modo noche. |
-| Durante `orq esperar` | Detén el comando (inicio programado o reset de cuota) y guarda el instante objetivo; al reanudar relánzalo con el mismo instante o sigue si ya pasó. |
-| Trabajador que termina dentro del margen | Conserva su cierre normal, no lo cierres por pausa ni lo evalúes todavía; evalúalo al reanudar. |
+| Durante `orq esperar` | Detén el comando (inicio programado o reset de cuota) y guarda el instante absoluto, el campo `hasta` de `orq esperar --hasta <valor> --comprobar`; al reanudar relánzalo con ese instante o sigue si ya pasó. |
+| Trabajador que termina dentro del margen | Conserva su cierre real, también si falló; no lo cierres por pausa ni lo evalúes todavía. |
 | Cambios del usuario durante la pausa | Consérvalos, informa a los trabajadores afectados y avisa solo si afectan a una tarea a medias o a un contrato congelado. |
 | Agente nativo que ya no existe | Si `SendMessage` falla al reanudar, relanza la tarea como sesión nueva, con la asignación ya registrada, el estado en disco y el informe o log parcial. |
 | Segunda «pausa» estando en pausa | No repitas el procedimiento; recuerda el estado guardado y que basta escribir «reanuda». |
@@ -65,5 +68,5 @@
 ## Otros orquestadores y Claude Code sin plugin
 
 - Sin herramienta para enviar mensajes o detener subagentes, aplica el margen de ~2 minutos y corta con `orq cancelar --meta <meta.json>`.
-- Si el orquestador bloquea en primer plano con `orq lanzar`, la pausa se atiende cuando la llamada termina o el usuario la interrumpe; aplica entonces el procedimiento desde el paso 4 y declara esta limitación al usuario.
+- Si el orquestador bloquea en primer plano con `orq lanzar` u `orq esperar`, la pausa se atiende cuando la llamada termina o el usuario la interrumpe; aplica entonces el procedimiento desde el paso 4 y declara esta limitación al usuario.
 - Relanza siempre con brief nuevo a partir del disco y del informe o log parcial, porque la sesión interna de Codex, Kimi o Antigravity no se continúa tras un corte.
