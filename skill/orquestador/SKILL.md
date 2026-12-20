@@ -67,7 +67,7 @@ En modo noche:
 - Desde la hora de inicio no hagas ninguna pregunta al usuario. Ante una duda, elige la opción más conservadora dentro del alcance y anótala en `estado.md` y en «Decisiones tomadas sin consultar» del resumen final.
 - `orq` impone la barrera: `seleccionar`, `registrar asignacion`, `comando` y `lanzar` excluyen o rechazan Fable, Astra, Carbon y los modelos sin autorizar ni probar, también con `--forzar` ([referencias/seleccion.md](referencias/seleccion.md#modo-noche)). Por eso nunca hay confirmación por lanzamiento ni autorización de primera prueba que pedir.
 - Pasa siempre `--asignacion` a `orq lanzar` y `orq comando`, y `asignacion` en la cabecera del plugin: sin asignación, `orq` aplica el modo normal. Para trabajadores Claude nativos, toma los parámetros de `orq comando --asignacion <id>` y nunca pases `model: fable` a la herramienta Agent.
-- Cuota agotada sin alternativa: con reset conocido, `orq esperar --hasta <reset>` y continúa; si el reset es desconocido o `orq esperar` lo rechaza, cierra con estado reanudable.
+- Cuota agotada sin alternativa: con reset conocido, anótalo en `estado.md`, ejecuta `orq esperar --hasta <reset>` y continúa. `<reset>` es el instante absoluto que da `orq cuota`, nunca un `HH:MM`, que al relanzar la espera tras una pausa podría caer en el día siguiente; si el reset es desconocido o `orq esperar` lo rechaza, cierra con estado reanudable.
 - Una tarea bloqueada (por ejemplo, por `max_intentos_tarea`) se documenta y se sigue con el trabajo independiente.
 - Nunca bajes el esfuerzo ni hagas acciones externas o irreversibles que el encargo no pida.
 
