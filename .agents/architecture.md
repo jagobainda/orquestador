@@ -4,7 +4,7 @@
 
 | Location | Responsibility |
 | --- | --- |
-| `crates/orq-core` | Pure configuration and validation, selection and evidence scoring, quota calculations, plan validation, execution types, worker roles and normalized events. Shared helpers: half-to-even decimal rounding, diagnostic text formatting (`text`), UTC RFC 3339 timestamps (`time`) and the secret pattern used for validation and redaction. Validation receives adapter descriptors as data. |
+| `crates/orq-core` | Pure configuration and validation, selection and evidence scoring, quota calculations, plan validation, progress estimation, execution types, worker roles and normalized events. Shared helpers: half-to-even decimal rounding, diagnostic text formatting (`text`), UTC RFC 3339 timestamps (`time`) and the secret pattern used for validation and redaction. Validation receives adapter descriptors as data. |
 | `crates/orq-engine` | Shared synchronous engine. `store` owns paths, config, SQLite history and the replacement and recovery of the data set. `providers` owns the provider trait, registry, resources, vendor protocols and transcript normalization. `supervisor` owns executable resolution, safe spawning, logs and cancellation. The crate composes use cases for both entry points. |
 | `crates/orq-cli` | Binary `orq`. Spanish clap surface, UTF-8 output and exit-code mapping. |
 | `crates/orq-server` | Library and web binary. Authentication, the providers API and routing. Axum serves the embedded Vite assets. |

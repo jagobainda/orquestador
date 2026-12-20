@@ -56,3 +56,4 @@ Each ADR records one non-obvious decision. Add the next number and a row here wh
 | [0050](0050-provider-modules-outside-macros.md) | Provider modules outside macros |  |
 | [0051](0051-retire-python-prototype.md) | Retire the Python prototype |  |
 | [0052](0052-scheduled-start-and-night-mode.md) | Scheduled start and night mode |  |
+| [0053](0053-pause-and-progress.md) | Pause cuts and progress estimation |  |
