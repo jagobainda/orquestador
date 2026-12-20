@@ -57,9 +57,9 @@ Comprobaciones previas, con el usuario delante y sin gastar cuota de proveedores
 - `orq` está en el `PATH` y `orq validar` termina bien.
 - La sesión no se detendrá por permisos del harness: su modo de permisos no pide confirmación para los comandos que usarás. Si no es así, díselo ahora.
 - Si tu modelo es de una familia con [confirmación por lanzamiento](#confirmación-por-lanzamiento-para-fable-astra-y-carbon), avísalo: la skill no puede cambiar el modelo de la sesión principal.
-- Confirma en una línea el modo y, con `Inicio`, la hora local de inicio con el campo `hasta_local` de `orq esperar --hasta <valor> --comprobar`. No calcules tú la hora.
+- Confirma en una línea el modo y, con `Inicio`, la hora local de inicio con el campo `hasta_local` de `orq esperar --hasta <valor> --comprobar`. No calcules tú la hora. Guarda también su campo `hasta`, el instante absoluto: un `HH:MM` resuelto otra vez más tarde puede caer en el día siguiente.
 
-Con `Inicio`, ejecuta después `orq esperar --hasta <valor>`; en Claude Code, en segundo plano, para que el harness reactive la sesión al terminar (otros entornos: [referencias/cli.md](referencias/cli.md#inicio-programado-y-modo-noche)). Hasta entonces no explores, no planifiques ni leas el repositorio, para no gastar cuota antes de la hora. Al despertar, sigue el flujo completo desde la sección 1.
+Con `Inicio`, ejecuta después `orq esperar --hasta <hasta>` con ese instante guardado (si responde que ya ha pasado, empieza ya); en Claude Code, en segundo plano, para que el harness reactive la sesión al terminar (otros entornos: [referencias/cli.md](referencias/cli.md#inicio-programado-y-modo-noche)). Hasta entonces no explores, no planifiques ni leas el repositorio, para no gastar cuota antes de la hora. Al despertar, sigue el flujo completo desde la sección 1.
 
 En modo noche:
 
