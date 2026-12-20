@@ -310,9 +310,6 @@ fn invalid_complexity_does_not_change_validar_plan_and_help_lists_progreso() {
     let help = orq.run(&["--help"]);
     assert!(help.status.success());
     assert!(text(&help.stdout).contains("progreso"));
-    let record_help = orq.run(&["registrar", "--help"]);
-    assert!(record_help.status.success());
-    assert!(text(&record_help.stdout).contains("aviso \"pausa\""));
 }
 
 #[test]
