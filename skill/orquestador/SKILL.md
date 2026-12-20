@@ -1,6 +1,6 @@
 ---
 name: orquestador
-description: "Coordina una tarea como orquestador multiagente desde la sesión principal (Claude, Codex, Kimi, Antigravity u otro entorno compatible) con trabajadores de varios proveedores configurados en Orquestador Desktop (CLI `orq`). Selecciona cada modelo por calidad demostrada en tareas similares, con histórico persistente, exploración controlada y cuotas reales; la eficiencia solo desempata entre equivalentes. Delega cuando compensa, con contratos congelados, propiedad exclusiva de archivos y revisión independiente del código que escriben los trabajadores. Usar con /orquestador seguido de la tarea o cuando se pida trabajar con orquestador y subagentes, repartir trabajo entre suscripciones o seguir este flujo multiagente."
+description: "Coordina una tarea como orquestador multiagente desde la sesión principal (Claude, Codex, Kimi, Antigravity u otro entorno compatible) con trabajadores de varios proveedores configurados en Orquestador Desktop (CLI `orq`). Selecciona cada modelo por calidad demostrada en tareas similares, con histórico persistente, exploración controlada y cuotas reales; la eficiencia solo desempata entre equivalentes. Delega cuando compensa, con contratos congelados, propiedad exclusiva de archivos y revisión independiente del código que escriben los trabajadores; admite pausa y reanudación por chat. Usar con /orquestador seguido de la tarea o cuando se pida trabajar con orquestador y subagentes, repartir trabajo entre suscripciones o seguir este flujo multiagente."
 ---
 
 # Orquestador multiagente adaptativo
@@ -71,9 +71,32 @@ En modo noche:
 - Una tarea bloqueada (por ejemplo, por `max_intentos_tarea`) se documenta y se sigue con el trabajo independiente.
 - Nunca bajes el esfuerzo ni hagas acciones externas o irreversibles que el encargo no pida.
 
+## Pausa y reanudación
+
+«pausa», «para un momento», «voy a apagar el equipo» o equivalente sobre la sesión pausan la ejecución; «reanuda», «sigue» o «continúa» tras una pausa la reanudan desde el mismo chat. Ignora menciones a una pausa del producto. En modo noche también se atiende.
+
+Al recibir uno de estos disparadores, **lee [referencias/pausa.md](referencias/pausa.md) antes de actuar** y sigue sus pasos:
+
+- **Pausar (2–4 min):** confirma en una línea, no lances ni evalúes nada más, pide `INFORME DE PAUSA` a los Claude nativos con `SendMessage` y da ~2 min de margen al resto; corta lo que siga vivo sin revertir disco, cierra los cortes por ID con `aviso: "pausa"`, detén `orq despierto`/`orq esperar` y procesos propios, guarda la huella y el punto de reanudación en `estado.md`, pasa las tareas cortadas a `pendiente` en `plan.json` y responde con el progreso y «escribe reanuda para seguir».
+- **Durante la pausa:** la ejecución sigue `en_curso` (sin `orq registrar fin-ejecucion`); anota notificaciones tardías y contesta preguntas sin lanzar nada.
+- **Reanudar:** compara la huella del árbol, refresca cuotas (y relanza `orq despierto` en modo noche), evalúa lo terminado dentro del margen, registra una asignación nueva antes de continuar con `SendMessage` o relanzar cada tarea cortada, muestra el progreso y sigue.
+
+## Progreso
+
+Mantén `<scratch>/plan.json` en toda ejecución con trabajadores, con todas las tareas previstas desde el principio (incluidas integración y revisión), con su `complejidad` (1–5) y su `estado` al día. `orq validar-plan` sigue siendo obligatorio solo antes de cada tanda con más de un escritor o con relevos.
+
+Ejecuta `orq progreso --plan <scratch>/plan.json --ejecucion <id>` tras planificar, al lanzar o terminar cada trabajador, al pausar y al reanudar, y encabeza con su campo `texto`, copiado tal cual, cada mensaje de avance (detalle en [referencias/cli.md](referencias/cli.md#progreso)):
+
+```text
+**Progreso: ~45 % · quedan ~30-45 min**
+3 de 7 tareas terminadas · en curso: P3, P4
+```
+
+No hagas sondeos solo para actualizarlo. Si el porcentaje baja porque se añadieron tareas, añade el motivo al final de la primera línea, tras el texto copiado: `(baja desde ~60 %: se añadió la tarea P5)`. Si `orq progreso` falla, continúa sin porcentaje y no lo inventes.
+
 ## 1. Preparación mínima
 
-1. Crea un scratchpad de ejecución con identificador único, fuera de los entregables y respetando la ubicación temporal del entorno, y guarda en él, literal, el encargo recibido como `<scratch>/encargo.md`. Es el alcance original que recibirá el revisor final, y evita que el resumen que tú hagas del encargo sustituya al original. En el scratchpad van también `estado.md`, `capacidad.json`, briefs, informes, logs y evidencias. No introduzcas este material en un commit del producto.
+1. Crea un scratchpad de ejecución con identificador único, fuera de los entregables y respetando la ubicación temporal del entorno, y guarda en él, literal, el encargo recibido como `<scratch>/encargo.md`. Es el alcance original que recibirá el revisor final, y evita que el resumen que tú hagas del encargo sustituya al original. En el scratchpad van también `estado.md`, `plan.json`, `capacidad.json`, briefs, informes, logs y evidencias. No introduzcas este material en un commit del producto.
 2. Identifica objetivo, alcance y criterios de aceptación. Carga `always`, las instrucciones del repositorio y las skills de proyecto aplicables. Da en el brief una sola ruta absoluta por skill obligatoria (`always`, más `checklist` y `security-audit` cuando correspondan), la del proveedor del trabajador, sin alternativas. Antigravity y Kimi ya añaden `~/.claude/skills` y `~/.agents/skills`; en solo lectura (revisión o exploración), incluye en `add_dir` solo los directorios de skills que queden fuera de esas raíces.
 3. Registra el estado inicial de Git, incluidos cambios staged, unstaged y archivos nuevos, para reconocer trabajo previo. No descartes cambios del usuario.
 4. Identifica tu proveedor, modelo y versión efectivos cuando el entorno lo exponga (metadatos de sesión, `init`, configuración). Una skill no cambia por sí sola el modelo de la sesión principal.
@@ -98,7 +121,7 @@ Mantén en `estado.md`:
 - Orquestador efectivo, proveedores habilitados, modelos exactos y esfuerzos comprobados, limitaciones del entorno.
 - Estrategia de ejecución y pasos condicionales aplicados u omitidos, con su motivo.
 - Última lectura de cuotas: fuente, hora, ventanas, ámbito, restante, reset y fiabilidad (`capacidad.json`).
-- Tabla de tareas: ID, fase, categorías/complejidad/criticidad, dependencias, propietario de archivos, proveedor/modelo/esfuerzo, motivo de selección y candidatos descartados, estado, ID/PID de sesión, puerto, informe, verificaciones pendientes y `asignacion_id` del histórico. Conserva por cada sesión lanzada el modelo efectivo, la acción realizada y su resultado, incluso si hubo reintento o relevo, para reconstruir el árbol final.
+- Tabla de tareas: ID, fase, categorías/complejidad/criticidad, dependencias, propietario de archivos, proveedor/modelo/esfuerzo, motivo de selección y candidatos descartados, estado, ID/PID de sesión, puerto, informe, verificaciones pendientes y `asignacion_id` del histórico. Mantén sincronizado `<scratch>/plan.json` con todas las tareas previstas, su `complejidad` y su `estado` ([Progreso](#progreso)). Conserva por cada sesión lanzada el modelo efectivo, la acción realizada y su resultado, incluso si hubo reintento o relevo, para reconstruir el árbol final.
 - Decisiones, contratos vigentes, bloqueos y siguiente paso para reanudar.
 
 El orquestador es el único escritor de este registro y del histórico; los trabajadores escriben informes separados.
@@ -194,7 +217,7 @@ Divide por entregables independientes, no por número deseado de agentes, y evit
 
 ## 4. Pistas
 
-Usa [plantillas/brief.md](plantillas/brief.md): bloque común más bloque de pista. Ahí están las reglas de los trabajadores, cada una con su porqué; el integrador recibe las suyas (sección 5). Los CLI reciben el brief por stdin; los subagentes nativos, en su encargo. Antes de cada tanda con más de un escritor o con relevos, vuelca la tabla de tareas a `<scratch>/plan.json` y ejecuta `orq validar-plan <scratch>/plan.json`, porque ahí es donde dos escritores pueden pisarse (formato y comprobaciones en [referencias/cli.md](referencias/cli.md#plan-y-validación)).
+Usa [plantillas/brief.md](plantillas/brief.md): bloque común más bloque de pista. Ahí están las reglas de los trabajadores, cada una con su porqué; el integrador recibe las suyas (sección 5). Los CLI reciben el brief por stdin; los subagentes nativos, en su encargo. Mantén `<scratch>/plan.json` al día en toda ejecución con trabajadores ([Progreso](#progreso)); antes de cada tanda con más de un escritor o con relevos, ejecuta además `orq validar-plan <scratch>/plan.json`, porque ahí es donde dos escritores pueden pisarse (formato y comprobaciones en [referencias/cli.md](referencias/cli.md#plan-y-validación)).
 
 Con la elección del modelo confirmada cuando la sección 2 lo exija, registra la asignación con `orq registrar asignacion` y lanza con la herramienta nativa (`orq comando` devuelve sus parámetros) o con `orq lanzar --asignacion <id>`, que guarda el PID y cierra la asignación al terminar; la evaluación de calidad va aparte. Con la herramienta nativa, empieza la `description` por el ID de la tarea del plan entre corchetes y un espacio: `[P1-desktop-sesiones] Implementa la sesión`.
 
@@ -243,7 +266,7 @@ Actualiza el histórico cuando conozcas los resultados relevantes, no cuando un 
 
 Confirma que no quedan escritores, previews temporales ni procesos propios abiertos, y elimina los worktrees que creaste (`git worktree remove`) cuando estén fusionados. Cada trabajador guarda sus cachés y salidas escribibles de build (`CARGO_TARGET_DIR`, `node_modules` temporales, salidas generadas) en `<scratch>/cache/<ID-tarea>/`, las declara en su informe y no las borra. El orquestador las borra al cerrar, después de confirmar que los procesos del trabajador terminaron, y anota en `estado.md` las que no pueda borrar.
 
-Conserva informes y evidencias útiles en el scratchpad, cierra la ejecución en el histórico (`orq registrar fin-ejecucion`, que también termina `orq despierto`) y actualiza el punto de reanudación. No hagas commit/push salvo petición del usuario.
+Conserva informes y evidencias útiles en el scratchpad, actualiza las tareas cerradas en `plan.json`, cierra la ejecución en el histórico (`orq registrar fin-ejecucion`, que también termina `orq despierto`; no lo ejecutes al pausar) y actualiza el punto de reanudación. No hagas commit/push salvo petición del usuario.
 
 Entrega un resumen breve con:
 

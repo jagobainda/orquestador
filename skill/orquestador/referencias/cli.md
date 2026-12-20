@@ -37,19 +37,46 @@ Limitación de solo lectura (revisión, exploración, `--solo-lectura`): Antigra
 
 ## Plan y validación
 
-Antes de cada tanda con más de un escritor o con relevos, la tabla de tareas se vuelca a `<scratch>/plan.json`:
+En toda ejecución con trabajadores se mantiene `<scratch>/plan.json` con todas las tareas previstas (incluidas integración y revisión), su `complejidad` y su `estado` al día; `orq validar-plan` sigue siendo obligatorio solo antes de cada tanda con más de un escritor o con relevos:
 
 ```json
-{"tareas": [{"id": "P1", "fase": "pistas", "estado": "en_curso", "archivos": ["src/app.ts"], "solo_lectura": false, "modelo": "codex/gpt-6.1-sol", "sesion": "P1", "reasignada_desde": null}]}
+{"tareas": [{"id": "P1", "fase": "pistas", "estado": "en_curso", "archivos": ["src/app.ts"], "solo_lectura": false, "modelo": "codex/gpt-6.1-sol", "sesion": "P1", "reasignada_desde": null, "complejidad": 3}]}
 ```
 
-`fase` es `exploracion`, `pistas`, `integracion` o `revision`, y `estado`, `pendiente`, `lanzado`, `en_curso`, `terminado`, `fallido`, `timeout` o `cancelado`. Con worktrees, `archivos` sigue siendo relativo al repositorio, para que el solape se compare entre pistas.
+`fase` es `exploracion`, `pistas`, `integracion` o `revision`, y `estado`, `pendiente`, `lanzado`, `en_curso`, `terminado`, `fallido`, `timeout` o `cancelado`. `complejidad` (entero 1–5) es opcional y va al final de la tarea, también en la forma posicional; si falta, es `null` o no es válida, `orq validar-plan` la ignora sin cambiar su validación ni su salida. Con worktrees, `archivos` sigue siendo relativo al repositorio, para que el solape se compare entre pistas.
 
 `orq validar-plan <scratch>/plan.json` devuelve `errores` y `avisos`:
 
 - Errores: archivos con comodines; exploración o revisión que no es de solo lectura o que posee archivos; dos escritores en vuelo sobre la misma ruta o una ruta que contiene a otra; relevo (`reasignada_desde`) antes de que termine el escritor anterior; más de un integrador en vuelo, o un integrador con pistas sin terminar; un revisor que reutiliza la sesión de un autor.
 - Aviso: un revisor con el mismo modelo que un autor.
 - No exige integrador ni revisor: decidir si hacen falta es del orquestador.
+
+## Progreso
+
+`orq progreso --plan <scratch>/plan.json --ejecucion <id>` estima porcentaje y tiempo restante en solo lectura (consulta una copia temporal del histórico como `orq metricas`; no lo crea, migra ni escribe). Ambas opciones son obligatorias y `--plan` acepta archivo, objeto JSON en línea o `-`.
+
+Salida JSON (claves en este orden):
+
+```json
+{
+  "ejecucion": "E1",
+  "porcentaje": 45,
+  "restante_min": {"min": 30, "max": 45},
+  "terminadas": 3,
+  "total": 7,
+  "en_curso": ["P3", "P4"],
+  "texto": "**Progreso: ~45 % · quedan ~30-45 min**\n3 de 7 tareas terminadas · en curso: P3, P4"
+}
+```
+
+Cómo estima:
+
+- Cuenta cada `id` del plan una vez (gana la última aparición) y excluye tareas relevadas (`reasignada_desde` en otra tarea) o retiradas (`cancelado` cuyo último intento no es pausa).
+- Peso por tarea: mediana de `duracion_s` de asignaciones `terminado` (`0 < duracion_s ≤ 604800`, normalizando roles antiguos) con el mismo rol (de la tabla `tareas` o, si no existe, inferido de `fase`) y complejidad (del plan o de `tareas`) cuando hay al menos 5 muestras; si no, mediana del rol; sin muestras, constantes por rol (`exploracion` 400 s, `implementacion` 700 s, `integracion` 800 s, `revision` 400 s).
+- Avance por tarea: terminada = peso completo; en curso o pendiente con crédito de cortes por pausa consecutivos al final = `min(crédito, 0,9 × peso)` (los intentos fallidos no dan crédito); resto = 0. Añade un 10 % para el cierre del orquestador y redondea a múltiplos de 5 con tope 95 % mientras la ejecución siga `en_curso`. Con ejecución cerrada y todas las tareas terminadas devuelve 100 % y `restante_min: {"min": 0, "max": 0}`; sin tareas contadas, 0 %, `restante_min: null` y `total: 0`.
+- Tiempo restante: peso pendiente × 0,7 (hacia abajo a múltiplo de 5 min) y × 1,2 (hacia arriba a múltiplo de 5 min). Si `max > 120`, `texto` lo formatea en horas en medios tramos con coma decimal (`quedan ~2,5-4 h`).
+
+Errores: ejecución inexistente o sin histórico sale con código 2 (`error: no existe la ejecución <ID>`); un plan mal formado usa los mismos códigos y mensajes que `orq validar-plan`; un histórico antiguo u ocupado, los mismos que `orq metricas`.
 
 ## Inicio programado y modo noche
 

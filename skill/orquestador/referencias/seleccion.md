@@ -27,7 +27,7 @@ Cada asignación evaluada produce una puntuación 0-1 con la evaluación de **ma
 
 Si las fuentes se contradicen (una dice éxito y otra fallo, o el usuario discrepa), gana la de mayor autoridad y la muestra pesa la mitad (`factor_contradiccion`).
 
-Los reintentos de una misma tarea con el mismo modelo forman **una sola muestra**: cuenta el último resultado evaluado menos 0,1 por intento adicional. Los fallos de infraestructura, permisos, cuota o integración (`penaliza: false`) no entran en la calidad; se cuentan aparte como `fallos_operativos`.
+Los reintentos de una misma tarea con el mismo modelo forman **una sola muestra**: cuenta el último resultado evaluado menos 0,1 por intento adicional. Los fallos de infraestructura, permisos, cuota o integración (`penaliza: false`) no entran en la calidad; se cuentan aparte como `fallos_operativos`. Los cortes por pausa (`estado: "cancelado"` con `metricas.aviso == "pausa"`) no cuentan como intento adicional, no descuentan 0,1 y tampoco entran en la evidencia ni en `fallos_operativos`; cualquier otro `cancelado` se trata como hasta ahora.
 
 ## Perfil por modelo
 
@@ -109,7 +109,7 @@ Comparar dos agentes sobre la misma tarea es una decisión explícita del orques
 | `implementacion` (errores corregibles) | Sí | Una corrección acotada al mismo trabajador |
 | `capacidad` (no alcanza el nivel requerido) | Sí | Escalar a gama no inferior o calidad demostrada superior, también entre proveedores |
 
-Tras `max_reintentos_mismo_modelo` correcciones penalizables se escala. Con `max_intentos_tarea` intentos en total la acción es `detener`. Si el orquestador atribuye mal una causa (por ejemplo, el integrador falló por capacidad y no por contrato), corrige la causa en el cierre antes de evaluar.
+Tras `max_reintentos_mismo_modelo` correcciones penalizables se escala. Con `max_intentos_tarea` intentos en total la acción es `detener`; los cortes por pausa (`estado: "cancelado"` con `aviso: "pausa"`) no cuentan en ese total ni en los reintentos del mismo modelo ([pausa.md](pausa.md)). Si el orquestador atribuye mal una causa (por ejemplo, el integrador falló por capacidad y no por contrato), corrige la causa en el cierre antes de evaluar.
 
 ## Coste efectivo de delegación
 

@@ -1,6 +1,6 @@
 # Histórico de rendimiento
 
-Implementación: comandos `orq registrar`, `seleccionar`, `stats`, `historial`, `metricas` y `modelo`.
+Implementación: comandos `orq registrar`, `seleccionar`, `stats`, `historial`, `metricas`, `progreso` y `modelo`.
 
 ## Almacenamiento
 
@@ -37,7 +37,7 @@ Todo lo escribe el orquestador con `orq registrar <tipo> --datos <archivo.json |
 
 1. `ejecucion` al preparar; `tarea` y `selecciones` los crea `seleccionar --registrar`.
 2. `asignacion` justo antes de lanzar (queda `lanzado`, cuenta como trabajo en vuelo). Pasa el `seleccion_id` de la selección que lanzas; si eliges otro modelo que el de `orq`, registra antes esa elección con `seleccionar --forzar ... --motivo` ([seleccion.md](seleccion.md#elección-del-orquestador)). Al pasar `--asignacion <id>` a `orq lanzar`, el supervisor guarda su `pid` y actualiza el cierre automáticamente al terminar (estado, `codigo_salida`, `duracion_s`, `causa_fallo` si es inequívoca —incluida `infraestructura` en cancelación o terminación externa— y `aviso`, `reset_cuota` y `tokens` dentro de `metricas` si los hay). Si `lanzar` falla antes de arrancar al trabajador, la cierra como `fallido`/`infraestructura`.
-3. `cierre` cuando el proceso terminó y conoces el estado real (o para añadir métricas/evidencias tras el cierre automático de `lanzar`). Registra en `metricas.cuota` el delta observado leyendo `orq cuota` antes y después: es lo que permite a `seleccionar` avisar cuando el consumo típico supera lo que queda. Los campos que omites conservan su valor; un `null` explícito borra uno opcional; un `metricas` explícito sustituye el objeto entero, así que conserva `aviso`, `reset_cuota` y `tokens` si ya estaban. Con el plugin `orquestador`, los subagentes Claude nativos con `[ID]` en la `description` se cierran solos (cierre por `tarea_id` y `proveedor`, con `causa_fallo: infraestructura` si no acabaron `completed`).
+3. `cierre` cuando el proceso terminó y conoces el estado real (o para añadir métricas/evidencias tras el cierre automático de `lanzar`). Registra en `metricas.cuota` el delta observado leyendo `orq cuota` antes y después: es lo que permite a `seleccionar` avisar cuando el consumo típico supera lo que queda. Los campos que omites conservan su valor; un `null` explícito borra uno opcional; un `metricas` explícito sustituye el objeto entero, así que conserva `aviso`, `reset_cuota` y `tokens` si ya estaban. Con el plugin `orquestador`, los subagentes Claude nativos con `[ID]` en la `description` se cierran solos (cierre por `tarea_id` y `proveedor`, con `causa_fallo: infraestructura` si no acabaron `completed`). En ese cierre por tarea, `orq` limita `duracion_s` al tiempo transcurrido entre el `inicio` de la asignación cerrada y ahora (mínimo 0, redondeado a un decimal; solo reduce, nunca aumenta), de modo que un subagente reanudado tras registrar una asignación nueva no incluye el tiempo en pausa; el cierre por `asignacion_id` no aplica ese tope. Un corte por pausa se cierra siempre por `asignacion_id` con `estado: "cancelado"`, `causa_fallo: "infraestructura"` y `aviso: "pausa"` (también sobre una asignación ya cerrada), sin evaluación ([pausa.md](pausa.md)).
 4. `evaluacion` cuando haya resultados que la sustenten: pruebas e integración (`objetiva`), hallazgos verificados de la revisión (`revision`, con `evaluador` distinto del autor), tu valoración (`orquestador`) y feedback o correcciones del usuario (`usuario`, también en sesiones posteriores).
 5. `fin-ejecucion` al cerrar.
 
@@ -56,7 +56,9 @@ No se evalúa una asignación aún `lanzado`. Una revisión cuyo `evaluador` es 
 
 ## Reanudación
 
-Tras una interrupción, `estado.md` y `capacidad.json` del scratchpad indican qué estaba en vuelo; `orq historial` y `orq seleccionar` muestran avisos si hay asignaciones aún `lanzado` cuyo PID ya no existe. Confirma que esos procesos terminaron (o termínalos con `orq cancelar --meta`), ciérralas con su estado real y causa (`infraestructura` si fue la interrupción) y relanza: el nuevo intento lleva el siguiente número y no duplica muestras.
+Para pausas y reanudaciones pedidas por el usuario en el chat, sigue [pausa.md](pausa.md).
+
+Tras una interrupción no pedida, `estado.md` y `capacidad.json` del scratchpad indican qué estaba en vuelo; `orq historial` y `orq seleccionar` muestran avisos si hay asignaciones aún `lanzado` cuyo PID ya no existe. Confirma que esos procesos terminaron (o termínalos con `orq cancelar --meta`), ciérralas con su estado real y causa (`infraestructura` si fue la interrupción) y relanza: el nuevo intento lleva el siguiente número y no duplica muestras.
 
 ## Inspección
 
