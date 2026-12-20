@@ -2,7 +2,7 @@ param(
     [switch]$Sign,
     [string]$CertThumbprint = "",
     [string]$KeyInfoFile = "C:\Users\Jagoba\keyinfo.inf",
-    [string]$Version = "0.9.14",
+    [string]$Version = "0.9.15",
     [switch]$Installer
 )
 
