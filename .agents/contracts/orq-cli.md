@@ -144,7 +144,7 @@ evaluaciones del usuario: U
 
 ### Progress
 
-`progreso --plan JSON --ejecucion ID` is read-only and queries a temporary snapshot copy of the history using the same rules and errors as [flow metrics](#flow-metrics); it never creates, migrates or writes the history ([ADR 0053](../decisions/0053-pause-and-progress.md)). Both `--plan` and `--ejecucion` are required; `--plan` accepts an inline JSON object, a file path or `-` for stdin and validates the plan's shape with the same exit codes and messages as `validar-plan`. A missing history or unknown execution exits 2 with `error: no existe la ejecución <ID>`.
+`progreso --plan JSON --ejecucion ID` is read-only and queries a temporary snapshot copy of the history using the same rules and errors as [flow metrics](#flow-metrics); it never creates, migrates or writes the history. The data-root coordination that precedes every command, including the recovery of an interrupted replacement, is the only exception, as in flow metrics ([ADR 0053](../decisions/0053-pause-and-progress.md)). Both `--plan` and `--ejecucion` are required; `--plan` accepts an inline JSON object, a file path or `-` for stdin and validates the plan's shape with the same exit codes and messages as `validar-plan`. A missing history or unknown execution exits 2 with `error: no existe la ejecución <ID>`.
 
 - Pretty JSON output keeps keys in this order: `{ejecucion, porcentaje, restante_min, terminadas, total, en_curso, texto}`, where `restante_min` is `{"min": N, "max": M}` or `null` when `total` is 0.
 - Tasks come from `--plan`; duplicate task IDs keep the last entry at the position of the first. Attempts are the execution's assignments for that `tarea_id`, ordered by `intento`.

@@ -41,7 +41,6 @@ const RECORD_HELP: &str = "Campos de --datos por tipo:
     Opcionales: causa_fallo (de escalado.causas), codigo_salida, duracion_s, fin,
     metricas (objeto; cuota[] con observado), evidencias (hasta 20, de hasta 300 caracteres cada una).
     aviso y reset_cuota (texto de hasta 300 caracteres) y tokens (enteros no negativos); se fusionan en metricas.
-    Con estado cancelado y aviso \"pausa\", el corte por pausa no consume intentos ni penaliza al modelo.
     Por tarea y proveedor debe haber una única asignación en estado lanzado.
 
   evaluacion
