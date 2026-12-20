@@ -27,6 +27,7 @@ pub fn run(cli: &Cli) -> Result<(), CliError> {
             let _context = load_context(cli)?;
             commands::validate_plan(&args.plan)
         }
+        CliCommand::Progress(args) => commands::progress(&load_context(cli)?, args),
         CliCommand::Provider(args) => commands::provider(&load_context(cli)?, args),
         CliCommand::Select(args) => selection::select(&load_context(cli)?, args),
         CliCommand::Stats(args) => selection::stats(&load_context(cli)?, args),

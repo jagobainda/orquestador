@@ -1,9 +1,12 @@
 use std::collections::BTreeMap;
 
+use chrono::Utc;
 use orq_core::config::{CRITICALITIES, Config, same_model, validate_task_taxonomy};
+use orq_core::rounding::round_to;
 use orq_core::secrets::contains_secret;
 use orq_core::selection::ExecutionMode;
 use orq_core::text::{boolean_flag, invalid_type, non_empty_str, quoted_list, value_text};
+use orq_core::time::parse_utc_timestamp;
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{OptionalExtension, params, params_from_iter};
 use serde::Serialize;
@@ -284,13 +287,13 @@ impl History {
         let provider = sql(required(data, "proveedor")?)?;
         let update = closing_update(data, causes)?;
         let tx = self.conn.transaction()?;
-        let launched: Vec<i64> = tx
+        let launched: Vec<(i64, String)> = tx
             .prepare(
-                "SELECT id FROM asignaciones WHERE tarea_id=? AND proveedor=? AND estado='lanzado' LIMIT 2",
+                "SELECT id, inicio FROM asignaciones WHERE tarea_id=? AND proveedor=? AND estado='lanzado' LIMIT 2",
             )?
-            .query_map(params![task, provider], |row| row.get(0))?
+            .query_map(params![task, provider], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<Result<_, _>>()?;
-        let [id] = launched[..] else {
+        let [(id, started)] = launched.as_slice() else {
             let problem = if launched.is_empty() {
                 "no hay ninguna asignación"
             } else {
@@ -302,7 +305,19 @@ impl History {
                 value_text(field(data, "proveedor"))
             )));
         };
-        apply_close(&tx, &id.into(), data, update, true)?;
+        apply_close(&tx, &(*id).into(), data, update, true)?;
+        if data
+            .get("duracion_s")
+            .and_then(Value::as_f64)
+            .is_some_and(f64::is_finite)
+            && let Ok(started) = parse_utc_timestamp(started)
+        {
+            let cap = round_to((Utc::now() - started).as_seconds_f64().max(0.0), 1);
+            tx.execute(
+                "UPDATE asignaciones SET duracion_s=?1 WHERE id=?2 AND duracion_s > ?1",
+                params![cap, id],
+            )?;
+        }
         Ok(tx.commit()?)
     }
 

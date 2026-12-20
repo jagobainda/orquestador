@@ -6,6 +6,7 @@ pub mod launch;
 pub mod models;
 mod night;
 pub mod plan;
+pub mod progress;
 pub mod provider;
 pub mod quota;
 pub mod record;

@@ -1,5 +1,5 @@
 use chrono::{DateTime, TimeDelta, Utc};
-use serde_json::{Number, json};
+use serde_json::{Number, Value, json};
 
 use orq_core::config::{
     Config, Model, Policy, ValidationRegistry, find_model, same_model, validate_providers,
@@ -338,7 +338,9 @@ fn failure(reference: &str, cause: &str) -> (FailedModel, Attempt) {
         Attempt {
             provider: provider.into(),
             model: model.into(),
+            state: "fallido".into(),
             failure_cause: Some(cause.into()),
+            metrics: Value::Null,
         },
     )
 }
@@ -2089,4 +2091,221 @@ fn launch_confirmation_precedes_warnings_in_explanation() {
             .explanation
             .ends_with(&format!("\n{confirmation}\n{warning}"))
     );
+}
+
+#[test]
+fn pause_cuts_do_not_enter_evidence_or_penalize_attempts() {
+    let mut fixture = Fixture::new();
+    let pause_attempt = Attempt {
+        provider: "codex".into(),
+        model: "gpt-6.1-sol".into(),
+        state: "cancelado".into(),
+        failure_cause: Some("infraestructura".into()),
+        metrics: json!({"aviso": "pausa"}),
+    };
+    assert!(pause_attempt.is_pause_cut());
+
+    let pause_history: HistoricalAssignment = serde_json::from_value(json!({
+        "ejecucion_id": "E-pause",
+        "tarea_id": "T1",
+        "proveedor": "codex",
+        "modelo": "gpt-6.1-sol",
+        "version_modelo": "6.1",
+        "familia": "gpt-sol",
+        "estado": "cancelado",
+        "causa_fallo": "infraestructura",
+        "categorias": ["implementacion"],
+        "complejidad": 3,
+        "inicio": "2026-12-10T10:00:00+00:00",
+        "fin": "2026-12-10T10:05:00+00:00",
+        "duracion_s": 300,
+        "metricas": {"aviso": "pausa"},
+        "evaluaciones": []
+    }))
+    .unwrap();
+    let pause_without_cause: HistoricalAssignment = serde_json::from_value(json!({
+        "ejecucion_id": "E-pause",
+        "tarea_id": "T2",
+        "proveedor": "codex",
+        "modelo": "gpt-6.1-sol",
+        "version_modelo": "6.1",
+        "familia": "gpt-sol",
+        "estado": "cancelado",
+        "causa_fallo": null,
+        "categorias": ["implementacion"],
+        "complejidad": 3,
+        "inicio": "2026-12-10T10:00:00+00:00",
+        "fin": "2026-12-10T10:05:00+00:00",
+        "duracion_s": 300,
+        "metricas": {"aviso": "pausa"},
+        "evaluaciones": []
+    }))
+    .unwrap();
+    let resumed_success: HistoricalAssignment = serde_json::from_value(json!({
+        "ejecucion_id": "E-pause",
+        "tarea_id": "T2",
+        "proveedor": "codex",
+        "modelo": "gpt-6.1-sol",
+        "version_modelo": "6.1",
+        "familia": "gpt-sol",
+        "estado": "terminado",
+        "causa_fallo": null,
+        "categorias": ["implementacion"],
+        "complejidad": 3,
+        "inicio": "2026-12-10T11:00:00+00:00",
+        "fin": "2026-12-10T11:10:00+00:00",
+        "duracion_s": 600,
+        "metricas": {},
+        "evaluaciones": [{
+            "id": 1,
+            "fuente": "objetiva",
+            "fecha": "2026-12-10T11:10:00+00:00",
+            "resultado": "exito",
+            "confianza": 1.0,
+            "calidad": 1.0,
+            "cumplimiento_requisitos": 1.0,
+            "cumplimiento_instrucciones": 1.0,
+            "pruebas_ok": null,
+            "pruebas_fallidas": null,
+            "correcciones": 0,
+            "intervenciones_humanas": 0
+        }]
+    }))
+    .unwrap();
+    fixture
+        .history
+        .extend([pause_history, pause_without_cause, resumed_success]);
+    let evidence = build_evidence(&fixture.history, &fixture.policy);
+    assert!(evidence.operational_failures.is_empty());
+    assert_eq!(evidence.samples.len(), 1);
+    assert_eq!(evidence.samples[0].score.score, 1.0);
+}
+
+#[test]
+fn non_pause_cancellations_and_arbitrary_metrics_behave_as_before() {
+    let fixture = Fixture::new();
+    for attempt in [
+        Attempt {
+            provider: "codex".into(),
+            model: "gpt-6.1-sol".into(),
+            state: "cancelado".into(),
+            failure_cause: Some("infraestructura".into()),
+            metrics: Value::Null,
+        },
+        Attempt {
+            provider: "codex".into(),
+            model: "gpt-6.1-sol".into(),
+            state: "cancelado".into(),
+            failure_cause: Some("infraestructura".into()),
+            metrics: json!({"aviso": "cuota"}),
+        },
+        Attempt {
+            provider: "codex".into(),
+            model: "gpt-6.1-sol".into(),
+            state: "cancelado".into(),
+            failure_cause: Some("infraestructura".into()),
+            metrics: json!({"aviso": 123}),
+        },
+        Attempt {
+            provider: "claude".into(),
+            model: "claude-opus-5-5".into(),
+            state: "fallido".into(),
+            failure_cause: Some("implementacion".into()),
+            metrics: json!({"aviso": "pausa"}),
+        },
+    ] {
+        assert!(!attempt.is_pause_cut());
+    }
+
+    let rows: Vec<HistoricalAssignment> = serde_json::from_value(json!([
+        {
+            "ejecucion_id": "E1",
+            "tarea_id": "T1",
+            "proveedor": "codex",
+            "modelo": "gpt-6.1-sol",
+            "version_modelo": "6.1",
+            "familia": "gpt-sol",
+            "estado": "cancelado",
+            "causa_fallo": "infraestructura",
+            "categorias": ["implementacion"],
+            "complejidad": 3,
+            "inicio": "2026-12-10T10:00:00+00:00",
+            "fin": "2026-12-10T10:01:00+00:00",
+            "duracion_s": 60,
+            "metricas": {"aviso": 42},
+            "evaluaciones": []
+        },
+        {
+            "ejecucion_id": "E1",
+            "tarea_id": "T2",
+            "proveedor": "codex",
+            "modelo": "gpt-6.1-sol",
+            "version_modelo": "6.1",
+            "familia": "gpt-sol",
+            "estado": "fallido",
+            "causa_fallo": "infraestructura",
+            "categorias": ["implementacion"],
+            "complejidad": 3,
+            "inicio": "2026-12-10T10:02:00+00:00",
+            "fin": "2026-12-10T10:03:00+00:00",
+            "duracion_s": 60,
+            "metricas": {"aviso": "pausa"},
+            "evaluaciones": []
+        },
+        {
+            "ejecucion_id": "E1",
+            "tarea_id": "T3",
+            "proveedor": "codex",
+            "modelo": "gpt-6.1-sol",
+            "version_modelo": "6.1",
+            "familia": "gpt-sol",
+            "estado": "cancelado",
+            "causa_fallo": null,
+            "categorias": ["implementacion"],
+            "complejidad": 3,
+            "inicio": "2026-12-10T10:04:00+00:00",
+            "fin": "2026-12-10T10:05:00+00:00",
+            "duracion_s": 60,
+            "metricas": {"aviso": "otro"},
+            "evaluaciones": []
+        },
+        {
+            "ejecucion_id": "E1",
+            "tarea_id": "T3",
+            "proveedor": "codex",
+            "modelo": "gpt-6.1-sol",
+            "version_modelo": "6.1",
+            "familia": "gpt-sol",
+            "estado": "terminado",
+            "causa_fallo": null,
+            "categorias": ["implementacion"],
+            "complejidad": 3,
+            "inicio": "2026-12-10T10:06:00+00:00",
+            "fin": "2026-12-10T10:10:00+00:00",
+            "duracion_s": 240,
+            "metricas": null,
+            "evaluaciones": [{
+                "id": 2,
+                "fuente": "objetiva",
+                "fecha": "2026-12-10T10:10:00+00:00",
+                "resultado": "exito",
+                "confianza": 1.0,
+                "calidad": 1.0,
+                "cumplimiento_requisitos": 1.0,
+                "cumplimiento_instrucciones": 1.0,
+                "pruebas_ok": null,
+                "pruebas_fallidas": null,
+                "correcciones": 0,
+                "intervenciones_humanas": 0
+            }]
+        }
+    ]))
+    .unwrap();
+    let evidence = build_evidence(&rows, &fixture.policy);
+    assert_eq!(
+        evidence.operational_failures[&("codex", "gpt-6.1-sol")].count,
+        2
+    );
+    assert_eq!(evidence.samples.len(), 1);
+    assert!((evidence.samples[0].score.score - 0.9).abs() < 1e-9);
 }

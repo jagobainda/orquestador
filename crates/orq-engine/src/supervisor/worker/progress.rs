@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use orq_core::event::{Event, EventBody, Message, Speaker};
+pub use orq_core::text::one_line;
 use uuid::Uuid;
 
 use super::tail::Tail;
@@ -19,25 +20,6 @@ const TEXT_CHARS: usize = 1000;
 const TOOL_CHARS: usize = 200;
 
 pub type ProgressSink<'a> = &'a (dyn Fn(&str) + Sync);
-
-pub fn one_line(text: &str, limit: usize) -> String {
-    let line = text
-        .split(|character: char| {
-            character.is_whitespace()
-                || character.is_control()
-                || matches!(
-                    character,
-                    '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
-                )
-        })
-        .filter(|word| !word.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-    match line.char_indices().nth(limit) {
-        Some((end, _)) => format!("{}…", &line[..end]),
-        None => line,
-    }
-}
 
 fn progress_line(event: &Event) -> Option<String> {
     match &event.body {

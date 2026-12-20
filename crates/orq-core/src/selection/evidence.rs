@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Number, Value};
 
 use crate::config::{Object, Policy, SelectionPolicy};
+use crate::progress::is_pause_cut;
 use crate::rounding::round_to;
 
 use super::{SelectionError, escalation::penalizes, null_or_default, number, optional_date};
@@ -164,10 +165,23 @@ pub struct HistoricalAssignment {
     pub evaluations: Vec<Evaluation>,
 }
 
+impl HistoricalAssignment {
+    pub fn is_pause_cut(&self) -> bool {
+        is_pause_cut(
+            &self.state,
+            self.metrics
+                .as_ref()
+                .and_then(|metrics| metrics.notice.as_str()),
+        )
+    }
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct AssignmentMetrics {
     #[serde(rename = "cuota", default)]
     pub quota: Option<Vec<HistoricalQuota>>,
+    #[serde(rename = "aviso", default)]
+    pub notice: Value,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -204,6 +218,9 @@ pub fn build_evidence<'a>(rows: &'a [HistoricalAssignment], policy: &Policy) -> 
     let mut group_positions = HashMap::new();
     let mut evidence = Evidence::default();
     for row in rows {
+        if row.is_pause_cut() {
+            continue;
+        }
         let provider = row.provider.as_str();
         let model = row.model.as_str();
         if let Some(cause) = row

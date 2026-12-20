@@ -1655,3 +1655,231 @@ fn awake_ends_at_the_maximum_while_the_execution_runs() {
         Some("en_curso")
     );
 }
+
+#[test]
+fn close_by_task_caps_duration_to_elapsed_since_start_and_close_by_id_keeps_it() {
+    use chrono::{Duration as ChronoDuration, Utc};
+    use orq_core::time::utc_seconds;
+
+    let mut fixture = Fixture::new();
+    execution(&mut fixture, "E-cap", "claude", "claude-opus-5-5");
+    for task_id in [
+        "T-big", "T-small", "T-future", "T-bad", "T-id", "T-none", "T-text",
+    ] {
+        fixture
+            .task(json!({
+                "ejecucion_id": "E-cap",
+                "id": task_id,
+                "rol": "implementacion",
+                "categorias": ["testing"],
+                "complejidad": 3,
+                "criticidad": "media"
+            }))
+            .unwrap();
+    }
+
+    let ten_s_ago = utc_seconds(Utc::now() - ChronoDuration::seconds(10));
+    let two_h_ago = utc_seconds(Utc::now() - ChronoDuration::hours(2));
+    let in_future = utc_seconds(Utc::now() + ChronoDuration::hours(1));
+
+    let record = |fixture: &mut Fixture, task_id: &str, started: &str| {
+        fixture
+            .history
+            .record_assignment(&data(json!({
+                "ejecucion_id": "E-cap",
+                "tarea_id": task_id,
+                "proveedor": "claude",
+                "modelo": "claude-opus-5-5",
+                "adaptador": "claude-subagent",
+                "inicio": started
+            })))
+            .unwrap()
+    };
+
+    let big_id = record(&mut fixture, "T-big", &ten_s_ago);
+    let small_id = record(&mut fixture, "T-small", &two_h_ago);
+    let future_id = record(&mut fixture, "T-future", &in_future);
+    let bad_id = record(&mut fixture, "T-bad", "fecha-ilegible");
+    let by_id = record(&mut fixture, "T-id", &ten_s_ago);
+    let none_id = record(&mut fixture, "T-none", &ten_s_ago);
+    let text_id = record(&mut fixture, "T-text", &ten_s_ago);
+
+    let all_causes = causes(&fixture.policy);
+    fixture
+        .history
+        .record_close(
+            &data(json!({
+                "tarea_id": "T-big",
+                "proveedor": "claude",
+                "estado": "terminado",
+                "duracion_s": 5000.0
+            })),
+            &all_causes,
+        )
+        .unwrap();
+    fixture
+        .history
+        .record_close(
+            &data(json!({
+                "tarea_id": "T-small",
+                "proveedor": "claude",
+                "estado": "terminado",
+                "duracion_s": 12.3
+            })),
+            &all_causes,
+        )
+        .unwrap();
+    fixture
+        .history
+        .record_close(
+            &data(json!({
+                "tarea_id": "T-future",
+                "proveedor": "claude",
+                "estado": "terminado",
+                "duracion_s": 50.0
+            })),
+            &all_causes,
+        )
+        .unwrap();
+    fixture
+        .history
+        .record_close(
+            &data(json!({
+                "tarea_id": "T-bad",
+                "proveedor": "claude",
+                "estado": "terminado",
+                "duracion_s": 999.5
+            })),
+            &all_causes,
+        )
+        .unwrap();
+    fixture
+        .history
+        .record_close(
+            &data(json!({
+                "asignacion_id": by_id,
+                "estado": "terminado",
+                "duracion_s": 5000.0
+            })),
+            &all_causes,
+        )
+        .unwrap();
+    fixture
+        .history
+        .record_close(
+            &data(json!({
+                "tarea_id": "T-none",
+                "proveedor": "claude",
+                "estado": "terminado"
+            })),
+            &all_causes,
+        )
+        .unwrap();
+    fixture
+        .history
+        .record_close(
+            &data(json!({
+                "tarea_id": "T-text",
+                "proveedor": "claude",
+                "estado": "terminado",
+                "duracion_s": "no-numero"
+            })),
+            &all_causes,
+        )
+        .unwrap();
+
+    let duration = |id: i64| -> Option<f64> {
+        fixture
+            .raw()
+            .query_row(
+                "SELECT duracion_s FROM asignaciones WHERE id=?",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+
+    let capped = duration(big_id).unwrap();
+    assert!((9.0..=30.0).contains(&capped), "{capped}");
+    assert_eq!(duration(small_id), Some(12.3));
+    assert_eq!(duration(future_id), Some(0.0));
+    assert_eq!(duration(bad_id), Some(999.5));
+    assert_eq!(duration(by_id), Some(5000.0));
+    assert_eq!(duration(none_id), None);
+    assert_eq!(
+        column(
+            &fixture,
+            "SELECT duracion_s FROM asignaciones WHERE id=?",
+            text_id
+        ),
+        json!("no-numero")
+    );
+}
+
+#[test]
+fn canonical_pause_reclose_by_id_preserves_prior_duration_fin_exit_code_and_tokens() {
+    let mut fixture = Fixture::new();
+    let id = fixture.seed("E-reclose", 1)[0];
+    let all_causes = causes(&fixture.policy);
+    fixture
+        .history
+        .record_close(
+            &data(json!({
+                "asignacion_id": id,
+                "estado": "terminado",
+                "fin": "2026-12-20T10:10:00+00:00",
+                "duracion_s": 420.5,
+                "codigo_salida": 0,
+                "tokens": {"entrada": 100, "salida": 50, "total": 150}
+            })),
+            &all_causes,
+        )
+        .unwrap();
+    fixture
+        .history
+        .record_close(
+            &data(json!({
+                "asignacion_id": id,
+                "estado": "cancelado",
+                "causa_fallo": "infraestructura",
+                "aviso": "pausa"
+            })),
+            &all_causes,
+        )
+        .unwrap();
+
+    struct ClosedRow {
+        state: String,
+        cause: Option<String>,
+        fin: Option<String>,
+        duration: Option<f64>,
+        code: Option<i64>,
+        metrics: Option<String>,
+    }
+    let row = fixture
+        .raw()
+        .query_row(
+            "SELECT estado, causa_fallo, fin, duracion_s, codigo_salida, metricas \
+             FROM asignaciones WHERE id=?",
+            [id],
+            |row| {
+                Ok(ClosedRow {
+                    state: row.get(0)?,
+                    cause: row.get(1)?,
+                    fin: row.get(2)?,
+                    duration: row.get(3)?,
+                    code: row.get(4)?,
+                    metrics: row.get(5)?,
+                })
+            },
+        )
+        .unwrap();
+    assert_eq!(row.state, "cancelado");
+    assert_eq!(row.cause.as_deref(), Some("infraestructura"));
+    assert_eq!(row.fin.as_deref(), Some("2026-12-20T10:10:00+00:00"));
+    assert_eq!(row.duration, Some(420.5));
+    assert_eq!(row.code, Some(0));
+    let metrics: Value = serde_json::from_str(&row.metrics.unwrap()).unwrap();
+    assert_eq!(metrics["aviso"], "pausa");
+    assert_eq!(metrics["tokens"]["total"], 150);
+}

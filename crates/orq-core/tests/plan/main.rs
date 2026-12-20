@@ -247,3 +247,61 @@ fn plan_errors_follow_the_document_order_of_the_first_failing_task() {
         "A"
     );
 }
+
+#[test]
+fn complexity_is_optional_and_invalid_values_do_not_change_validation() {
+    let valid = Plan::from_text(
+        r#"{"tareas":[
+            {"id":"P1","fase":"pistas","estado":"en_curso","archivos":["a.rs"],"complejidad":1},
+            {"id":"P2","fase":"pistas","estado":"pendiente","archivos":["b.rs"],"complejidad":5},
+            ["P3","pistas","pendiente",["c.rs"],false,null,null,null,4]
+        ]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        valid
+            .tasks
+            .iter()
+            .map(|task| task.complexity)
+            .collect::<Vec<_>>(),
+        [Some(1), Some(5), Some(4)]
+    );
+    assert_eq!(validate_plan(&valid), PlanValidation::default());
+
+    for invalid in [
+        "null", "0", "6", "-2", "2.5", "3.0", "\"alta\"", "true", "[]", "{}",
+    ] {
+        let with_invalid = Plan::from_text(&format!(
+            r#"{{"tareas":[{{"id":"P1","fase":"pistas","estado":"en_curso","archivos":["a.rs"],"complejidad":{invalid}}}]}}"#
+        ))
+        .unwrap();
+        let baseline = Plan::from_text(
+            r#"{"tareas":[{"id":"P1","fase":"pistas","estado":"en_curso","archivos":["a.rs"]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(with_invalid.tasks[0].complexity, None, "{invalid}");
+        assert_eq!(
+            validate_plan(&with_invalid),
+            validate_plan(&baseline),
+            "{invalid}"
+        );
+        let positional = Plan::from_text(&format!(
+            r#"{{"tareas":[["P1","pistas","en_curso",["a.rs"],false,null,null,null,{invalid}]]}}"#
+        ))
+        .unwrap();
+        assert_eq!(positional.tasks[0].complexity, None, "{invalid}");
+        assert_eq!(
+            validate_plan(&positional),
+            validate_plan(&baseline),
+            "{invalid}"
+        );
+    }
+
+    let missing_id =
+        Plan::from_text(r#"{"tareas":[{"fase":"pistas","complejidad":"mala"}]}"#).unwrap_err();
+    assert!(matches!(missing_id, PlanError::MissingTaskId));
+    let invalid_flag =
+        Plan::from_text(r#"{"tareas":[{"id":"A","complejidad":"mala","solo_lectura":"si"}]}"#)
+            .unwrap_err();
+    assert!(matches!(invalid_flag, PlanError::InvalidFlag(_)));
+}

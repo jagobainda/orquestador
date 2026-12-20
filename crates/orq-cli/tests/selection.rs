@@ -666,7 +666,7 @@ fn closes_only_the_unique_launched_assignment_for_the_task_and_provider() {
     let assignment = |execution, provider| {
         json!([
             ["asignacion", {"ejecucion_id": execution, "tarea_id": "T1", "proveedor": provider,
-                            "modelo": "a", "adaptador": "simulado"}]
+                            "modelo": "a", "adaptador": "simulado", "inicio": "2026-01-01T00:00:00+00:00"}]
         ])
     };
     let close = r#"{"tarea_id":"T1","proveedor":"sim","estado":"terminado","duracion_s":1.5}"#;

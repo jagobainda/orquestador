@@ -41,6 +41,7 @@ const RECORD_HELP: &str = "Campos de --datos por tipo:
     Opcionales: causa_fallo (de escalado.causas), codigo_salida, duracion_s, fin,
     metricas (objeto; cuota[] con observado), evidencias (hasta 20, de hasta 300 caracteres cada una).
     aviso y reset_cuota (texto de hasta 300 caracteres) y tokens (enteros no negativos); se fusionan en metricas.
+    Con estado cancelado y aviso \"pausa\", el corte por pausa no consume intentos ni penaliza al modelo.
     Por tarea y proveedor debe haber una única asignación en estado lanzado.
 
   evaluacion
@@ -148,6 +149,11 @@ pub enum CliCommand {
         about = "propiedad de archivos, integración serial y revisión independiente"
     )]
     ValidatePlan(ValidatePlanArgs),
+    #[command(
+        name = "progreso",
+        about = "estima el progreso y el tiempo restante de una ejecución"
+    )]
+    Progress(ProgressArgs),
     #[command(
         name = "modelo",
         about = "autorizar, banear, desbanear, listar o ver modelos pendientes"
@@ -371,6 +377,14 @@ pub struct MetricsArgs {
 pub struct ValidatePlanArgs {
     #[arg(help = "ruta JSON, '-' para stdin o JSON en línea")]
     pub plan: String,
+}
+
+#[derive(Debug, Args)]
+pub struct ProgressArgs {
+    #[arg(long = "plan", help = "ruta JSON, '-' para stdin o JSON en línea")]
+    pub plan: String,
+    #[arg(long = "ejecucion")]
+    pub execution: String,
 }
 
 #[derive(Debug, Args)]
@@ -771,6 +785,21 @@ mod tests {
         ));
         let cli = parse_from(["orq", "validar-plan", "{\"tareas\":[]}"]).unwrap();
         assert!(matches!(cli.command, CliCommand::ValidatePlan(_)));
+        let cli = parse_from([
+            "orq",
+            "progreso",
+            "--plan",
+            "{\"tareas\":[]}",
+            "--ejecucion",
+            "E1",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            CliCommand::Progress(ref args) if args.plan == "{\"tareas\":[]}" && args.execution == "E1"
+        ));
+        assert!(parse_from(["orq", "progreso", "--plan", "{}"]).is_err());
+        assert!(parse_from(["orq", "progreso", "--ejecucion", "E1"]).is_err());
     }
 
     #[test]

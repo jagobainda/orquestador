@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use chrono::NaiveDate;
+use orq_core::progress::canonical_role;
 use orq_core::rounding::round_to;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -12,11 +13,6 @@ use crate::store::history::{ASSIGNMENT_STATES, History};
 const DAY_FORMAT: &str = "%Y-%m-%d";
 const DAY_SHAPE: &str = "AAAA-MM-DD";
 const FLOW_ROLES: [&str; 4] = ["exploracion", "implementacion", "integracion", "revision"];
-const ROLE_ALIASES: [(&str, &str); 3] = [
-    ("implementador", "implementacion"),
-    ("integrador", "integracion"),
-    ("revisor", "revision"),
-];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FlowFilter {
@@ -165,10 +161,7 @@ struct Tally {
 
 impl Tally {
     fn add_assignments(&mut self, group: &AssignmentGroup) {
-        let role = ROLE_ALIASES
-            .iter()
-            .find(|(alias, _)| *alias == group.rol)
-            .map_or(group.rol.as_str(), |(_, role)| role);
+        let role = canonical_role(&group.rol);
         self.assignments += group.asignaciones;
         *self.roles.entry(role.to_owned()).or_default() += group.asignaciones;
         self.seconds += group.duracion_s;

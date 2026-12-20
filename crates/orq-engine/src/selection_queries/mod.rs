@@ -161,6 +161,7 @@ pub fn select_task(
         attempts = typed(query_rows(history.as_ref(), |history| {
             history.attempts(execution, task_id)
         })?)?;
+        attempts.retain(|attempt| !attempt.is_pause_cut());
     }
     let night_execution = match (request.execution, history.as_ref()) {
         (Some(execution), Some(history)) => {

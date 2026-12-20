@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 use crate::selection::null_or_default;
@@ -31,6 +31,20 @@ pub struct Task {
     pub session: Option<String>,
     #[serde(rename = "modelo", default)]
     pub model: Option<String>,
+    #[serde(
+        rename = "complejidad",
+        default,
+        deserialize_with = "optional_complexity"
+    )]
+    pub complexity: Option<u8>,
+}
+
+fn optional_complexity<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u8>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    Ok(value
+        .as_i64()
+        .filter(|complexity| (1..=5).contains(complexity))
+        .map(|complexity| complexity as u8))
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

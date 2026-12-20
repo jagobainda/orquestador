@@ -6,7 +6,7 @@ use orq_engine::commands::awake::{self, AwakeRequest};
 use orq_engine::commands::check::{self, CheckRequest};
 use orq_engine::commands::context::CommandContext;
 use orq_engine::commands::quota::{self, QuotaRequest};
-use orq_engine::commands::{capacity, models, plan, provider, record, validate, wait};
+use orq_engine::commands::{capacity, models, plan, progress, provider, record, validate, wait};
 use orq_engine::providers::ProviderIo;
 use orq_engine::supervisor::power::KeepAwake;
 use orq_engine::supervisor::process::SystemCommands;
@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use crate::args::{
     AwakeArgs, CancelArgs, CapacityArgs, CheckArgs, Cli, LaunchArgs, LaunchWorkerArgs, ModelsArgs,
-    ProviderAction, ProviderArgs, QuotaArgs, RecordArgs, WaitArgs,
+    ProgressArgs, ProviderAction, ProviderArgs, QuotaArgs, RecordArgs, WaitArgs,
 };
 use crate::context::read_json_argument;
 use crate::error::CliError;
@@ -95,6 +95,11 @@ pub fn validate_plan(plan: &str) -> Result<(), CliError> {
     } else {
         Err(CliError::exit(1))
     }
+}
+
+pub fn progress(context: &CommandContext, args: &ProgressArgs) -> Result<(), CliError> {
+    let plan = read_json_argument(&args.plan, "plan")?;
+    print_json(&progress::progress(context, &plan, &args.execution)?)
 }
 
 pub fn provider(context: &CommandContext, args: &ProviderArgs) -> Result<(), CliError> {

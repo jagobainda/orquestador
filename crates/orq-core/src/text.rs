@@ -64,6 +64,25 @@ pub fn has_content(value: &Value) -> bool {
     }
 }
 
+pub fn one_line(text: &str, limit: usize) -> String {
+    let line = text
+        .split(|character: char| {
+            character.is_whitespace()
+                || character.is_control()
+                || matches!(
+                    character,
+                    '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+                )
+        })
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    match line.char_indices().nth(limit) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None => line,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -163,5 +182,12 @@ mod tests {
         ] {
             assert!(has_content(&present), "{present}");
         }
+    }
+
+    #[test]
+    fn one_line_collapses_whitespace_and_controls_and_truncates() {
+        assert_eq!(one_line("  hola\t\u{202e}mundo\n ", 20), "hola mundo");
+        assert_eq!(one_line("abcdef", 6), "abcdef");
+        assert_eq!(one_line("abcdefg", 6), "abcdef…");
     }
 }

@@ -1,10 +1,12 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use chrono::{DateTime, NaiveDateTime, Utc};
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::{Number, Value};
 
+use crate::progress::is_pause_cut;
 use crate::text::boolean_flag;
+use crate::time::parse_utc_timestamp;
 
 use super::ExecutionMode;
 
@@ -139,13 +141,7 @@ pub(super) fn optional_date<'de, D: Deserializer<'de>>(
 ) -> Result<Option<DateTime<Utc>>, D::Error> {
     Option::<String>::deserialize(deserializer)?
         .filter(|value| !value.is_empty())
-        .map(|value| {
-            let value = value.replace(' ', "T");
-            DateTime::parse_from_rfc3339(&value)
-                .map(|date| date.with_timezone(&Utc))
-                .or_else(|_| value.parse::<NaiveDateTime>().map(|date| date.and_utc()))
-                .map_err(serde::de::Error::custom)
-        })
+        .map(|value| parse_utc_timestamp(&value).map_err(serde::de::Error::custom))
         .transpose()
 }
 
@@ -194,8 +190,21 @@ pub struct Attempt {
     pub provider: String,
     #[serde(rename = "modelo")]
     pub model: String,
+    #[serde(rename = "estado", default)]
+    pub state: String,
     #[serde(rename = "causa_fallo", default)]
     pub failure_cause: Option<String>,
+    #[serde(rename = "metricas", default)]
+    pub metrics: Value,
+}
+
+impl Attempt {
+    pub fn is_pause_cut(&self) -> bool {
+        is_pause_cut(
+            &self.state,
+            self.metrics.get("aviso").and_then(Value::as_str),
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default)]

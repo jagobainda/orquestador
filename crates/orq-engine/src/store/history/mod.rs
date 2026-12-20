@@ -16,7 +16,7 @@ use serde_json::{Map, Value};
 
 use super::quiescent::{copy_quiescent, is_sharing_conflict, with_suffix};
 
-pub use query::{ModelKey, ModelStates, RegisteredModel};
+pub use query::{ModelKey, ModelStates, ProgressSnapshot, RegisteredModel};
 pub use record::ModelDecision;
 pub(crate) use record::normalized_tokens;
 
