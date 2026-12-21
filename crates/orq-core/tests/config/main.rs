@@ -656,27 +656,20 @@ fn launch_confirmation_families_default_when_absent_and_reject_invalid_values() 
     let (providers, mut policy) = raw();
     assert!(policy.get("familias_confirmacion_lanzamiento").is_none());
     let (_, loaded) = load_values(providers.clone(), policy.clone(), &registry()).unwrap();
-    for family in ["claude-fable", "gpt-astra", "gemini-carbon"] {
-        assert!(loaded.requires_launch_confirmation(&json!(family)));
-    }
-    assert!(!loaded.requires_launch_confirmation(&json!("gpt-sol")));
+    assert_eq!(
+        loaded.confirmation_families().collect::<Vec<_>>(),
+        ["claude-fable", "gpt-astra", "gemini-carbon"]
+    );
     assert_eq!(serde_json::to_value(loaded).unwrap(), policy);
 
-    for (valid, expected_astra, expected_custom) in [
-        (json!([]), false, false),
-        (json!(["familia-tope"]), false, true),
+    for (valid, expected) in [
+        (json!([]), &[][..]),
+        (json!(["familia-tope"]), &["familia-tope"][..]),
     ] {
         policy["familias_confirmacion_lanzamiento"] = valid;
         assert!(validate_policy(&policy).is_empty());
         let (_, loaded) = load_values(providers.clone(), policy.clone(), &registry()).unwrap();
-        assert_eq!(
-            loaded.requires_launch_confirmation(&json!("gpt-astra")),
-            expected_astra
-        );
-        assert_eq!(
-            loaded.requires_launch_confirmation(&json!("familia-tope")),
-            expected_custom
-        );
+        assert_eq!(loaded.confirmation_families().collect::<Vec<_>>(), expected);
         assert_eq!(serde_json::to_value(loaded).unwrap(), policy);
     }
 

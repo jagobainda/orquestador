@@ -201,12 +201,6 @@ pub struct Policy {
 }
 
 impl Policy {
-    pub fn requires_launch_confirmation(&self, family: &Value) -> bool {
-        family
-            .as_str()
-            .is_some_and(|family| self.confirmation_families().any(|item| item == family))
-    }
-
     pub fn confirmation_families(&self) -> impl Iterator<Item = &str> {
         let explicit = self.launch_confirmation_families.as_deref();
         let defaults = explicit
