@@ -26,9 +26,11 @@ Keys are Spanish, like the CLI.
 | `asignacion` | integer | no |
 | `timeout` | integer, seconds | no |
 | `solo_lectura` | boolean | no |
-| `politica` | absolute path of a `politica.json` | no |
+| `politica` | local absolute path of a `politica.json`: a drive path (`C:\` or `C:/`) or one leading `/` | no |
 
 A first line that is not a JSON object, an unknown key, a wrong type or no brief at all, neither `briefs` nor a track block, launches nothing. The subagent answers with a Spanish error text that starts with `orquestador: `.
+
+`politica` rejects UNC paths (`\\server\share\…`, `//server/share/…`, `/\…`) and device paths (`\\.\…`, `\\?\…`) with `orquestador: cabecera no válida: «politica» debe ser una ruta absoluta local`, so a header cannot make `orq` open a remote share or a device. `repo`, `meta`, `salida` and `briefs` keep their absolute path rule.
 
 Header strings, including list items, reject C0 and C1 controls (U+0000–U+001F and U+007F–U+009F), U+200E, U+200F, U+202A–U+202E and U+2066–U+2069. The subagent answers with `orquestador: cabecera no válida: …`.
 
