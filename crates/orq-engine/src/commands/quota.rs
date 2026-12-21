@@ -125,7 +125,17 @@ fn automatic(
 ) -> Result<Reading, CommandError> {
     let provider_id = provider_id
         .ok_or_else(|| CommandError::Rejected("indica --proveedor o --presupuesto".into()))?;
-    let provider = find_provider(&context.config, provider_id)?;
+    let provider = find_provider(&context.config, provider_id).map_err(|error| {
+        match context.config.budgets.get(provider_id) {
+            Some(budget) => {
+                let owner = &budget.provider;
+                CommandError::Rejected(format!(
+                    "{error}; es un presupuesto de {owner}: usa --presupuesto {provider_id} o --proveedor {owner}"
+                ))
+            }
+            None => error.into(),
+        }
+    })?;
     if !provider.enabled {
         return Err(CommandError::Rejected(format!(
             "{} está deshabilitado en proveedores.json: no se consulta su cuota",
