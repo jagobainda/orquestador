@@ -10,8 +10,9 @@ use orq_core::config::{
 use orq_core::secrets::contains_secret;
 use orq_core::selection::{
     Attempt, Capacity, ExecutionMode, FailedModel, ForcedChoice, HistoricalAssignment, ModelState,
-    PendingModel, PendingModelsInput, SelectionError, SelectionInput, SelectionOptions,
-    SelectionResult, StatisticsRow, Task, pending_models, select_with_override, statistics,
+    PendingModel, PendingModelsInput, RegisteredAuthorization, SelectionError, SelectionInput,
+    SelectionOptions, SelectionResult, StatisticsRow, Task, pending_models, select_with_override,
+    statistics,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -57,6 +58,7 @@ pub struct SelectionRequest<'a> {
 pub struct RecentAssignments {
     pub rows: Vec<Row>,
     pub warnings: Vec<String>,
+    pub authorizations: Vec<RegisteredAuthorization>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -242,9 +244,12 @@ pub fn model_statistics(
 pub fn recent_assignments(
     context: &CommandContext,
     limit: i64,
+    execution: Option<&str>,
 ) -> Result<RecentAssignments, QueryError> {
     let history = context.read_history()?;
-    let mut rows = query_rows(history.as_ref(), |history| history.history(limit))?;
+    let mut rows = query_rows(history.as_ref(), |history| {
+        history.history(limit, execution)
+    })?;
     for row in &mut rows {
         if row["estado"] == "lanzado"
             && let Some(pid) = row["pid"].as_i64().filter(|&pid| pid != 0)
@@ -253,11 +258,16 @@ pub fn recent_assignments(
         }
     }
     let open: Vec<OpenAssignment> = typed(query_rows(history.as_ref(), |history| {
-        history.in_flight_detail(None)
+        history.in_flight_detail(execution)
     })?)?;
+    let authorizations = match (history.as_ref(), execution) {
+        (Some(history), Some(execution)) => history.execution_authorizations(execution)?,
+        _ => Vec::new(),
+    };
     Ok(RecentAssignments {
         rows,
         warnings: orphan_warnings(&open),
+        authorizations,
     })
 }
 

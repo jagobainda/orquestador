@@ -8,6 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
+use orq_core::selection::RegisteredAuthorization;
 use orq_core::time::utc_seconds;
 use rusqlite::types::{Value as SqlValue, ValueRef};
 use rusqlite::{Connection, ErrorCode, MAIN_DB, OpenFlags, Params, TransactionBehavior, params};
@@ -16,6 +17,7 @@ use serde_json::{Map, Value};
 
 use super::quiescent::{copy_quiescent, is_sharing_conflict, with_suffix};
 
+use query::{AUTHORIZATION_COLUMNS, registered_authorization};
 pub use query::{ModelKey, ModelStates, ProgressSnapshot, RegisteredModel};
 pub use record::ModelDecision;
 pub(crate) use record::normalized_tokens;
@@ -210,6 +212,7 @@ pub struct FlowRows {
     pub executions: Vec<Row>,
     pub assignments: Vec<Row>,
     pub evaluations: Vec<Row>,
+    pub authorizations: Vec<(String, RegisteredAuthorization)>,
 }
 
 impl History {
@@ -336,6 +339,15 @@ impl History {
                 ),
                 filter,
             )?,
+            authorizations: self
+                .conn
+                .prepare(&format!(
+                    "SELECT {AUTHORIZATION_COLUMNS}, au.ejecucion_id FROM autorizaciones_ejecucion au \
+                     WHERE au.ejecucion_id IN (SELECT id FROM ejecuciones WHERE {EXECUTION_FILTER}) \
+                     ORDER BY au.ejecucion_id, au.familia"
+                ))?
+                .query_map(filter, |row| Ok((row.get(5)?, registered_authorization(row)?)))?
+                .collect::<Result<_, _>>()?,
         })
     }
 

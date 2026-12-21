@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use chrono::NaiveDate;
 use orq_core::progress::canonical_role;
 use orq_core::rounding::round_to;
+use orq_core::selection::RegisteredAuthorization;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -66,6 +67,8 @@ pub struct FlowTotal {
     pub with_integrator: usize,
     #[serde(flatten)]
     pub metrics: FlowMetrics,
+    #[serde(rename = "lanzamientos_autorizados", skip_serializing_if = "is_zero")]
+    pub authorized_launches: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -77,6 +80,8 @@ pub struct ExecutionMetrics {
     pub state: String,
     #[serde(flatten)]
     pub metrics: FlowMetrics,
+    #[serde(rename = "autorizaciones", skip_serializing_if = "Vec::is_empty")]
+    pub authorizations: Vec<RegisteredAuthorization>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -240,6 +245,18 @@ pub fn flow_metrics(
             .or_default()
             .add_evaluations(&group);
     }
+    let authorized_launches = rows
+        .authorizations
+        .iter()
+        .map(|(_, authorization)| authorization.launches)
+        .sum();
+    let mut authorizations: BTreeMap<String, Vec<RegisteredAuthorization>> = BTreeMap::new();
+    for (execution, authorization) in rows.authorizations {
+        authorizations
+            .entry(execution)
+            .or_default()
+            .push(authorization);
+    }
     let executions: Vec<ExecutionMetrics> = executions
         .into_iter()
         .map(|execution| {
@@ -247,6 +264,7 @@ pub fn flow_metrics(
                 metrics: tallies
                     .get(&execution.id)
                     .map_or_else(|| Tally::default().metrics(), Tally::metrics)?,
+                authorizations: authorizations.remove(&execution.id).unwrap_or_default(),
                 id: execution.id,
                 date: execution.fecha,
                 state: execution.estado,
@@ -265,10 +283,15 @@ pub fn flow_metrics(
             with_assignments: count(|metrics| metrics.assignments > 0),
             with_integrator: count(|metrics| metrics.by_role["integracion"] != 0),
             metrics: total.metrics()?,
+            authorized_launches,
         },
         filter,
         executions,
     })
+}
+
+fn is_zero(value: &i64) -> bool {
+    *value == 0
 }
 
 fn within_i64(total: i128, field: &str) -> Result<i64, QueryError> {

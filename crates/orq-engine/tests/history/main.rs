@@ -1017,7 +1017,7 @@ fn queries_keep_their_row_shapes() {
         })))
         .unwrap();
 
-    let history = fixture.history.history(20).unwrap();
+    let history = fixture.history.history(20, None).unwrap();
     let keys: Vec<&str> = history[0].keys().map(String::as_str).collect();
     assert_eq!(
         keys,
@@ -1042,7 +1042,7 @@ fn queries_keep_their_row_shapes() {
     assert_eq!(history[0]["id"], open);
     assert_eq!(history[0]["motivo"], "Calidad demostrada");
     assert_eq!(history.last().unwrap()["evaluaciones"], "objetiva:exito");
-    assert_eq!(fixture.history.history(1).unwrap().len(), 1);
+    assert_eq!(fixture.history.history(1, None).unwrap().len(), 1);
 
     let detail = fixture.history.in_flight_detail(None).unwrap();
     let keys: Vec<&str> = detail[0].keys().map(String::as_str).collect();
@@ -1132,7 +1132,7 @@ fn a_relative_history_is_read_from_the_working_directory() {
     let name = dir.path().file_name().unwrap();
     let relative = Path::new(name).join("h.sqlite3");
     let read = History::open_read(&relative).unwrap().unwrap();
-    assert_eq!(read.history(10).unwrap().len(), 1);
+    assert_eq!(read.history(10, None).unwrap().len(), 1);
 }
 
 #[cfg(windows)]

@@ -13,10 +13,14 @@ const RECORD_HELP: &str = "Campos de --datos por tipo:
   ejecucion
     Obligatorios: id, orquestador_proveedor, orquestador_modelo.
     Opcionales: orquestador_version, fecha (ahora), scratchpad (hasta 300 caracteres),
-    modo: normal|noche (por defecto normal).
-    Si ya existe, se conserva la ejecución registrada; un modo distinto del registrado se rechaza.
+    modo: normal|noche (por defecto normal),
+    autorizaciones: lista de {familia, tareas (opcional), max_lanzamientos (opcional, >= 1)},
+    como mucho una por familia con confirmación por lanzamiento; sin tareas cubre toda la ejecución.
+    Si ya existe, se conserva la ejecución registrada; un modo o unas autorizaciones distintos de
+    los registrados se rechazan.
     En modo noche, seleccionar, asignacion, comando --asignacion y lanzar --asignacion rechazan
-    las familias con confirmación por lanzamiento y los modelos sin autorizar ni probar.
+    las familias con confirmación por lanzamiento que ninguna autorización cubre y los modelos
+    sin autorizar ni probar.
 
   fin-ejecucion
     Obligatorio: id.
@@ -34,7 +38,8 @@ const RECORD_HELP: &str = "Campos de --datos por tipo:
     exploracion (booleano), escalado_desde y seleccion_id (ID existente, entero > 0),
     inicio (ahora), pid (entero > 0).
     La ejecución y la tarea deben existir. Rechaza modelos baneados y, si la ejecución está en
-    modo noche, los que el modo noche excluye. Estado inicial: lanzado.
+    modo noche, los que el modo noche excluye. orq calcula autorizacion_id: ignora el recibido.
+    Estado inicial: lanzado.
 
   cierre
     Obligatorios: asignacion_id o tarea_id y proveedor, y estado: terminado|fallido|timeout|cancelado.
@@ -356,6 +361,11 @@ pub struct StatsArgs {
 pub struct HistoryArgs {
     #[arg(long = "ultimos", default_value_t = 20)]
     pub last: i64,
+    #[arg(
+        long = "ejecucion",
+        help = "solo las asignaciones y autorizaciones de esta ejecución"
+    )]
+    pub execution: Option<String>,
     #[arg(long)]
     pub json: bool,
 }
@@ -763,7 +773,13 @@ mod tests {
             CliCommand::Provider(ref args) if matches!(args.action, ProviderAction::Disable(ref id) if id.id == "example")
         ));
         let cli = parse_from(["orq", "historial"]).unwrap();
-        assert!(matches!(cli.command, CliCommand::History(ref args) if args.last == 20));
+        assert!(
+            matches!(cli.command, CliCommand::History(ref args) if args.last == 20 && args.execution.is_none())
+        );
+        let cli = parse_from(["orq", "historial", "--ejecucion", "E1"]).unwrap();
+        assert!(
+            matches!(cli.command, CliCommand::History(ref args) if args.execution.as_deref() == Some("E1"))
+        );
         let cli = parse_from([
             "orq",
             "metricas",

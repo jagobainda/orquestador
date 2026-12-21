@@ -126,7 +126,7 @@ fn reading_a_current_history_never_writes_it() {
     drop(writer);
     let before = fs::read(&path).unwrap();
     let mut reader = History::open_read(&path).unwrap().unwrap();
-    assert!(reader.history(20).unwrap().is_empty());
+    assert!(reader.history(20, None).unwrap().is_empty());
     assert!(reader.model_states().unwrap().authorized.is_empty());
     let write = reader.record_execution(
         json!({"id": "F", "orquestador_proveedor": "p", "orquestador_modelo": "m"})
@@ -332,7 +332,7 @@ fn a_read_only_version_four_history_reads_without_authorizations_or_migration() 
     );
     assert!(history.execution_authorizations("E1").unwrap().is_empty());
     assert_eq!(history.assignment_authorization(1).unwrap(), None);
-    assert_eq!(history.history(20).unwrap().len(), 1);
+    assert_eq!(history.history(20, None).unwrap().len(), 1);
     assert_eq!(
         history
             .assignments_with_evaluations(None, None)

@@ -1,11 +1,11 @@
 use std::fmt::Write;
 
-use orq_core::selection::{FailedModel, ForcedChoice};
+use orq_core::selection::{FailedModel, ForcedChoice, RegisteredAuthorization};
 use orq_engine::commands::context::CommandContext;
 use orq_engine::commands::models;
 use orq_engine::selection_queries::{self as queries, FlowFilter, FlowMetrics, SelectionRequest};
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::args::{HistoryArgs, MetricsArgs, ModelAction, ModelArgs, SelectArgs, StatsArgs};
 use crate::context::read_json_argument;
@@ -151,15 +151,58 @@ pub fn stats(context: &CommandContext, args: &StatsArgs) -> Result<(), CliError>
 }
 
 pub fn history(context: &CommandContext, args: &HistoryArgs) -> Result<(), CliError> {
-    let recent = queries::recent_assignments(context, args.last)?;
+    let execution = args.execution.as_deref();
+    let recent = queries::recent_assignments(context, args.last, execution)?;
     if args.json {
-        return print_json(&recent.rows);
+        return match execution {
+            Some(_) => print_json(&ExecutionHistory {
+                assignments: &recent.rows,
+                authorizations: &recent.authorizations,
+            }),
+            None => print_json(&recent.rows),
+        };
     }
-    let mut text = table(&recent.rows, &HISTORY_COLUMNS)?;
+    let mut columns = HISTORY_COLUMNS.to_vec();
+    if recent
+        .rows
+        .iter()
+        .any(|row| row.contains_key("autorizacion_id"))
+        && let Some(exploration) = columns.iter().position(|column| *column == "exploracion")
+    {
+        columns.insert(exploration + 1, "autorizacion_id");
+    }
+    let mut text = table(&recent.rows, &columns)?;
+    for authorization in &recent.authorizations {
+        let _ = write!(text, "\n\n{}", authorization_line(authorization));
+    }
     for warning in &recent.warnings {
         let _ = write!(text, "\n\nAVISO: {warning}");
     }
     print_text(&text)
+}
+
+#[derive(Serialize)]
+struct ExecutionHistory<'a> {
+    #[serde(rename = "asignaciones")]
+    assignments: &'a [Map<String, Value>],
+    #[serde(rename = "autorizaciones", skip_serializing_if = "<[_]>::is_empty")]
+    authorizations: &'a [RegisteredAuthorization],
+}
+
+fn authorization_line(registered: &RegisteredAuthorization) -> String {
+    let authorization = &registered.authorization;
+    let scope = authorization
+        .tasks
+        .as_ref()
+        .map_or_else(|| "toda la ejecución".to_owned(), |tasks| tasks.join(", "));
+    let limit = authorization
+        .max_launches
+        .map(|limit| format!(" de {limit}"))
+        .unwrap_or_default();
+    format!(
+        "autorización {}: {} para {scope}; lanzamientos: {}{limit}",
+        registered.id, authorization.family, registered.launches
+    )
 }
 
 pub fn metrics(context: &CommandContext, args: &MetricsArgs) -> Result<(), CliError> {
@@ -205,8 +248,13 @@ pub fn metrics(context: &CommandContext, args: &MetricsArgs) -> Result<(), CliEr
         .map(|(cause, count)| format!("{cause} {count}"))
         .collect::<Vec<_>>()
         .join(", ");
+    let authorized = if total.authorized_launches > 0 {
+        format!("\nlanzamientos autorizados: {}", total.authorized_launches)
+    } else {
+        String::new()
+    };
     print_text(&format!(
-        "{}\n\nejecuciones: {} (con asignaciones {}, con integrador {})\nestados: {states}\nfallos por causa: {}\nrevisiones con problemas: {} de {}\nevaluaciones del usuario: {}",
+        "{}\n\nejecuciones: {} (con asignaciones {}, con integrador {})\nestados: {states}\nfallos por causa: {}\nrevisiones con problemas: {} de {}\nevaluaciones del usuario: {}{authorized}",
         table(&rows, &METRICS_COLUMNS)?,
         total.executions,
         total.with_assignments,

@@ -13,7 +13,7 @@ use super::{History, HistoryError, Row, json_value, rejected, sql, user_version}
 const UNSPECIFIED_BAN_REASON: &str = "decisión del usuario";
 const MODE_SCHEMA: i64 = 4;
 const AUTHORIZATION_SCHEMA: i64 = 5;
-const AUTHORIZATION_COLUMNS: &str = "au.id, au.familia, au.tareas, au.max_lanzamientos, \
+pub(super) const AUTHORIZATION_COLUMNS: &str = "au.id, au.familia, au.tareas, au.max_lanzamientos, \
      (SELECT COUNT(*) FROM asignaciones a WHERE a.autorizacion_id = au.id)";
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -300,15 +300,30 @@ impl History {
         Ok(flags.collect::<Result<_, _>>()?)
     }
 
-    pub fn history(&self, limit: i64) -> Result<Vec<Row>, HistoryError> {
-        self.rows(
-            "SELECT a.id, a.ejecucion_id, a.tarea_id, a.intento, a.proveedor, a.modelo, a.version_modelo, \
-             a.esfuerzo, a.estado, a.causa_fallo, a.exploracion, a.pid, s.motivo, s.confianza, \
-             (SELECT GROUP_CONCAT(e.fuente || ':' || e.resultado, ' ') FROM evaluaciones e \
-             WHERE e.asignacion_id=a.id) AS evaluaciones FROM asignaciones a \
-             LEFT JOIN selecciones s ON s.id=a.seleccion_id ORDER BY a.inicio DESC, a.id DESC LIMIT ?",
-            [limit],
-        )
+    pub fn history(&self, limit: i64, execution: Option<&str>) -> Result<Vec<Row>, HistoryError> {
+        let authorization = if user_version(&self.conn)? < AUTHORIZATION_SCHEMA {
+            "NULL"
+        } else {
+            "a.autorizacion_id"
+        };
+        let mut rows = self.rows(
+            &format!(
+                "SELECT a.id, a.ejecucion_id, a.tarea_id, a.intento, a.proveedor, a.modelo, a.version_modelo, \
+                 a.esfuerzo, a.estado, a.causa_fallo, a.exploracion, a.pid, \
+                 {authorization} AS autorizacion_id, s.motivo, s.confianza, \
+                 (SELECT GROUP_CONCAT(e.fuente || ':' || e.resultado, ' ') FROM evaluaciones e \
+                 WHERE e.asignacion_id=a.id) AS evaluaciones FROM asignaciones a \
+                 LEFT JOIN selecciones s ON s.id=a.seleccion_id WHERE ?2 IS NULL OR a.ejecucion_id=?2 \
+                 ORDER BY a.inicio DESC, a.id DESC LIMIT ?1"
+            ),
+            params![limit, execution],
+        )?;
+        for row in &mut rows {
+            if row["autorizacion_id"].is_null() {
+                row.shift_remove("autorizacion_id");
+            }
+        }
+        Ok(rows)
     }
 
     pub fn ban_reason(
@@ -491,7 +506,9 @@ pub(super) fn stored_authorizations(
         .collect())
 }
 
-fn registered_authorization(row: &rusqlite::Row<'_>) -> rusqlite::Result<RegisteredAuthorization> {
+pub(super) fn registered_authorization(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<RegisteredAuthorization> {
     let tasks = row
         .get::<_, Option<String>>(2)?
         .map(|text| serde_json::from_str(&text))

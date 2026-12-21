@@ -845,6 +845,89 @@ fn a_forged_authorization_id_does_not_open_the_night_barrier() {
     assert_eq!(orq.count("asignaciones"), 0);
 }
 
+#[test]
+fn authorizations_show_in_history_and_metrics() {
+    let orq = Orq::new();
+    orq.authorized_execution(
+        "E1",
+        "normal",
+        json!([
+            {"familia": "gpt-astra", "tareas": ["T1"], "max_lanzamientos": 2},
+            {"familia": "claude-fable"}
+        ]),
+    );
+    orq.authorized_execution("E2", "normal", json!([]));
+    let covered = assigned(&orq.task_assignment("E1", "T1", "b"));
+    assigned(&orq.task_assignment("E1", "T2", "a"));
+    assigned(&orq.task_assignment("E2", "T1", "b"));
+
+    let all = orq.json(&["historial", "--json"]);
+    let rows = all.as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    for row in rows {
+        let expected = (row["id"] == covered).then(|| json!(2));
+        assert_eq!(row.get("autorizacion_id").cloned(), expected, "{row}");
+    }
+    let authorizations = json!([
+        {"id": 1, "familia": "claude-fable", "tareas": null, "max_lanzamientos": null,
+         "lanzamientos": 0},
+        {"id": 2, "familia": "gpt-astra", "tareas": ["T1"], "max_lanzamientos": 2,
+         "lanzamientos": 1}
+    ]);
+    let first = orq.json(&["historial", "--ejecucion", "E1", "--json"]);
+    assert_eq!(first["autorizaciones"], authorizations);
+    let assignments = first["asignaciones"].as_array().unwrap();
+    assert_eq!(assignments.len(), 2);
+    assert!(assignments.iter().all(|row| row["ejecucion_id"] == "E1"));
+    let second = orq.json(&["historial", "--ejecucion", "E2", "--json"]);
+    assert_eq!(second.as_object().unwrap().len(), 1);
+    assert_eq!(second["asignaciones"].as_array().unwrap().len(), 1);
+    assert_eq!(second["asignaciones"][0]["ejecucion_id"], "E2");
+
+    let text = orq.stdout(&["historial", "--ejecucion", "E1"]);
+    assert!(
+        text.starts_with(
+            "id  ejecucion_id  tarea_id  intento  proveedor  modelo  esfuerzo  estado   \
+             causa_fallo  exploracion  autorizacion_id  confianza"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.ends_with(
+            "\n\nautorización 1: claude-fable para toda la ejecución; lanzamientos: 0\
+             \n\nautorización 2: gpt-astra para T1; lanzamientos: 1 de 2\n"
+        ),
+        "{text}"
+    );
+    let plain = orq.stdout(&["historial", "--ejecucion", "E2"]);
+    assert!(!plain.contains("autoriza"), "{plain}");
+    assert!(!plain.contains("E1"), "{plain}");
+
+    let metrics = orq.json(&["metricas", "--json"]);
+    assert_eq!(metrics["total"]["lanzamientos_autorizados"], 1);
+    assert_eq!(metrics["ejecuciones"][0]["autorizaciones"], authorizations);
+    assert!(metrics["ejecuciones"][1].get("autorizaciones").is_none());
+    let only_second = orq.json(&["metricas", "--ejecucion", "E2", "--json"]);
+    assert!(
+        only_second["total"]
+            .get("lanzamientos_autorizados")
+            .is_none()
+    );
+    assert!(
+        only_second["ejecuciones"][0]
+            .get("autorizaciones")
+            .is_none()
+    );
+    assert!(
+        orq.stdout(&["metricas"])
+            .ends_with("\nlanzamientos autorizados: 1\n")
+    );
+    assert!(
+        !orq.stdout(&["metricas", "--ejecucion", "E2"])
+            .contains("autorizados")
+    );
+}
+
 fn bare_orq(data_dir: &Path, args: &[&str]) -> Output {
     support::clean_orq_command()
         .env("ORQ_DATA_DIR", data_dir)
