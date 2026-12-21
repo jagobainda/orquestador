@@ -44,6 +44,7 @@ pub static REGISTRY: Registry<'static> = Registry::new(&[
 
 pub const METER_DIAGNOSTIC: &str = "objeto con 'scope' (Claude) o 'limit_id' (Codex/Kimi/Antigravity), o vacío para lectura manual";
 pub const QUOTA_CAUSE: &str = "cuota";
+pub(crate) const UNSTARTED_WINDOW: &str = "sin_empezar";
 
 const VERSION_TIMEOUT: Duration = Duration::from_secs(20);
 const VERSION_DETAIL_CHARS: usize = 300;
@@ -92,6 +93,8 @@ pub trait ProviderAdapter: Send + Sync {
     ) -> Result<Option<QuotaSnapshot>, AdapterError> {
         Ok(None)
     }
+
+    fn annotate_quota_window(&self, _window: &mut Map<String, Value>) {}
 
     fn metadata(
         &self,

@@ -21,8 +21,9 @@ use super::{
     AdapterError, Availability, CatalogModel, CommandRequest, LaunchRequest, LaunchSpec,
     ObservedEvent, ObservedRun, ProbeRequest, ProcessSpec, ProviderAdapter, ProviderIo,
     ProviderResource, QUOTA_CAUSE, QuotaSnapshot, SessionMetadata, StdinKind, TranscriptContext,
-    TranscriptRecord, TranscriptSource, WorkerExit, WorkerOutcome, append_add_dirs, decode_trimmed,
-    error_text, executable, is_quota_error, json_lines, probe_version, skill_dirs, utf8,
+    TranscriptRecord, TranscriptSource, UNSTARTED_WINDOW, WorkerExit, WorkerOutcome,
+    append_add_dirs, decode_trimmed, error_text, executable, is_quota_error, json_lines,
+    probe_version, skill_dirs, utf8,
 };
 
 pub struct Adapter;
@@ -245,7 +246,7 @@ fn meter(name: &Value, limit_id: &str, bucket: &Value) -> Option<Map<String, Val
         None if window.is_null() || window == "" => format!("{limit_id}:ventana"),
         None => format!("{limit_id}:{}", value_text(window)),
     };
-    let meter = json!({
+    let mut meter = json!({
         "id": id,
         "limit_id": limit_id,
         "nombre": non_empty_str(name),
@@ -254,8 +255,11 @@ fn meter(name: &Value, limit_id: &str, bucket: &Value) -> Option<Map<String, Val
         "restante_pct": remaining,
         "reset": bucket["reset_time"],
         "bloqueado": remaining <= 0.0,
-    });
-    meter.as_object().cloned()
+    })
+    .as_object()?
+    .clone();
+    Adapter.annotate_quota_window(&mut meter);
+    Some(meter)
 }
 
 fn parse_usage(stdout: &str, observed_at: String) -> QuotaSnapshot {
@@ -479,6 +483,14 @@ impl ProviderAdapter for Adapter {
                 Ok(Some(snapshot))
             }
             Err(error) => Err(error),
+        }
+    }
+
+    fn annotate_quota_window(&self, window: &mut Map<String, Value>) {
+        if window.get("restante_pct").and_then(Value::as_f64) == Some(100.0)
+            && window.get("reset") == Some(&Value::Null)
+        {
+            window.insert(UNSTARTED_WINDOW.into(), Value::Bool(true));
         }
     }
 

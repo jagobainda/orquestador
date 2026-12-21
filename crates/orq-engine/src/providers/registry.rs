@@ -42,6 +42,16 @@ impl<'a> Registry<'a> {
         self.find(integration_id).unwrap_or(&generic::Adapter)
     }
 
+    pub(crate) fn find_quota_source(&self, source: &str) -> Option<&'a dyn ProviderAdapter> {
+        self.adapters.iter().copied().find(|adapter| {
+            adapter
+                .descriptor()
+                .integrations
+                .iter()
+                .any(|integration| integration.quota_source == Some(source))
+        })
+    }
+
     pub fn provider_for<'i>(
         &self,
         integration_ids: impl IntoIterator<Item = &'i str>,

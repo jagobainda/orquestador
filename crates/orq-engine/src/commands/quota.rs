@@ -182,13 +182,7 @@ fn read_snapshot(
     }))
 }
 
-fn assign(context: &CommandContext, mut snapshot: QuotaSnapshot) -> Result<Reading, CommandError> {
-    if snapshot.source == capacity::ANTIGRAVITY_QUOTA_SOURCE {
-        snapshot
-            .meters
-            .iter_mut()
-            .for_each(capacity::flag_unstarted_window);
-    }
+fn assign(context: &CommandContext, snapshot: QuotaSnapshot) -> Result<Reading, CommandError> {
     let budgets = context
         .budgets_in_document_order()
         .map_err(|error| CommandError::Invalid(error.to_string()))?;

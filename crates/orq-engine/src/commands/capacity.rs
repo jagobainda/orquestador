@@ -6,12 +6,10 @@ use serde_json::{Map, Value, json};
 
 use super::CommandError;
 use super::context::CommandContext;
+pub(crate) use crate::providers::UNSTARTED_WINDOW;
 use crate::store::config::write_atomic;
 
 pub type CapacityDocument = Map<String, Value>;
-
-pub(super) const ANTIGRAVITY_QUOTA_SOURCE: &str = "antigravity-usage";
-pub(crate) const UNSTARTED_WINDOW: &str = "sin_empezar";
 
 pub fn read(path: Option<&Path>) -> Result<CapacityDocument, CommandError> {
     let Some(path) = path.filter(|path| path.exists()) else {
@@ -50,27 +48,20 @@ pub fn start(
         json!({"proveedor": provider, "modelo": model}),
     );
     for budget in object(&mut capacity, "presupuestos")?.values_mut() {
-        if budget["fuente"] == ANTIGRAVITY_QUOTA_SOURCE
+        if let Some(adapter) = budget["fuente"]
+            .as_str()
+            .and_then(|source| context.registry.find_quota_source(source))
             && let Some(windows) = budget.get_mut("ventanas").and_then(Value::as_array_mut)
         {
-            windows
-                .iter_mut()
-                .filter_map(Value::as_object_mut)
-                .for_each(flag_unstarted_window);
+            for window in windows.iter_mut().filter_map(Value::as_object_mut) {
+                adapter.annotate_quota_window(window);
+            }
         }
     }
     object(&mut capacity, "modelos")?.insert(format!("{provider}/{model}"), "verificado".into());
     object(&mut capacity, "en_vuelo")?;
     write(path, &capacity)?;
     Ok(capacity)
-}
-
-pub(super) fn flag_unstarted_window(window: &mut Map<String, Value>) {
-    if window.get("restante_pct").and_then(Value::as_f64) == Some(100.0)
-        && window.get("reset") == Some(&Value::Null)
-    {
-        window.insert(UNSTARTED_WINDOW.into(), Value::Bool(true));
-    }
 }
 
 pub(super) fn object<'a>(
