@@ -4,9 +4,18 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 use crate::selection::null_or_default;
-use crate::text::{boolean_flag, quoted_list};
+use crate::text::{boolean_flag, one_line, quoted_list};
 
 const READ_ONLY: &str = "solo_lectura";
+const TASK_STATES: [&str; 7] = [
+    "pendiente",
+    "lanzado",
+    "en_curso",
+    "terminado",
+    "fallido",
+    "timeout",
+    "cancelado",
+];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Plan {
@@ -76,6 +85,22 @@ impl Plan {
                     column: error.column(),
                 })
         })
+    }
+
+    pub fn validate_task_states(&self) -> Result<(), String> {
+        for task in &self.tasks {
+            if let Some(state) = task.state.as_deref()
+                && !TASK_STATES.contains(&state)
+            {
+                return Err(format!(
+                    "plan: tarea {}: estado desconocido '{}'; estados válidos: {}",
+                    one_line(&task.id, 80),
+                    one_line(state, 80),
+                    quoted_list(TASK_STATES)
+                ));
+            }
+        }
+        Ok(())
     }
 }
 

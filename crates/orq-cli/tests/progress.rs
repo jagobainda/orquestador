@@ -258,6 +258,37 @@ fn malformed_plan_matches_validar_plan_exit_codes_and_messages() {
 }
 
 #[test]
+fn unknown_task_state_is_rejected_by_progress_and_plan_validation() {
+    let orq = Orq::new();
+    orq.record(
+        "ejecucion",
+        json!({
+            "id": "E1",
+            "orquestador_proveedor": "claude",
+            "orquestador_modelo": "claude-opus-5-5"
+        }),
+    );
+
+    for task in [
+        json!({"id": "T1", "estado": "terminada"}),
+        json!(["T1", "pistas", "terminada", []]),
+    ] {
+        let plan = json!({"tareas": [task, {"id": "T2", "estado": "terminado"}]}).to_string();
+        for output in [
+            orq.run(&["progreso", "--plan", &plan, "--ejecucion", "E1"]),
+            orq.run(&["validar-plan", &plan]),
+        ] {
+            assert_eq!(output.status.code(), Some(2), "{}", text(&output.stdout));
+            assert!(output.stdout.is_empty());
+            assert_eq!(
+                text(&output.stderr),
+                "error: plan: tarea T1: estado desconocido 'terminada'; estados válidos: 'pendiente', 'lanzado', 'en_curso', 'terminado', 'fallido', 'timeout', 'cancelado'\n"
+            );
+        }
+    }
+}
+
+#[test]
 fn older_schema_and_pending_journal_match_metrics_errors() {
     let orq = Orq::new();
     let old = Connection::open(orq.db()).unwrap();
