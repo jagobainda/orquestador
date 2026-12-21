@@ -16,13 +16,13 @@ pub(super) fn reject_night_launch(
 ) -> Result<(), CommandError> {
     let found = match history {
         Some(history) => history
-            .assignment_execution(assignment)?
-            .map(|execution| (history, execution)),
+            .assigned_model(assignment)?
+            .map(|assigned| (history, assigned)),
         None => None,
     };
-    let (history, execution) = found
+    let (history, assigned) = found
         .ok_or_else(|| CommandError::Rejected(format!("asignación {assignment} inexistente")))?;
-    if history.execution_mode(&execution)? != Some(ExecutionMode::Night) {
+    if history.execution_mode(&assigned.execution)? != Some(ExecutionMode::Night) {
         return Ok(());
     }
     let state = history.model_states_without(Some(assignment))?.into();
@@ -37,12 +37,34 @@ pub(super) fn reject_night_launch(
         authorizations: &held,
         task: None,
     };
-    match night_mode_reason(&gate, &state, candidate) {
+    let reason = night_mode_reason(&gate, &state, candidate).or_else(|| {
+        (assigned.provider != candidate.provider || assigned.model != candidate.model).then(|| {
+            format!(
+                "la asignación {assignment} es de {}/{} y no de {}/{}",
+                assigned.provider, assigned.model, candidate.provider, candidate.model
+            )
+        })
+    });
+    match reason {
         Some(reason) => Err(CommandError::Rejected(night_mode_rejection(
-            &execution, &reason,
+            &assigned.execution,
+            &reason,
         ))),
         None => Ok(()),
     }
+}
+
+pub(super) fn reserve_night_launch(
+    context: &CommandContext,
+    assignment: i64,
+) -> Result<(), CommandError> {
+    if context.read_history()?.is_none() {
+        return Ok(());
+    }
+    let pid = i64::from(std::process::id());
+    Ok(context
+        .write_history()?
+        .reserve_night_launch(assignment, pid)?)
 }
 
 pub(super) fn record_gated_assignment(

@@ -4,7 +4,9 @@ use chrono::Utc;
 use orq_core::config::{CRITICALITIES, Config, same_model, validate_task_taxonomy};
 use orq_core::rounding::round_to;
 use orq_core::secrets::contains_secret;
-use orq_core::selection::{Authorization, ExecutionMode, RegisteredAuthorization};
+use orq_core::selection::{
+    Authorization, ExecutionMode, RegisteredAuthorization, night_mode_rejection,
+};
 use orq_core::text::{boolean_flag, invalid_type, non_empty_str, quoted_list, value_text};
 use orq_core::time::parse_utc_timestamp;
 use rusqlite::types::Value as SqlValue;
@@ -290,6 +292,38 @@ impl History {
         let id = tx.last_insert_rowid();
         tx.commit()?;
         Ok(id)
+    }
+
+    pub fn reserve_night_launch(
+        &mut self,
+        assignment_id: i64,
+        pid: i64,
+    ) -> Result<(), HistoryError> {
+        let tx = self.conn.transaction()?;
+        let assignment: Option<(String, String, Option<i64>)> = tx
+            .query_row(
+                "SELECT ejecucion_id, estado, pid FROM asignaciones WHERE id=?",
+                [assignment_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        let Some((execution, state, launched)) = assignment else {
+            return Ok(());
+        };
+        if stored_mode(&tx, &execution.as_str().into())? != Some(ExecutionMode::Night) {
+            return Ok(());
+        }
+        if state != "lanzado" || launched.is_some() {
+            return Err(rejected(night_mode_rejection(
+                &execution,
+                &format!("la asignación {assignment_id} ya se lanzó o está cerrada"),
+            )));
+        }
+        tx.execute(
+            "UPDATE asignaciones SET pid=? WHERE id=?",
+            params![pid, assignment_id],
+        )?;
+        Ok(tx.commit()?)
     }
 
     pub fn update_assignment_pid(

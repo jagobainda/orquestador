@@ -285,6 +285,23 @@ impl Orq {
             )
             .unwrap()
     }
+
+    fn launch_state(&self, id: &str) -> Value {
+        rusqlite::Connection::open(self.db())
+            .unwrap()
+            .query_row(
+                "SELECT estado, pid, fin FROM asignaciones WHERE id=?",
+                [id.parse::<i64>().unwrap()],
+                |row| {
+                    Ok(json!([
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<i64>>(1)?,
+                        row.get::<_, Option<String>>(2)?
+                    ]))
+                },
+            )
+            .unwrap()
+    }
 }
 
 fn fixture(name: &str) -> PathBuf {
@@ -843,6 +860,79 @@ fn a_forged_authorization_id_does_not_open_the_night_barrier() {
         night_error(CONFIRMATION)
     );
     assert_eq!(orq.count("asignaciones"), 0);
+}
+
+#[test]
+fn a_night_assignment_launches_once_and_only_its_own_model() {
+    let orq = Orq::new();
+    orq.authorized_execution(
+        "E1",
+        "noche",
+        json!([{"familia": "gpt-astra", "tareas": ["T1"], "max_lanzamientos": 1}]),
+    );
+    let first = assigned(&orq.task_assignment("E1", "T1", "b")).to_string();
+    let output = orq.launch_run("comando", "a", Some(&first));
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(
+        text(&output.stderr),
+        night_error("la asignación 1 es de sim/b y no de sim/a")
+    );
+
+    let output = orq.launch_run("lanzar", "b", Some(&first));
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let finished = orq.launch_state(&first);
+    assert_eq!(finished[0], "terminado");
+    let reused = format!("la asignación {first} ya se lanzó o está cerrada");
+    for model in ["b", "a"] {
+        let output = orq.launch_run("lanzar", model, Some(&first));
+        assert_eq!(output.status.code(), Some(2), "{model}");
+        assert_eq!(text(&output.stderr), night_error(&reused), "{model}");
+        assert_eq!(orq.launch_state(&first), finished, "{model}");
+    }
+
+    let mut running = assignment_data("E1", "a");
+    running["pid"] = json!(4242);
+    let running = History::open(&orq.db())
+        .unwrap()
+        .record_assignment(&row(running))
+        .unwrap()
+        .to_string();
+    let output = orq.launch_run("lanzar", "a", Some(&running));
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(
+        text(&output.stderr),
+        night_error(&format!(
+            "la asignación {running} ya se lanzó o está cerrada"
+        ))
+    );
+    assert_eq!(orq.launch_state(&running), json!(["lanzado", 4242, null]));
+
+    let other = orq.unchecked_assignment("E1", "c");
+    let output = orq.launch_run("lanzar", "a", Some(&other));
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(
+        text(&output.stderr),
+        night_error(&format!("la asignación {other} es de sim/c y no de sim/a"))
+    );
+    assert_eq!(orq.launch_state(&other)[0], "fallido");
+}
+
+#[test]
+fn an_assignment_never_borrows_another_execution_authorization() {
+    let orq = Orq::new();
+    orq.authorized_execution("E1", "noche", json!([]));
+    orq.authorized_execution("E2", "normal", json!([{"familia": "gpt-astra"}]));
+    let borrowed = orq.unchecked_assignment("E1", "b");
+    rusqlite::Connection::open(orq.db())
+        .unwrap()
+        .execute(
+            "UPDATE asignaciones SET autorizacion_id=1 WHERE id=?",
+            [borrowed.parse::<i64>().unwrap()],
+        )
+        .unwrap();
+    let output = orq.launch_run("comando", "b", Some(&borrowed));
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(text(&output.stderr), night_error(CONFIRMATION));
 }
 
 #[test]

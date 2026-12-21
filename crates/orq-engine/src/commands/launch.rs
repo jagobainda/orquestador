@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 
 use super::CommandError;
 use super::context::CommandContext;
-use super::night::reject_night_launch;
+use super::night::{reject_night_launch, reserve_night_launch};
 use crate::providers::{
     Brief, LaunchRequest, LaunchSpec, ProcessSpec, ProviderAdapter, ProviderIo, StdinKind,
 };
@@ -79,6 +79,9 @@ pub fn launch(
     options: &LaunchOptions<'_>,
     worker: WorkerOptions<'_>,
 ) -> Result<LaunchOutcome, CommandError> {
+    if let Some(id) = options.assignment {
+        reserve_night_launch(context, id)?;
+    }
     let (prepared, timeout_s) = ready(context, options, worker.timeout).inspect_err(|_| {
         if let Some(id) = options.assignment {
             close_unstarted(context, id);

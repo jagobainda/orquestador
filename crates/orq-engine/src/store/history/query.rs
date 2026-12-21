@@ -61,6 +61,13 @@ pub struct RegisteredModel {
     pub origin: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssignedModel {
+    pub execution: String,
+    pub provider: String,
+    pub model: String,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProgressSnapshot {
     pub execution_state: String,
@@ -106,7 +113,8 @@ impl History {
             .conn
             .query_row(
                 "SELECT au.id, au.familia FROM autorizaciones_ejecucion au \
-                 JOIN asignaciones a ON a.autorizacion_id = au.id WHERE a.id=?",
+                 JOIN asignaciones a ON a.autorizacion_id = au.id AND au.ejecucion_id = a.ejecucion_id \
+                 WHERE a.id=?",
                 [assignment_id],
                 |row| {
                     Ok(RegisteredAuthorization::held_by_assignment(
@@ -118,13 +126,22 @@ impl History {
             .optional()?)
     }
 
-    pub fn assignment_execution(&self, assignment_id: i64) -> Result<Option<String>, HistoryError> {
+    pub fn assigned_model(
+        &self,
+        assignment_id: i64,
+    ) -> Result<Option<AssignedModel>, HistoryError> {
         Ok(self
             .conn
             .query_row(
-                "SELECT ejecucion_id FROM asignaciones WHERE id=?",
+                "SELECT ejecucion_id, proveedor, modelo FROM asignaciones WHERE id=?",
                 [assignment_id],
-                |row| row.get(0),
+                |row| {
+                    Ok(AssignedModel {
+                        execution: row.get(0)?,
+                        provider: row.get(1)?,
+                        model: row.get(2)?,
+                    })
+                },
             )
             .optional()?)
     }
