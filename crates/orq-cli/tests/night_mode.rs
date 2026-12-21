@@ -1140,6 +1140,79 @@ fn a_night_assignment_stores_the_configured_identity() {
 }
 
 #[test]
+fn a_renamed_family_cannot_use_the_authorization_of_its_new_name() {
+    let orq = Orq::with_family("claude-fable");
+    orq.install_data();
+    orq.authorized_execution("E1", "noche", json!([{"familia": "claude-fable"}]));
+    let fable = "la familia claude-fable requiere confirmación del usuario en cada lanzamiento";
+    let (_, selection) = orq.selected("E1", &[]);
+    assert_eq!(
+        excluded(&selection, "sim/b"),
+        &json!(format!("modo noche: {fable}"))
+    );
+    assert_eq!(
+        text(&orq.task_assignment("E1", "T1", "b").stderr),
+        night_error(fable)
+    );
+    let unchecked = orq.unchecked_assignment("E1", "b");
+    let output = orq.launch_run("comando", "b", Some(&unchecked));
+    assert_eq!(text(&output.stderr), night_error(fable));
+    assert_eq!(orq.count("asignaciones"), 1);
+}
+
+#[test]
+fn an_assignment_covered_for_one_family_does_not_launch_another() {
+    let orq = Orq::new();
+    orq.edit_models(|models| models[2]["familia"] = json!("claude-fable"));
+    orq.authorized_execution("E1", "noche", json!([{"familia": "claude-fable"}]));
+    orq.authorize("c");
+    let fable = assigned(&orq.task_assignment("E1", "T1", "c"));
+    assert_eq!(orq.stored_authorization(&fable), json!(1));
+    for verb in ["comando", "lanzar"] {
+        let output = orq.launch_run(verb, "b", Some(&fable.to_string()));
+        assert_eq!(output.status.code(), Some(2), "{verb}");
+        assert_eq!(text(&output.stderr), night_error(CONFIRMATION), "{verb}");
+    }
+    assert!(!orq.path("lanzamiento").exists());
+}
+
+#[test]
+fn a_normal_selection_assigns_under_an_authorization_until_its_limit() {
+    let orq = Orq::new();
+    orq.authorized_execution(
+        "E2",
+        "normal",
+        json!([{"familia": "gpt-astra", "tareas": ["T1"], "max_lanzamientos": 1}]),
+    );
+    let forced = ["--forzar", "sim/b", "--motivo", "prueba", "--asignar"];
+    let select = |task: &str| {
+        let output = orq.select_task("E2", task, &forced);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        serde_json::from_str::<Value>(text(&output.stdout)).unwrap()
+    };
+    let first = select("T1");
+    assert_eq!(first["autorizacion_id"], 1);
+    assert!(first.get("requiere_confirmacion_lanzamiento").is_none());
+    assert_eq!(first["asignacion_id"], 1);
+    assert!(first.get("motivo_sin_asignar").is_none());
+    assert_eq!(orq.stored_authorization(&first["asignacion_id"]), json!(1));
+
+    for task in ["T1", "T2"] {
+        let pending = select(task);
+        assert_eq!(pending["requiere_confirmacion_lanzamiento"], true, "{task}");
+        assert!(pending.get("autorizacion_id").is_none(), "{task}");
+        assert_eq!(pending["asignacion_id"], Value::Null, "{task}");
+        assert_eq!(
+            pending["motivo_sin_asignar"], "confirmación por lanzamiento pendiente",
+            "{task}"
+        );
+    }
+    assert_eq!(orq.count("asignaciones"), 1);
+    let history = orq.json(&["historial", "--ejecucion", "E2", "--json"]);
+    assert_eq!(history["autorizaciones"][0]["lanzamientos"], 1);
+}
+
+#[test]
 fn authorizations_show_in_history_and_metrics() {
     let orq = Orq::new();
     orq.authorized_execution(

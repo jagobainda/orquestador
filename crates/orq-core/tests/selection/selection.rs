@@ -1231,6 +1231,52 @@ fn test_exploracion_limitada_al_bajo_riesgo() {
 }
 
 #[test]
+fn exploration_skips_a_confirmation_family_even_when_an_authorization_covers_it() {
+    let mut fixture = Fixture::new();
+    let task = Task {
+        id: Some(json!("T1")),
+        verifiable: true,
+        reversible: true,
+        ..task("documentacion", 1, "baja")
+    };
+    let readings = capacity(80, 80);
+    let prior = [false; 5];
+    let explored = fixture.select(
+        &task,
+        &readings,
+        SelectionOptions {
+            prior_explorations: Some(&prior),
+            ..Default::default()
+        },
+    );
+    assert!(explored.exploration);
+    let reference = chosen(&explored).unwrap();
+    fixture.model_mut(&reference).family = json!("claude-fable");
+    let authorizations = [RegisteredAuthorization {
+        id: 1,
+        authorization: Authorization {
+            family: "claude-fable".into(),
+            tasks: None,
+            max_launches: None,
+        },
+        launches: 0,
+    }];
+    let result = fixture.select(
+        &task,
+        &readings,
+        SelectionOptions {
+            prior_explorations: Some(&prior),
+            authorizations: &authorizations,
+            ..Default::default()
+        },
+    );
+    assert!(
+        !(result.exploration && chosen(&result) == Some(reference.clone())),
+        "{reference}"
+    );
+}
+
+#[test]
 fn test_kimi_habilitado_y_proveedor_deshabilitado() {
     let mut fixture = Fixture::new();
     let result = fixture.select(&implementation(), &capacity(80, 80), Default::default());
