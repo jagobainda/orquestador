@@ -148,7 +148,7 @@ fn automatic(
             provider.id
         ))
     })?;
-    assign(context, &snapshot)
+    assign(context, snapshot)
 }
 
 fn read_snapshot(
@@ -182,7 +182,13 @@ fn read_snapshot(
     }))
 }
 
-fn assign(context: &CommandContext, snapshot: &QuotaSnapshot) -> Result<Reading, CommandError> {
+fn assign(context: &CommandContext, mut snapshot: QuotaSnapshot) -> Result<Reading, CommandError> {
+    if snapshot.source == capacity::ANTIGRAVITY_QUOTA_SOURCE {
+        snapshot
+            .meters
+            .iter_mut()
+            .for_each(capacity::flag_unstarted_window);
+    }
     let budgets = context
         .budgets_in_document_order()
         .map_err(|error| CommandError::Invalid(error.to_string()))?;
@@ -225,11 +231,14 @@ fn assign(context: &CommandContext, snapshot: &QuotaSnapshot) -> Result<Reading,
             .iter()
             .map(|&index| {
                 let meter = &snapshot.meters[index];
-                WINDOW_KEYS
+                let mut window = WINDOW_KEYS
                     .iter()
                     .map(|key| ((*key).to_owned(), field(meter, key).clone()))
-                    .collect::<Map<_, _>>()
-                    .into()
+                    .collect::<Map<_, _>>();
+                if let Some(flag) = meter.get(capacity::UNSTARTED_WINDOW) {
+                    window.insert(capacity::UNSTARTED_WINDOW.into(), flag.clone());
+                }
+                window.into()
             })
             .collect();
         observations.push((
@@ -268,7 +277,7 @@ fn assign(context: &CommandContext, snapshot: &QuotaSnapshot) -> Result<Reading,
         .collect();
     warnings.extend(snapshot.warnings.iter().cloned());
     Ok(Reading {
-        observation: serde_json::to_value(snapshot)?,
+        observation: serde_json::to_value(&snapshot)?,
         observations,
         warnings: Some((snapshot.provider.clone(), warnings)),
         missing_meter_warnings,
