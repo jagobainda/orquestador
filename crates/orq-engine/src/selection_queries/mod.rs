@@ -170,6 +170,10 @@ pub fn select_task(
         _ => None,
     };
     let installed_families = night_execution.map(|_| context.installed_families());
+    let authorizations = match (request.execution, history.as_ref()) {
+        (Some(execution), Some(history)) => history.execution_authorizations(execution)?,
+        _ => Vec::new(),
+    };
     let assignments = assignments(history.as_ref(), None, None)?;
     let state = model_state(history.as_ref())?;
     let descriptors = context.descriptors();
@@ -190,6 +194,7 @@ pub fn select_task(
                 model_state: Some(&state),
                 night_execution,
                 installed_families: installed_families.as_ref(),
+                authorizations: &authorizations,
             },
             now: Utc::now(),
         },

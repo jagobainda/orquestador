@@ -147,8 +147,57 @@ impl Orq {
             .to_string()
     }
 
+    fn task(&self, execution: &str, task: &str) {
+        self.record(
+            "tarea",
+            json!({"ejecucion_id": execution, "id": task, "rol": "implementacion",
+                   "categorias": ["testing"], "complejidad": 2, "criticidad": "media"}),
+        );
+    }
+
+    fn authorized_execution(&self, id: &str, mode: &str, authorizations: Value) {
+        self.record(
+            "ejecucion",
+            json!({"id": id, "orquestador_proveedor": "sim", "orquestador_modelo": "a",
+                   "modo": mode, "autorizaciones": authorizations}),
+        );
+        self.task(id, "T1");
+        self.task(id, "T2");
+        for model in ["a", "b"] {
+            self.json(&[
+                "modelo",
+                "autorizar",
+                "--proveedor",
+                "sim",
+                "--modelo",
+                model,
+            ]);
+        }
+    }
+
+    fn task_assignment(&self, execution: &str, task: &str, model: &str) -> Output {
+        let mut data = assignment_data(execution, model);
+        data["tarea_id"] = task.into();
+        self.run(&["registrar", "asignacion", "--datos", &data.to_string()])
+    }
+
+    fn stored_authorization(&self, assignment: &Value) -> Value {
+        rusqlite::Connection::open(self.db())
+            .unwrap()
+            .query_row(
+                "SELECT autorizacion_id FROM asignaciones WHERE id=?",
+                [assignment.as_i64().unwrap()],
+                |row| Ok(json!(row.get::<_, Option<i64>>(0)?)),
+            )
+            .unwrap()
+    }
+
     fn select(&self, execution: &str, extra: &[&str]) -> Output {
-        let task = json!({"id": "T1", "rol": "implementacion", "categorias": ["testing"],
+        self.select_task(execution, "T1", extra)
+    }
+
+    fn select_task(&self, execution: &str, task: &str, extra: &[&str]) -> Output {
+        let task = json!({"id": task, "rol": "implementacion", "categorias": ["testing"],
                           "complejidad": 2, "criticidad": "media"})
         .to_string();
         let capacity = fixture("capacidad.json").display().to_string();
@@ -545,6 +594,255 @@ fn another_configuration_does_not_change_the_installed_model_family_at_night() {
     let orq = Orq::with_family("otra");
     orq.install_data();
     assert_night_barrier_holds_for_b(&orq);
+}
+
+fn assigned(output: &Output) -> Value {
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    serde_json::from_str::<Value>(text(&output.stdout)).unwrap()["asignacion_id"].clone()
+}
+
+#[test]
+fn registered_authorizations_are_validated_before_writing() {
+    let orq = Orq::new();
+    let execution = |authorizations: Value| {
+        json!({"id": "E1", "orquestador_proveedor": "sim", "orquestador_modelo": "a",
+               "autorizaciones": authorizations})
+    };
+    let prefix = "error: ejecucion.autorizaciones";
+    for (authorizations, message) in [
+        (
+            json!({"familia": "gpt-astra"}),
+            format!("{prefix}: tipo no válido (objeto), se esperaba una lista\n"),
+        ),
+        (
+            json!(["gpt-astra"]),
+            format!("{prefix}[0]: tipo no válido (cadena), se esperaba un objeto\n"),
+        ),
+        (
+            json!([{"familia": "a"}]),
+            format!("{prefix}[0].familia: a no requiere confirmación por lanzamiento\n"),
+        ),
+        (
+            json!([{"tareas": ["T1"]}]),
+            format!("{prefix}[0].familia es obligatoria\n"),
+        ),
+        (
+            json!([{"familia": "gpt-astra", "proveedor": "sim"}]),
+            format!("{prefix}[0].proveedor: clave desconocida\n"),
+        ),
+        (
+            json!([{"familia": "claude-fable"}, {"familia": "gpt-astra", "tareas": []}]),
+            format!(
+                "{prefix}[1].tareas: debe ser una lista no vacía de IDs de tarea sin repetir\n"
+            ),
+        ),
+        (
+            json!([{"familia": "gpt-astra", "tareas": ["T1", "T1"]}]),
+            format!(
+                "{prefix}[0].tareas: debe ser una lista no vacía de IDs de tarea sin repetir\n"
+            ),
+        ),
+        (
+            json!([{"familia": "gpt-astra", "max_lanzamientos": 0}]),
+            format!("{prefix}[0].max_lanzamientos: debe ser un entero mayor o igual que 1\n"),
+        ),
+        (
+            json!([{"familia": "gpt-astra"}, {"familia": "gpt-astra", "tareas": ["T1"]}]),
+            format!(
+                "{prefix}[1].familia: gpt-astra ya tiene otra autorización en esta ejecución\n"
+            ),
+        ),
+    ] {
+        assert_eq!(
+            orq.record_rejected("ejecucion", execution(authorizations)),
+            message
+        );
+    }
+    assert_eq!(orq.count("ejecuciones"), 0);
+    assert_eq!(orq.count("autorizaciones_ejecucion"), 0);
+}
+
+#[test]
+fn registered_authorizations_never_change_once_recorded() {
+    let orq = Orq::new();
+    let execution = |id: &str, authorizations: Option<Value>| {
+        let mut data = json!({"id": id, "orquestador_proveedor": "sim", "orquestador_modelo": "a"});
+        if let Some(authorizations) = authorizations {
+            data["autorizaciones"] = authorizations;
+        }
+        data
+    };
+    let granted = json!([
+        {"familia": "gpt-astra", "tareas": ["T2", "T1"], "max_lanzamientos": 2},
+        {"familia": "claude-fable"}
+    ]);
+    orq.record("ejecucion", execution("E1", Some(granted)));
+    for same in [
+        None,
+        Some(json!([
+            {"familia": "claude-fable", "max_lanzamientos": null},
+            {"familia": "gpt-astra", "tareas": ["T1", "T2"], "max_lanzamientos": 2}
+        ])),
+    ] {
+        assert_eq!(
+            orq.record("ejecucion", execution("E1", same)),
+            json!({"ejecucion_id": "E1"})
+        );
+    }
+    let other = "error: la ejecución E1 ya existe con otras autorizaciones\n";
+    for different in [
+        json!([]),
+        json!([{"familia": "claude-fable"}]),
+        json!([{"familia": "claude-fable"}, {"familia": "gpt-astra", "tareas": ["T1", "T2"]}]),
+        json!([
+            {"familia": "claude-fable"},
+            {"familia": "gpt-astra", "tareas": ["T1", "T2", "T3"], "max_lanzamientos": 2}
+        ]),
+        json!([
+            {"familia": "claude-fable"},
+            {"familia": "gemini-carbon"},
+            {"familia": "gpt-astra", "tareas": ["T1", "T2"], "max_lanzamientos": 2}
+        ]),
+    ] {
+        assert_eq!(
+            orq.record_rejected("ejecucion", execution("E1", Some(different))),
+            other
+        );
+    }
+    orq.record("ejecucion", execution("E2", None));
+    orq.record("ejecucion", execution("E2", Some(json!([]))));
+    assert_eq!(
+        orq.record_rejected(
+            "ejecucion",
+            execution("E2", Some(json!([{"familia": "gpt-astra"}])))
+        ),
+        "error: la ejecución E2 ya existe con otras autorizaciones\n"
+    );
+    assert_eq!(orq.count("autorizaciones_ejecucion"), 2);
+}
+
+#[test]
+fn a_night_authorization_covers_only_its_tasks_and_launch_limit() {
+    let orq = Orq::new();
+    orq.authorized_execution(
+        "E1",
+        "noche",
+        json!([{"familia": "gpt-astra", "tareas": ["T1"], "max_lanzamientos": 2}]),
+    );
+    let (stdout, chosen) = orq.selected("E1", &["--excluir", "sim/a"]);
+    assert_eq!(chosen["elegido"]["modelo"], "b");
+    assert!(
+        stdout.contains("\"autorizacion_pendiente\": null,\n  \"autorizacion_id\": 1,\n"),
+        "{stdout}"
+    );
+    assert!(chosen.get("requiere_confirmacion_lanzamiento").is_none());
+    let (_, forced) = orq.selected("E1", &["--forzar", "sim/b", "--motivo", "prueba"]);
+    assert_eq!(forced["autorizacion_id"], 1);
+
+    let other_task = orq.select_task("E1", "T2", &["--excluir", "sim/a"]);
+    let other_task: Value = serde_json::from_str(text(&other_task.stdout)).unwrap();
+    assert_eq!(other_task["elegido"], Value::Null);
+    assert_eq!(
+        excluded(&other_task, "sim/b"),
+        &json!(format!("modo noche: {CONFIRMATION}"))
+    );
+    assert_eq!(
+        text(&orq.task_assignment("E1", "T2", "b").stderr),
+        night_error(CONFIRMATION)
+    );
+
+    let first = assigned(&orq.task_assignment("E1", "T1", "b"));
+    assert_eq!(orq.stored_authorization(&first), json!(1));
+    for verb in ["comando", "lanzar"] {
+        let output = orq.launch_run(verb, "b", Some(&first.to_string()));
+        assert!(output.status.success(), "{verb}: {}", text(&output.stderr));
+    }
+    let second = assigned(&orq.task_assignment("E1", "T1", "b"));
+    assert_eq!(orq.stored_authorization(&second), json!(1));
+    let output = orq.launch_run("comando", "b", Some(&second.to_string()));
+    assert!(output.status.success(), "{}", text(&output.stderr));
+
+    let exhausted = "la autorización 1 de gpt-astra ya agotó sus 2 lanzamientos";
+    let third = orq.task_assignment("E1", "T1", "b");
+    assert_eq!(third.status.code(), Some(2));
+    assert_eq!(text(&third.stderr), night_error(exhausted));
+    let (_, after) = orq.selected("E1", &[]);
+    assert_eq!(
+        excluded(&after, "sim/b"),
+        &json!(format!("modo noche: {exhausted}"))
+    );
+    let plain = assigned(&orq.task_assignment("E1", "T1", "a"));
+    assert_eq!(orq.stored_authorization(&plain), Value::Null);
+    let output = orq.launch_run("comando", "b", Some(&plain.to_string()));
+    assert_eq!(text(&output.stderr), night_error(CONFIRMATION));
+    assert_eq!(orq.count("asignaciones"), 3);
+}
+
+#[test]
+fn concurrent_assignments_never_exceed_the_launch_limit() {
+    let orq = Orq::new();
+    orq.authorized_execution(
+        "E1",
+        "noche",
+        json!([{"familia": "gpt-astra", "max_lanzamientos": 1}]),
+    );
+    let outputs: Vec<Output> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..4)
+            .map(|_| scope.spawn(|| orq.task_assignment("E1", "T1", "b")))
+            .collect();
+        workers
+            .into_iter()
+            .map(|worker| worker.join().unwrap())
+            .collect()
+    });
+    let accepted = outputs
+        .iter()
+        .filter(|output| output.status.success())
+        .count();
+    assert_eq!(accepted, 1);
+    assert_eq!(orq.count("asignaciones"), 1);
+}
+
+#[test]
+fn a_normal_authorization_replaces_the_launch_confirmation() {
+    let orq = Orq::new();
+    orq.authorized_execution("E2", "normal", json!([{"familia": "gpt-astra"}]));
+    orq.authorized_execution("E3", "normal", json!([]));
+    let (_, covered) = orq.selected("E2", &["--forzar", "sim/b", "--motivo", "prueba"]);
+    assert!(covered.get("requiere_confirmacion_lanzamiento").is_none());
+    assert_eq!(covered["autorizacion_id"], 1);
+    assert!(
+        !covered["explicacion"]
+            .as_str()
+            .unwrap()
+            .contains("Confirmación:")
+    );
+    let (_, uncovered) = orq.selected("E3", &["--forzar", "sim/b", "--motivo", "prueba"]);
+    assert_eq!(uncovered["requiere_confirmacion_lanzamiento"], true);
+    assert!(uncovered.get("autorizacion_id").is_none());
+
+    let covered = assigned(&orq.task_assignment("E2", "T2", "b"));
+    assert_eq!(orq.stored_authorization(&covered), json!(1));
+    let mut forged = assignment_data("E3", "b");
+    forged["autorizacion_id"] = json!(1);
+    let forged = orq.record("asignacion", forged)["asignacion_id"].clone();
+    assert_eq!(orq.stored_authorization(&forged), Value::Null);
+    let plain = assigned(&orq.task_assignment("E2", "T1", "a"));
+    assert_eq!(orq.stored_authorization(&plain), Value::Null);
+}
+
+#[test]
+fn a_forged_authorization_id_does_not_open_the_night_barrier() {
+    let orq = Orq::new();
+    orq.authorized_execution("E1", "noche", json!([]));
+    orq.authorized_execution("E2", "normal", json!([{"familia": "gpt-astra"}]));
+    let mut forged = assignment_data("E1", "b");
+    forged["autorizacion_id"] = json!(1);
+    assert_eq!(
+        orq.record_rejected("asignacion", forged),
+        night_error(CONFIRMATION)
+    );
+    assert_eq!(orq.count("asignaciones"), 0);
 }
 
 fn bare_orq(data_dir: &Path, args: &[&str]) -> Output {

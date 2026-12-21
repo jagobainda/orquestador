@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::config::{Config, DEFAULT_LAUNCH_CONFIRMATION_FAMILIES, Policy, find_model};
 
-use super::ModelState;
+use super::{ModelState, RegisteredAuthorization};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub enum ExecutionMode {
@@ -78,20 +78,44 @@ impl InstalledFamilies {
 pub struct LaunchGate<'a> {
     pub policy: &'a Policy,
     pub installed: Option<&'a InstalledFamilies>,
+    pub authorizations: &'a [RegisteredAuthorization],
+    pub task: Option<&'a str>,
 }
 
 pub enum GateDecision<'a> {
     Free,
-    Confirm { family: &'a str },
+    Covered(i64),
+    Confirm {
+        family: &'a str,
+        exhausted: Option<&'a RegisteredAuthorization>,
+    },
 }
 
 impl GateDecision<'_> {
     pub fn reason(&self) -> Option<String> {
         match self {
-            Self::Free => None,
-            Self::Confirm { family } => Some(format!(
+            Self::Free | Self::Covered(_) => None,
+            Self::Confirm {
+                family,
+                exhausted: Some(authorization),
+            } => Some(format!(
+                "la autorización {} de {family} ya agotó sus {} lanzamientos",
+                authorization.id,
+                authorization
+                    .authorization
+                    .max_launches
+                    .unwrap_or(authorization.launches)
+            )),
+            Self::Confirm { family, .. } => Some(format!(
                 "la familia {family} requiere confirmación del usuario en cada lanzamiento"
             )),
+        }
+    }
+
+    pub fn authorization_id(&self) -> Option<i64> {
+        match self {
+            Self::Covered(id) => Some(*id),
+            _ => None,
         }
     }
 }
@@ -103,14 +127,38 @@ impl<'a> LaunchGate<'a> {
         model: &str,
         family: &'c Value,
     ) -> GateDecision<'c> {
-        match self.gated_families(provider, model, family).first() {
-            Some(family) => GateDecision::Confirm { family },
-            None => GateDecision::Free,
+        match self.gated_families(provider, model, family).as_slice() {
+            [] => GateDecision::Free,
+            [family] => {
+                let found = self.authorizations.iter().find(|authorization| {
+                    authorization.authorization.family == *family
+                        && authorization.covers_task(self.task)
+                });
+                match found {
+                    Some(authorization) if !authorization.is_exhausted() => {
+                        GateDecision::Covered(authorization.id)
+                    }
+                    exhausted => GateDecision::Confirm { family, exhausted },
+                }
+            }
+            [family, ..] => GateDecision::Confirm {
+                family,
+                exhausted: None,
+            },
         }
     }
 
     pub fn requires_confirmation(&self, provider: &str, model: &str, family: &Value) -> bool {
         !self.gated_families(provider, model, family).is_empty()
+    }
+
+    pub fn requires_family(&self, family: &str) -> bool {
+        self.policy
+            .confirmation_families()
+            .any(|item| item == family)
+            || self
+                .installed
+                .is_some_and(|installed| installed.families.contains(family))
     }
 
     fn gated_families<'c>(
@@ -125,19 +173,10 @@ impl<'a> LaunchGate<'a> {
         let mut families: Vec<&str> = [family.as_str(), installed]
             .into_iter()
             .flatten()
-            .filter(|family| self.requires(family))
+            .filter(|family| self.requires_family(family))
             .collect();
         families.dedup();
         families
-    }
-
-    fn requires(&self, family: &str) -> bool {
-        self.policy
-            .confirmation_families()
-            .any(|item| item == family)
-            || self
-                .installed
-                .is_some_and(|installed| installed.families.contains(family))
     }
 }
 

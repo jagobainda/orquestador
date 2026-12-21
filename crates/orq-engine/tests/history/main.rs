@@ -180,7 +180,10 @@ fn test_version_de_esquema() {
         .unwrap();
     assert_eq!(
         rejected(History::open(&fixture.path).map(drop)),
-        "histórico con esquema 5, más nuevo que este código (4)"
+        format!(
+            "histórico con esquema {}, más nuevo que este código ({SCHEMA_VERSION})",
+            SCHEMA_VERSION + 1
+        )
     );
 }
 

@@ -22,7 +22,7 @@ pub(crate) use record::normalized_tokens;
 
 pub type Row = Map<String, Value>;
 
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 pub(super) const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
 pub const SOURCES: [&str; 4] = ["usuario", "objetiva", "revision", "orquestador"];
 pub const RESULTS: [&str; 3] = ["exito", "parcial", "fallo"];
@@ -132,11 +132,25 @@ pub const SCHEMA_V4: &str = "
 ALTER TABLE ejecuciones ADD COLUMN modo TEXT NOT NULL DEFAULT 'normal' CHECK (modo IN ('normal', 'noche'));
 ";
 
-static STEPS: [M<'static>; 4] = [
+pub const SCHEMA_V5: &str = "
+CREATE TABLE IF NOT EXISTS autorizaciones_ejecucion (
+  id INTEGER PRIMARY KEY,
+  ejecucion_id TEXT NOT NULL REFERENCES ejecuciones(id),
+  familia TEXT NOT NULL,
+  tareas TEXT,
+  max_lanzamientos INTEGER CHECK (max_lanzamientos IS NULL OR max_lanzamientos >= 1),
+  fecha TEXT NOT NULL,
+  UNIQUE (ejecucion_id, familia)
+);
+ALTER TABLE asignaciones ADD COLUMN autorizacion_id INTEGER REFERENCES autorizaciones_ejecucion(id);
+";
+
+static STEPS: [M<'static>; 5] = [
     M::up(SCHEMA_V1),
     M::up(SCHEMA_V2),
     M::up(SCHEMA_V3),
     M::up(SCHEMA_V4),
+    M::up(SCHEMA_V5),
 ];
 static MIGRATIONS: Migrations<'static> = Migrations::from_slice(&STEPS);
 

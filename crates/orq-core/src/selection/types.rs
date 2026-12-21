@@ -8,7 +8,7 @@ use crate::progress::is_pause_cut;
 use crate::text::boolean_flag;
 use crate::time::parse_utc_timestamp;
 
-use super::{ExecutionMode, InstalledFamilies};
+use super::{ExecutionMode, InstalledFamilies, RegisteredAuthorization};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Task {
@@ -217,6 +217,7 @@ pub struct SelectionOptions<'a> {
     pub model_state: Option<&'a ModelState>,
     pub night_execution: Option<&'a str>,
     pub installed_families: Option<&'a InstalledFamilies>,
+    pub authorizations: &'a [RegisteredAuthorization],
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -405,6 +406,8 @@ pub struct SelectionResult {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub requires_launch_confirmation: bool,
+    #[serde(rename = "autorizacion_id", skip_serializing_if = "Option::is_none")]
+    pub authorization_id: Option<i64>,
     #[serde(rename = "motivo")]
     pub reason: String,
     #[serde(rename = "limitaciones")]

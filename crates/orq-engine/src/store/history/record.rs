@@ -4,7 +4,7 @@ use chrono::Utc;
 use orq_core::config::{CRITICALITIES, Config, same_model, validate_task_taxonomy};
 use orq_core::rounding::round_to;
 use orq_core::secrets::contains_secret;
-use orq_core::selection::ExecutionMode;
+use orq_core::selection::{Authorization, ExecutionMode, RegisteredAuthorization};
 use orq_core::text::{boolean_flag, invalid_type, non_empty_str, quoted_list, value_text};
 use orq_core::time::parse_utc_timestamp;
 use rusqlite::types::Value as SqlValue;
@@ -12,7 +12,9 @@ use rusqlite::{OptionalExtension, params, params_from_iter};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::query::{stored_ban_reason, stored_mode};
+use super::query::{
+    stored_authorizations, stored_ban_reason, stored_mode, stored_registered_authorizations,
+};
 use super::{
     ASSIGNMENT_STATES, History, HistoryError, RESULTS, Row, SOURCES, field, now, rejected,
     required, sql,
@@ -43,6 +45,14 @@ pub struct ModelDecision {
 
 impl History {
     pub fn record_execution(&mut self, data: &Row) -> Result<Value, HistoryError> {
+        self.record_authorized_execution(data, None)
+    }
+
+    pub fn record_authorized_execution(
+        &mut self,
+        data: &Row,
+        authorizations: Option<&[Authorization]>,
+    ) -> Result<Value, HistoryError> {
         for key in ["id", "orquestador_proveedor", "orquestador_modelo"] {
             if non_empty_str(field(data, key)).is_none() {
                 return Err(rejected(format!("ejecucion.{key} es obligatorio")));
@@ -63,13 +73,23 @@ impl History {
             ),
         };
         let tx = self.conn.transaction()?;
-        if let Some(stored) = stored_mode(&tx, &data["id"])?
+        let stored = stored_mode(&tx, &data["id"])?;
+        if let Some(stored) = stored
             && mode.is_some_and(|mode| mode != stored)
         {
             return Err(rejected(format!(
                 "la ejecución {} ya existe con modo {}",
                 value_text(&data["id"]),
                 stored.as_str()
+            )));
+        }
+        if stored.is_some()
+            && let Some(authorizations) = authorizations
+            && authorizations != stored_authorizations(&tx, &data["id"])?
+        {
+            return Err(rejected(format!(
+                "la ejecución {} ya existe con otras autorizaciones",
+                value_text(&data["id"])
             )));
         }
         tx.execute(
@@ -85,6 +105,11 @@ impl History {
                 mode.unwrap_or_default().as_str(),
             ],
         )?;
+        if stored.is_none() {
+            for authorization in authorizations.unwrap_or_default() {
+                insert_authorization(&tx, &data["id"], authorization)?;
+            }
+        }
         tx.commit()?;
         Ok(data["id"].clone())
     }
@@ -140,6 +165,14 @@ impl History {
     }
 
     pub fn record_assignment(&mut self, data: &Row) -> Result<i64, HistoryError> {
+        self.record_authorized_assignment(data, |_| Ok(None))
+    }
+
+    pub fn record_authorized_assignment(
+        &mut self,
+        data: &Row,
+        authorize: impl FnOnce(&[RegisteredAuthorization]) -> Result<Option<i64>, String>,
+    ) -> Result<i64, HistoryError> {
         for key in [
             "ejecucion_id",
             "tarea_id",
@@ -179,6 +212,8 @@ impl History {
         let execution = &data["ejecucion_id"];
         let task = &data["tarea_id"];
         let tx = self.conn.transaction()?;
+        let authorization = authorize(&stored_registered_authorizations(&tx, execution)?)
+            .map_err(HistoryError::Rejected)?;
         if let Some(reason) =
             stored_ban_reason(&tx, &provider, &model, version.unwrap_or_default())?
         {
@@ -232,8 +267,8 @@ impl History {
         )?;
         tx.execute(
             "INSERT INTO asignaciones (ejecucion_id, tarea_id, intento, seleccion_id, proveedor, modelo, \
-             version_modelo, familia, esfuerzo, adaptador, exploracion, escalado_desde, inicio, estado, pid) \
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, 'lanzado', ?)",
+             version_modelo, familia, esfuerzo, adaptador, exploracion, escalado_desde, inicio, estado, pid, \
+             autorizacion_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, 'lanzado', ?, ?)",
             params![
                 sql(execution)?,
                 sql(task)?,
@@ -249,6 +284,7 @@ impl History {
                 escalated_from,
                 or_now(field(data, "inicio"))?,
                 pid,
+                authorization,
             ],
         )?;
         let id = tx.last_insert_rowid();
@@ -572,6 +608,30 @@ fn insert_task(
             complexity,
             sql(&data["criticidad"])?,
             description,
+        ],
+    )?;
+    Ok(())
+}
+
+fn insert_authorization(
+    tx: &rusqlite::Transaction<'_>,
+    execution_id: &Value,
+    authorization: &Authorization,
+) -> Result<(), HistoryError> {
+    let tasks = authorization
+        .tasks
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()?;
+    tx.execute(
+        "INSERT INTO autorizaciones_ejecucion (ejecucion_id, familia, tareas, max_lanzamientos, fecha) \
+         VALUES (?,?,?,?,?)",
+        params![
+            sql(execution_id)?,
+            authorization.family,
+            tasks,
+            authorization.max_launches,
+            now(),
         ],
     )?;
     Ok(())

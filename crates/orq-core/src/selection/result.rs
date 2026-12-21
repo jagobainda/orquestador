@@ -56,6 +56,7 @@ pub(super) fn build_result(
         requires_user_authorization: false,
         pending_authorization: None,
         requires_launch_confirmation: false,
+        authorization_id: None,
         explanation: format!("{task_label}.\nSin selección: {reason}."),
         reason,
         limitations: Vec::new(),
@@ -119,9 +120,10 @@ pub(super) fn build_result(
             "\nAutorización requerida: modelo no registrado aún en la BD interna; preguntar al usuario con AskUserQuestion/ask_question (o equivalente) antes de lanzar, ofreciendo autorizar, banear permanentemente o descartar solo esta vez.",
         );
     }
-    if let GateDecision::Confirm { family } =
-        launch_gate(input).decide(&chosen.provider, &chosen.model, &candidate.model.family)
-    {
+    let gate = launch_gate(input);
+    let decision = gate.decide(&chosen.provider, &chosen.model, &candidate.model.family);
+    result.authorization_id = decision.authorization_id();
+    if let GateDecision::Confirm { family, .. } = decision {
         result.requires_launch_confirmation = true;
         let _ = write!(
             result.explanation,

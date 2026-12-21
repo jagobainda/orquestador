@@ -1,3 +1,4 @@
+mod authorization;
 mod candidates;
 mod escalation;
 mod evidence;
@@ -16,6 +17,7 @@ use candidates::{Candidate, Eligibility, EvidenceClass, rank_equivalents, tier_r
 use escalation::{FailureDecision, decide_after_failure, penalizes};
 use result::{PolicyNumber, build_result, float_text, selection_reason};
 
+pub use authorization::{Authorization, RegisteredAuthorization, parse_authorizations};
 pub use candidates::{PendingModelsInput, pending_models, resolve_integration};
 pub use evidence::{
     AssignmentMetrics, Evaluation, EvaluationOutcome, EvaluationSource, Evidence, EvidenceProfile,
@@ -521,6 +523,8 @@ fn launch_gate<'a>(input: &SelectionInput<'a>) -> LaunchGate<'a> {
     LaunchGate {
         policy: input.policy,
         installed: input.options.installed_families,
+        authorizations: input.options.authorizations,
+        task: input.task.id.as_ref().and_then(Value::as_str),
     }
 }
 

@@ -1,16 +1,17 @@
 use orq_core::config::{CRITICALITIES, find_model};
+use orq_core::selection::{LaunchGate, parse_authorizations};
 use serde_json::{Value, json};
 
 use super::CommandError;
 use super::context::CommandContext;
-use super::night::reject_night_assignment;
-use crate::store::history::Row;
+use super::night::record_gated_assignment;
+use crate::store::history::{History, Row};
 
-pub fn record(context: &CommandContext, kind: &str, mut data: Row) -> Result<Value, CommandError> {
+pub fn record(context: &CommandContext, kind: &str, data: Row) -> Result<Value, CommandError> {
     let mut history = context.write_history()?;
     let ok = json!({"ok": true});
     Ok(match kind {
-        "ejecucion" => json!({"ejecucion_id": history.record_execution(&data)?}),
+        "ejecucion" => json!({"ejecucion_id": record_execution(context, &mut history, &data)?}),
         "fin-ejecucion" => {
             history.finish_execution(&data)?;
             ok
@@ -20,9 +21,7 @@ pub fn record(context: &CommandContext, kind: &str, mut data: Row) -> Result<Val
             ok
         }
         "asignacion" => {
-            complete_model(context, &mut data);
-            reject_night_assignment(context, &history, &data)?;
-            json!({"asignacion_id": history.record_assignment(&data)?})
+            json!({"asignacion_id": record_assignment(context, &mut history, data)?})
         }
         "cierre" => {
             history.record_close(&data, &context.escalation_causes())?;
@@ -37,6 +36,35 @@ pub fn record(context: &CommandContext, kind: &str, mut data: Row) -> Result<Val
             )));
         }
     })
+}
+
+pub fn record_assignment(
+    context: &CommandContext,
+    history: &mut History,
+    mut data: Row,
+) -> Result<i64, CommandError> {
+    complete_model(context, &mut data);
+    record_gated_assignment(context, history, &data)
+}
+
+fn record_execution(
+    context: &CommandContext,
+    history: &mut History,
+    data: &Row,
+) -> Result<Value, CommandError> {
+    let installed = context.installed_families();
+    let gate = LaunchGate {
+        policy: &context.policy,
+        installed: Some(&installed),
+        authorizations: &[],
+        task: None,
+    };
+    let authorizations = parse_authorizations(
+        data.get("autorizaciones").unwrap_or(&Value::Null),
+        |family| gate.requires_family(family),
+    )
+    .map_err(CommandError::Rejected)?;
+    Ok(history.record_authorized_execution(data, authorizations.as_deref())?)
 }
 
 fn complete_model(context: &CommandContext, data: &mut Row) {

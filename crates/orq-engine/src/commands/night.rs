@@ -1,6 +1,6 @@
 use orq_core::config::find_model;
 use orq_core::selection::{
-    ExecutionMode, LaunchGate, NightCandidate, night_mode_reason, night_mode_rejection,
+    ExecutionMode, LaunchGate, ModelState, NightCandidate, night_mode_reason, night_mode_rejection,
 };
 use serde_json::Value;
 
@@ -22,43 +22,39 @@ pub(super) fn reject_night_launch(
     };
     let (history, execution) = found
         .ok_or_else(|| CommandError::Rejected(format!("asignación {assignment} inexistente")))?;
-    reject_night_model(context, history, &execution, candidate, Some(assignment))
-}
-
-fn reject_night_model(
-    context: &CommandContext,
-    history: &History,
-    execution: &str,
-    candidate: &NightCandidate<'_>,
-    own_assignment: Option<i64>,
-) -> Result<(), CommandError> {
-    if history.execution_mode(execution)? != Some(ExecutionMode::Night) {
+    if history.execution_mode(&execution)? != Some(ExecutionMode::Night) {
         return Ok(());
     }
-    let state = history.model_states_without(own_assignment)?.into();
+    let state = history.model_states_without(Some(assignment))?.into();
     let installed = context.installed_families();
+    let held: Vec<_> = history
+        .assignment_authorization(assignment)?
+        .into_iter()
+        .collect();
     let gate = LaunchGate {
         policy: &context.policy,
         installed: Some(&installed),
+        authorizations: &held,
+        task: None,
     };
     match night_mode_reason(&gate, &state, candidate) {
         Some(reason) => Err(CommandError::Rejected(night_mode_rejection(
-            execution, &reason,
+            &execution, &reason,
         ))),
         None => Ok(()),
     }
 }
 
-pub(super) fn reject_night_assignment(
+pub(super) fn record_gated_assignment(
     context: &CommandContext,
-    history: &History,
+    history: &mut History,
     data: &Row,
-) -> Result<(), CommandError> {
+) -> Result<i64, CommandError> {
     let text = |key: &str| data.get(key).and_then(Value::as_str);
     let (Some(execution), Some(provider), Some(model)) =
         (text("ejecucion_id"), text("proveedor"), text("modelo"))
     else {
-        return Ok(());
+        return Ok(history.record_assignment(data)?);
     };
     let given = |key: &str| data.get(key).unwrap_or(&Value::Null);
     let candidate = match find_model(&context.config, provider, model) {
@@ -75,5 +71,27 @@ pub(super) fn reject_night_assignment(
             version: given("version_modelo"),
         },
     };
-    reject_night_model(context, history, execution, &candidate, None)
+    let night = history.execution_mode(execution)? == Some(ExecutionMode::Night);
+    let installed = night.then(|| context.installed_families());
+    let state: ModelState = if night {
+        history.model_states()?.into()
+    } else {
+        ModelState::default()
+    };
+    Ok(
+        history.record_authorized_assignment(data, |authorizations| {
+            let gate = LaunchGate {
+                policy: &context.policy,
+                installed: installed.as_ref(),
+                authorizations,
+                task: text("tarea_id"),
+            };
+            if night && let Some(reason) = night_mode_reason(&gate, &state, &candidate) {
+                return Err(night_mode_rejection(execution, &reason));
+            }
+            Ok(gate
+                .decide(candidate.provider, candidate.model, candidate.family)
+                .authorization_id())
+        })?,
+    )
 }

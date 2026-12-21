@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use orq_core::progress::{DurationSample, ExecutionTask, ProgressAttempt};
-use orq_core::selection::{ExecutionMode, ModelState};
+use orq_core::selection::{Authorization, ExecutionMode, ModelState, RegisteredAuthorization};
 use orq_core::text::value_text;
 use rusqlite::types::{Value as SqlValue, ValueRef};
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
@@ -12,6 +12,9 @@ use super::{History, HistoryError, Row, json_value, rejected, sql, user_version}
 
 const UNSPECIFIED_BAN_REASON: &str = "decisión del usuario";
 const MODE_SCHEMA: i64 = 4;
+const AUTHORIZATION_SCHEMA: i64 = 5;
+const AUTHORIZATION_COLUMNS: &str = "au.id, au.familia, au.tareas, au.max_lanzamientos, \
+     (SELECT COUNT(*) FROM asignaciones a WHERE a.autorizacion_id = au.id)";
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ModelKey {
@@ -83,6 +86,36 @@ impl History {
         execution_id: &str,
     ) -> Result<Option<ExecutionMode>, HistoryError> {
         stored_mode(&self.conn, &execution_id.into())
+    }
+
+    pub fn execution_authorizations(
+        &self,
+        execution_id: &str,
+    ) -> Result<Vec<RegisteredAuthorization>, HistoryError> {
+        stored_registered_authorizations(&self.conn, &execution_id.into())
+    }
+
+    pub fn assignment_authorization(
+        &self,
+        assignment_id: i64,
+    ) -> Result<Option<RegisteredAuthorization>, HistoryError> {
+        if user_version(&self.conn)? < AUTHORIZATION_SCHEMA {
+            return Ok(None);
+        }
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT au.id, au.familia FROM autorizaciones_ejecucion au \
+                 JOIN asignaciones a ON a.autorizacion_id = au.id WHERE a.id=?",
+                [assignment_id],
+                |row| {
+                    Ok(RegisteredAuthorization::held_by_assignment(
+                        row.get(0)?,
+                        row.get(1)?,
+                    ))
+                },
+            )
+            .optional()?)
     }
 
     pub fn assignment_execution(&self, assignment_id: i64) -> Result<Option<String>, HistoryError> {
@@ -431,6 +464,50 @@ pub(super) fn stored_mode(
             })
         })
         .transpose()
+}
+
+pub(super) fn stored_registered_authorizations(
+    conn: &Connection,
+    execution_id: &Value,
+) -> Result<Vec<RegisteredAuthorization>, HistoryError> {
+    if user_version(conn)? < AUTHORIZATION_SCHEMA {
+        return Ok(Vec::new());
+    }
+    let mut statement = conn.prepare(&format!(
+        "SELECT {AUTHORIZATION_COLUMNS} FROM autorizaciones_ejecucion au WHERE au.ejecucion_id=? \
+         ORDER BY au.familia"
+    ))?;
+    let rows = statement.query_map([sql(execution_id)?], registered_authorization)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub(super) fn stored_authorizations(
+    conn: &Connection,
+    execution_id: &Value,
+) -> Result<Vec<Authorization>, HistoryError> {
+    Ok(stored_registered_authorizations(conn, execution_id)?
+        .into_iter()
+        .map(|registered| registered.authorization)
+        .collect())
+}
+
+fn registered_authorization(row: &rusqlite::Row<'_>) -> rusqlite::Result<RegisteredAuthorization> {
+    let tasks = row
+        .get::<_, Option<String>>(2)?
+        .map(|text| serde_json::from_str(&text))
+        .transpose()
+        .map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, error.into())
+        })?;
+    Ok(RegisteredAuthorization {
+        id: row.get(0)?,
+        authorization: Authorization {
+            family: row.get(1)?,
+            tasks,
+            max_launches: row.get(3)?,
+        },
+        launches: row.get(4)?,
+    })
 }
 
 fn model_key(row: &rusqlite::Row<'_>, start: usize) -> rusqlite::Result<ModelKey> {
