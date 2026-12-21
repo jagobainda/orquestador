@@ -450,6 +450,51 @@ fn provider_contract_parent_components_in_toolchain_roots_are_ignored_before_fil
 }
 
 #[test]
+fn provider_contract_redirected_rust_sources_are_absent_from_argv() {
+    let temp = tempfile::tempdir().unwrap();
+    let cargo_home = temp.path().join(".cargo");
+    let sysroot = temp.path().join("toolchain");
+    let cargo_sources = cargo_home.join("registry").join("src");
+    let rust_sources = sysroot.join("lib").join("rustlib").join("src");
+    let files = Arc::new(ToolchainFiles {
+        canonical_paths: HashMap::from([
+            (cargo_home.clone(), cargo_home.clone()),
+            (sysroot.clone(), sysroot.clone()),
+            (cargo_sources.clone(), cargo_home.clone()),
+            (rust_sources.clone(), cargo_home.clone()),
+        ]),
+        ..ToolchainFiles::default()
+    });
+
+    let args = toolchain_args(&text(&cargo_home), &text(&sysroot), files.clone());
+    assert!(!args.iter().any(|arg| arg == "--add-dir"), "{args:?}");
+    assert_eq!(
+        *files.lookups.lock().unwrap(),
+        [sysroot, rust_sources, cargo_home, cargo_sources]
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn provider_contract_toolchain_base_resolved_to_unc_is_absent_from_argv() {
+    let temp = tempfile::tempdir().unwrap();
+    let cargo_home = temp.path().join(".cargo");
+    let cargo_sources = cargo_home.join("registry").join("src");
+    let remote = PathBuf::from(r"\\?\UNC\fixture\share");
+    let files = Arc::new(ToolchainFiles {
+        canonical_paths: HashMap::from([
+            (cargo_home.clone(), remote.clone()),
+            (cargo_sources, remote.join("registry").join("src")),
+        ]),
+        ..ToolchainFiles::default()
+    });
+
+    let args = toolchain_args(&text(&cargo_home), "", files.clone());
+    assert!(!args.iter().any(|arg| arg == "--add-dir"), "{args:?}");
+    assert_eq!(*files.lookups.lock().unwrap(), [cargo_home]);
+}
+
+#[test]
 fn provider_contract_read_only_launch_uses_cargo_home_when_rustc_is_unavailable() {
     let (home, _) = skill_home(false, false);
     let cargo_home = home.path().join("custom cargo home");

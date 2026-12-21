@@ -176,12 +176,16 @@ fn source_dir(root: &Path, relative: &str, io: &ProviderIo) -> Option<PathBuf> {
         return None;
     }
     let relative = Path::new(relative);
-    let mut path: PathBuf = root.components().collect();
+    let root: PathBuf = root.components().collect();
+    let mut path = root.clone();
     path.extend(relative);
     path.to_str()?;
-    let mut expected = io.files.canonicalize(root)?;
+    let mut expected = io.files.canonicalize(&root)?;
+    if !local_absolute(&expected) {
+        return None;
+    }
     expected.extend(relative);
-    (io.files.is_dir(&path) && io.files.canonicalize(&path)? == expected).then_some(path)
+    (io.files.canonicalize(&path)? == expected && io.files.is_dir(&path)).then_some(path)
 }
 
 fn local_absolute(path: &Path) -> bool {
