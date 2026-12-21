@@ -1,10 +1,18 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { expect, test } from "@playwright/test";
 
-import { binaries } from "../../fixtures/app";
+import { binaries, repoRoot } from "../../fixtures/app";
 import {
   createSandbox,
   runOrq,
@@ -196,6 +204,149 @@ test("night mode: a scheduled check and an unattended execution only launch auth
       codigo_salida: 0,
     });
     expect(readFileSync(report, "utf8")).toContain("Encargo T1");
+  } finally {
+    sandbox.remove();
+  }
+});
+
+test("night mode: an Astra authorization assigns and launches only the covered task", async () => {
+  const { parsePrompt, launchArgv } = await import(
+    pathToFileURL(
+      join(repoRoot, "claude-plugin", "orquestador", "hooks", "launch.ts"),
+    ).href
+  );
+  const sandbox = createSandbox();
+  try {
+    seedConfiguration(sandbox.dataDir);
+    const root = dirname(sandbox.dataDir);
+    const fakeBin = join(root, "bin");
+    mkdirSync(fakeBin);
+    const fakeCodex = join(
+      fakeBin,
+      process.platform === "win32" ? "codex.exe" : "codex",
+    );
+    copyFileSync(process.execPath, fakeCodex);
+    chmodSync(fakeCodex, 0o755);
+    sandbox.environment.PATH = fakeBin;
+    writeFileSync(
+      join(sandbox.projectDir, "exec"),
+      `const { readFileSync } = require("node:fs");
+const args = process.argv.slice(2);
+const model = args[args.indexOf("-m") + 1];
+const text = model + ": " + readFileSync(0, "utf8");
+console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text } }));
+`,
+    );
+
+    const installedPolicy = join(sandbox.dataDir, "politica.json");
+    const policy = JSON.parse(readFileSync(installedPolicy, "utf8"));
+    policy.familias_confirmacion_lanzamiento = [];
+    const alternatePolicy = join(root, "otra politica.json");
+    writeFileSync(alternatePolicy, JSON.stringify(policy));
+    const model = "gpt-6.2-astra";
+    const orq = (...args: string[]) => runOrq(sandbox, args);
+    orq("modelo", "autorizar", "--proveedor", "codex", "--modelo", model);
+    orq(
+      "registrar",
+      "ejecucion",
+      "--datos",
+      JSON.stringify({
+        id: "E2",
+        orquestador_proveedor: "claude",
+        orquestador_modelo: "claude-opus-5-5",
+        modo: "noche",
+        autorizaciones: [{ familia: "gpt-astra", tareas: ["X"] }],
+      }),
+    );
+    const capacity = join(root, "capacidad.json");
+    orq(
+      "cuota",
+      "--presupuesto",
+      "codex-suscripcion",
+      "--restante",
+      "80",
+      "--capacidad",
+      capacity,
+    );
+    const select = (id: string) =>
+      orq(
+        `--politica=${alternatePolicy}`,
+        "seleccionar",
+        "--tarea",
+        JSON.stringify({
+          id,
+          rol: "implementacion",
+          categorias: ["implementacion"],
+          complejidad: 2,
+          criticidad: "media",
+        }),
+        "--capacidad",
+        capacity,
+        "--ejecucion",
+        "E2",
+        "--asignar",
+      ) as {
+        asignacion_id: number | null;
+        autorizacion_id?: number;
+        elegido: { proveedor: string; modelo: string } | null;
+        candidatos: Candidate[];
+      };
+
+    const selection = select("X");
+    expect(selection.elegido).toMatchObject({
+      proveedor: "codex",
+      modelo: model,
+    });
+    expect(selection.asignacion_id).toEqual(expect.any(Number));
+    expect(selection.autorizacion_id).toEqual(expect.any(Number));
+    const header = {
+      modelo: model,
+      rol: "implementacion",
+      repo: sandbox.projectDir,
+      meta: join(root, "meta.json"),
+      salida: join(root, "informe.md"),
+      politica: alternatePolicy,
+      asignacion: selection.asignacion_id,
+    };
+    const prompt = parsePrompt(`${JSON.stringify(header)}\nEncargo X`);
+    if ("error" in prompt) throw new Error(prompt.error);
+    const [executable, ...argv] = launchArgv(binaries.orq, "codex", prompt);
+    expect(argv[0]).toBe(`--politica=${alternatePolicy}`);
+    expect(argv).toContain(`--asignacion=${selection.asignacion_id}`);
+    const launch = spawnSync(executable, argv, {
+      env: sandbox.environment,
+      cwd: header.repo,
+      input: prompt.stdinBrief,
+      encoding: "utf8",
+    });
+    expect(launch.status, launch.stderr).toBe(0);
+    expect(JSON.parse(launch.stdout)).toMatchObject({
+      asignacion_id: selection.asignacion_id,
+      estado: "terminado",
+      codigo_salida: 0,
+    });
+    expect(readFileSync(header.salida, "utf8")).toContain(
+      `${model}: Encargo X`,
+    );
+
+    const uncovered = select("Y");
+    expect(uncovered.asignacion_id).toBeNull();
+    expect(uncovered.candidatos).toContainEqual({
+      ref: `codex/${model}`,
+      excluido: `modo noche: ${CONFIRMATION}`,
+    });
+    expect(orq("historial", "--ejecucion", "E2", "--json")).toMatchObject({
+      asignaciones: [
+        {
+          id: selection.asignacion_id,
+          tarea_id: "X",
+          modelo: model,
+          estado: "terminado",
+          autorizacion_id: selection.autorizacion_id,
+        },
+      ],
+      autorizaciones: [{ id: selection.autorizacion_id, lanzamientos: 1 }],
+    });
   } finally {
     sandbox.remove();
   }
