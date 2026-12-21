@@ -48,12 +48,13 @@ Each ADR records one non-obvious decision. Add the next number and a row here wh
 | [0042](0042-worker-display-model-and-native-close.md) | Worker display model and native close |  |
 | [0043](0043-launch-outcome-and-quota-warning.md) | Launch outcome and quota warning |  |
 | [0044](0044-selection-overrides.md) | Selection overrides |  |
-| [0045](0045-launch-confirmation-families.md) | Launch confirmation families |  |
+| [0045](0045-launch-confirmation-families.md) | Launch confirmation families | [0054](0054-registered-launch-authorizations.md) in part |
 | [0046](0046-readable-skill-roots.md) | Readable skill roots |  |
 | [0047](0047-worker-token-usage.md) | Worker token usage |  |
 | [0048](0048-reviewer-model-identity.md) | Reviewer model identity |  |
 | [0049](0049-unsafe-inventory-and-lints.md) | Unsafe inventory and lints |  |
 | [0050](0050-provider-modules-outside-macros.md) | Provider modules outside macros |  |
 | [0051](0051-retire-python-prototype.md) | Retire the Python prototype |  |
-| [0052](0052-scheduled-start-and-night-mode.md) | Scheduled start and night mode |  |
+| [0052](0052-scheduled-start-and-night-mode.md) | Scheduled start and night mode | [0054](0054-registered-launch-authorizations.md) in part |
 | [0053](0053-pause-and-progress.md) | Pause cuts and progress estimation |  |
+| [0054](0054-registered-launch-authorizations.md) | Registered launch authorizations |  |

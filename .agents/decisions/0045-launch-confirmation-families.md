@@ -1,5 +1,7 @@
 # Launch confirmation families
 
+Partly superseded by [ADR 0054](0054-registered-launch-authorizations.md): a launch covered by a registered authorization no longer emits `requiere_confirmacion_lanzamiento`.
+
 ## Context
 
 The runtime skill requires explicit user confirmation before every launch of top-tier model families (`claude-fable`, `gpt-astra` and `gemini-carbon`). Selection had no policy rule for those families, so controlled exploration could pick an unevaluated model such as `codex/gpt-6.3-astra` on a routine medium-criticality task even when a demonstrated equivalent was available.

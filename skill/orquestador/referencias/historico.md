@@ -21,11 +21,12 @@ El histórico queda fuera del alcance asignado a cada trabajador. El orquestador
 | `ejecuciones` | ID, fecha, proveedor/modelo/versión del orquestador, ruta del scratchpad, estado, modo (`normal` \| `noche`) |
 | `tareas` | Rol, categorías, subcategoría, complejidad, criticidad, descripción ≤ 200 caracteres |
 | `selecciones` | Elegido, acción, exploración, confianza, motivo y resumen de candidatos |
-| `asignaciones` | Intento, proveedor, modelo, versión, familia, esfuerzo, adaptador, exploración, escalado desde, inicio/fin/duración, estado, causa de fallo, código de salida, PID, métricas, evidencias |
+| `asignaciones` | Intento, proveedor, modelo, versión, familia, esfuerzo, adaptador, exploración, escalado desde, inicio/fin/duración, estado, causa de fallo, código de salida, PID, métricas, evidencias, autorización registrada que la cubrió |
 | `evaluaciones` | Fuente, evaluador, confianza, resultado, calidad, cumplimiento de requisitos e instrucciones, pruebas superadas/fallidas, iteraciones, correcciones, intervenciones humanas, notas ≤ 500, evidencias |
 | `autorizaciones_modelos` | Proveedor, modelo, versión (o `''` para baneo global de todas las versiones), estado (`autorizado` \| `baneado`), fecha y motivo |
+| `autorizaciones_ejecucion` | Ejecución, familia, tareas (o toda la ejecución), máximo de lanzamientos y fecha |
 
-El esquema va por la versión 4, que añadió `modo` a `ejecuciones`. Un histórico anterior que se consulta sin migrar o es de solo lectura se lee con todas sus ejecuciones en modo `normal`.
+El esquema va por la versión 5, que añadió `autorizaciones_ejecucion` y `autorizacion_id` en `asignaciones`; la 4 añadió `modo` a `ejecuciones`. Un histórico v4 de solo lectura se consulta sin migrar, sin autorizaciones; uno anterior de solo lectura necesita su migración y falla. Un `orq` anterior a la versión 5 se niega a abrir un histórico migrado.
 
 Las intervenciones humanas son veces que el usuario tuvo que desbloquear, corregir o rehacer algo del trabajador. Las evidencias son referencias (nombres o rutas del scratchpad: informes, logs, capturas), no su contenido.
 
@@ -45,14 +46,32 @@ Campos por tipo (`orq registrar --help` muestra lo mismo). Las claves desconocid
 
 | Tipo | Obligatorios | Opcionales y valores | Respuesta |
 | --- | --- | --- | --- |
-| `ejecucion` | `id`, `orquestador_proveedor`, `orquestador_modelo` | `orquestador_version`, `fecha` (ahora por defecto), `scratchpad` (≤ 300), `modo` (`normal` por defecto \| `noche`; si la ejecución ya existe con otro modo, código 2) | `{ejecucion_id}` |
+| `ejecucion` | `id`, `orquestador_proveedor`, `orquestador_modelo` | `orquestador_version`, `fecha` (ahora por defecto), `scratchpad` (≤ 300), `modo` (`normal` por defecto \| `noche`; si la ejecución ya existe con otro modo, código 2), `autorizaciones` ([autorizaciones registradas](#autorizaciones-registradas)) | `{ejecucion_id}` |
 | `tarea` | `ejecucion_id`, `id`, `rol`, `categorias` (lista no vacía de la taxonomía), `complejidad` (1–5), `criticidad` (`baja`\|`media`\|`alta`\|`critica`) | `subcategoria` (de una de sus categorías), `descripcion` (≤ 200) | `{ok}` |
-| `asignacion` | `ejecucion_id`, `tarea_id`, `proveedor`, `modelo`, `adaptador` (`claude-agent`, `claude-cli`, `codex-cli`, `kimi-cli`, `antigravity-cli`) | `version_modelo` y `familia` (de la configuración si faltan), `esfuerzo`, `exploracion` (booleano), `escalado_desde`, `seleccion_id`, `inicio`, `pid` | `{asignacion_id}` |
+| `asignacion` | `ejecucion_id`, `tarea_id`, `proveedor`, `modelo`, `adaptador` (`claude-agent`, `claude-cli`, `codex-cli`, `kimi-cli`, `antigravity-cli`) | `version_modelo` y `familia` (de la configuración si faltan), `esfuerzo`, `exploracion` (booleano), `escalado_desde`, `seleccion_id`, `inicio`, `pid`; `autorizacion_id` lo calcula `orq` e ignora el recibido | `{asignacion_id}` |
 | `cierre` | `asignacion_id`, o bien `tarea_id` + `proveedor` (la única asignación `lanzado` de esa tarea y proveedor); `estado` (`terminado`\|`fallido`\|`timeout`\|`cancelado`) | `causa_fallo` (una de `escalado.causas`), `codigo_salida`, `duracion_s`, `fin`, `metricas` (objeto; `cuota: [{presupuesto, delta_pct, observado}]`), `evidencias` (≤ 20 textos de ≤ 300), `aviso` y `reset_cuota` (texto ≤ 300; se fusionan en `metricas`), `tokens` (enteros no negativos `entrada`, `salida`, `pensamiento`, `cache_leida`, `total`; se fusionan en `metricas`) | `{ok}` |
 | `evaluacion` | `asignacion_id`, `fuente` (`objetiva`\|`revision`\|`orquestador`\|`usuario`), `resultado` (`exito`\|`parcial`\|`fallo`), `confianza` (0–1) | `evaluador` (distinto del autor en `revision`), `fecha`, `calidad`, `cumplimiento_requisitos`, `cumplimiento_instrucciones` (0–1), `pruebas_ok`, `pruebas_fallidas`, `iteraciones` (1), `correcciones` (0), `intervenciones_humanas` (0), `notas` (≤ 500), `evidencias` | `{evaluacion_id}` |
 | `fin-ejecucion` | `id` | `estado` (`cerrada` por defecto) | `{ok}` |
 
 No se evalúa una asignación aún `lanzado`. Una revisión cuyo `evaluador` es el mismo modelo que implementó se rechaza como independiente. Una evaluación de calidad debe basarse en el resultado integrado y verificado, no en el informe del trabajador.
+
+## Autorizaciones registradas
+
+`autorizaciones` en `registrar ejecucion` recoge la confirmación previa del usuario para lanzar Fable, Astra o Carbon en esa ejecución (líneas `Autorizado:` del encargo, o una autorización dada por chat y confirmada una vez con la herramienta de preguntas). Es un registro explícito y auditable, no una prueba de que el usuario esté presente.
+
+```json
+"autorizaciones": [{"familia": "gpt-astra", "tareas": ["C1-arquitectura", "S1-seguridad"], "max_lanzamientos": 2}, {"familia": "claude-fable"}]
+```
+
+- `familia`: obligatoria; una familia con confirmación por lanzamiento de la política activa o de la instalada. Como mucho una autorización por familia.
+- `tareas`: opcional, lista no vacía de ID de tarea sin repetir; sin ella cubre toda la ejecución.
+- `max_lanzamientos`: opcional, entero ≥ 1; sin él no hay límite.
+- Otra clave, tipo o valor sale con código 2 sin escribir nada.
+- No cambian nunca: sin `autorizaciones` se conservan las registradas, las mismas (en cualquier orden) no cambian nada y otras, incluidas `[]` frente a unas registradas o unas nuevas en una ejecución que no tenía, salen con código 2: `la ejecución <id> ya existe con otras autorizaciones`.
+
+Una autorización cubre un lanzamiento si la familia coincide, la tarea está en `tareas` (o no hay lista) y hay menos asignaciones con su `id` que `max_lanzamientos`. `registrar asignacion` guarda en `autorizacion_id` la que lo cubre y la cuenta como lanzamiento, en la misma transacción; en modo noche rechaza la familia sin cobertura o con el límite agotado (`la autorización <id> de <familia> ya agotó sus <n> lanzamientos`). No sustituye a `orq modelo autorizar` para un modelo sin probar.
+
+`orq historial` muestra `autorizacion_id` en las asignaciones lanzadas al amparo de una autorización; con `--ejecucion <id>` lista también las autorizaciones de esa ejecución y sus lanzamientos. `orq metricas` añade `autorizaciones` a cada ejecución que tiene alguna y `lanzamientos_autorizados` al total.
 
 ## Reanudación
 
@@ -64,7 +83,7 @@ Tras una interrupción no pedida, `estado.md` y `capacidad.json` del scratchpad 
 
 ```
 orq stats [--proveedor codex] [--modelo gpt-6.2-sol] [--categoria refactorizacion] [--json]
-orq historial --ultimos 30 [--json]
+orq historial --ultimos 30 [--ejecucion ID] [--json]
 orq metricas [--desde FECHA] [--hasta FECHA] [--ejecucion ID] [--json]
 orq modelo listar|pendientes [--capacidad <capacidad.json>] [--json]
 orq modelo autorizar|banear|desbanear --proveedor <p> --modelo <m> [--motivo "..."]

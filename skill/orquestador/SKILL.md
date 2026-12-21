@@ -50,7 +50,7 @@ Condicionales, cada uno con su criterio. Anota en `estado.md` si aplicas cada un
 
 ## Inicio programado y modo noche
 
-El encargo puede traer las líneas `Inicio: <HH:MM | fecha y hora ISO 8601>` y `Modo: noche|normal`. Con `Inicio` sin `Modo`, pregunta el modo antes de esperar. Con `Modo: noche` sin `Inicio`, empieza ya, tras las comprobaciones previas. Sin ninguna de las dos, sigue el flujo normal.
+El encargo puede traer las líneas `Inicio: <HH:MM | fecha y hora ISO 8601>`, `Modo: noche|normal` y `Autorizado: <familia> para <tareas | toda la ejecución>[ (máximo N lanzamientos)]`. Con `Inicio` sin `Modo`, pregunta el modo antes de esperar. Con `Modo: noche` sin `Inicio`, empieza ya, tras las comprobaciones previas. Sin ninguna de las dos, sigue el flujo normal.
 
 Comprobaciones previas, con el usuario delante y sin gastar cuota de proveedores:
 
@@ -59,14 +59,14 @@ Comprobaciones previas, con el usuario delante y sin gastar cuota de proveedores
 - Si tu modelo es de una familia con [confirmación por lanzamiento](#confirmación-por-lanzamiento-para-fable-astra-y-carbon), avísalo: la skill no puede cambiar el modelo de la sesión principal.
 - Confirma en una línea el modo y, con `Inicio`, la hora local de inicio con el campo `hasta_local` de `orq esperar --hasta <valor> --comprobar`. No calcules tú la hora. Guarda también su campo `hasta`, el instante absoluto: un `HH:MM` resuelto otra vez más tarde puede caer en el día siguiente.
 
-Con `Inicio`, ejecuta después `orq esperar --hasta <hasta>` con ese instante guardado (si responde que ya ha pasado, empieza ya); en Claude Code, en segundo plano, para que el harness reactive la sesión al terminar (otros entornos: [referencias/cli.md](referencias/cli.md#inicio-programado-y-modo-noche)). Hasta entonces no explores, no planifiques ni leas el repositorio, para no gastar cuota antes de la hora. Al despertar, sigue el flujo completo desde la sección 1.
+Antes de cualquier espera, registra la ejecución con su modo y las autorizaciones del encargo ([1. Preparación mínima](#1-preparación-mínima), paso 5); al despertar, volver a registrarla con los mismos datos no cambia nada. Con `Inicio`, ejecuta después `orq esperar --hasta <hasta>` con ese instante guardado (si responde que ya ha pasado, empieza ya); en Claude Code, en segundo plano, para que el harness reactive la sesión al terminar (otros entornos: [referencias/cli.md](referencias/cli.md#inicio-programado-y-modo-noche)). Hasta entonces no explores, no planifiques ni leas el repositorio, para no gastar cuota antes de la hora. Al despertar, sigue el flujo completo desde la sección 1.
 
 En modo noche:
 
 - Registra la ejecución con `"modo": "noche"` (sección 1) y lanza justo después, en segundo plano, `orq despierto --ejecucion <id>`, que mantiene el equipo despierto hasta que `orq registrar fin-ejecucion` cierra la ejecución.
 - Desde la hora de inicio no hagas ninguna pregunta al usuario. Ante una duda, elige la opción más conservadora dentro del alcance y anótala en `estado.md` y en «Decisiones tomadas sin consultar» del resumen final.
-- `orq` impone la barrera: `seleccionar`, `registrar asignacion`, `comando` y `lanzar` excluyen o rechazan Fable, Astra, Carbon y los modelos sin autorizar ni probar, también con `--forzar` ([referencias/seleccion.md](referencias/seleccion.md#modo-noche)). Por eso nunca hay confirmación por lanzamiento ni autorización de primera prueba que pedir.
-- Pasa siempre `--asignacion` a `orq lanzar` y `orq comando`, y `asignacion` en la cabecera del plugin: sin asignación, `orq` aplica el modo normal. Para trabajadores Claude nativos, toma los parámetros de `orq comando --asignacion <id>` y nunca pases `model: fable` a la herramienta Agent.
+- `orq` impone la barrera: `seleccionar`, `registrar asignacion`, `comando` y `lanzar` excluyen o rechazan Fable, Astra y Carbon salvo en las tareas y hasta el límite que cubre una autorización registrada, y los modelos sin autorizar ni probar, también con `--forzar` ([referencias/seleccion.md](referencias/seleccion.md#modo-noche)). Una copia de `politica.json` con `--politica`, o un `proveedores.json` con `--config`, no relaja esas familias. Por eso nunca hay confirmación por lanzamiento ni autorización de primera prueba que pedir.
+- Pasa siempre `--asignacion` a `orq lanzar` y `orq comando`, y `asignacion` en la cabecera del plugin: sin asignación, `orq` aplica el modo normal. Para trabajadores Claude nativos, toma los parámetros de `orq comando --asignacion <id>` y nunca pases `model: fable` a la herramienta Agent si la asignación no tiene `autorizacion_id` de `claude-fable`. No lances Astra ni Carbon fuera del plugin, en una shell aparte, para saltarte la barrera.
 - Cuota agotada sin alternativa: con reset conocido, anótalo en `estado.md`, ejecuta `orq esperar --hasta <reset>` y continúa. `<reset>` es el instante absoluto que da `orq cuota`, nunca un `HH:MM`, que al relanzar la espera tras una pausa podría caer en el día siguiente; si el reset es desconocido o `orq esperar` lo rechaza, cierra con estado reanudable.
 - Una tarea bloqueada (por ejemplo, por `max_intentos_tarea`) se documenta y se sigue con el trabajo independiente.
 - Nunca bajes el esfuerzo ni hagas acciones externas o irreversibles que el encargo no pida.
@@ -107,10 +107,12 @@ No hagas sondeos solo para actualizarlo. Si el porcentaje baja porque se añadie
    orq capacidad --orquestador <proveedor>/<modelo> --capacidad <scratch>/capacidad.json
    orq comprobar --orquestador <proveedor> --catalogo --capacidad <scratch>/capacidad.json
    orq cuota --proveedor <id> --capacidad <scratch>/capacidad.json        (por cada proveedor habilitado)
-   orq registrar ejecucion --datos <json con id, orquestador_proveedor, orquestador_modelo, scratchpad y, opcional, modo>
+   orq registrar ejecucion --datos <json con id, orquestador_proveedor, orquestador_modelo, scratchpad y, opcionales, modo y autorizaciones>
    ```
 
    `modo` es `normal` (por defecto) o `noche` ([Inicio programado y modo noche](#inicio-programado-y-modo-noche)).
+
+   Cada línea `Autorizado: <familia> para <tareas | toda la ejecución>[ (máximo N lanzamientos)]` del encargo es la confirmación previa del usuario: regístrala en `autorizaciones` en esta misma llamada, antes de cualquier espera de `Inicio`, sin volver a preguntar. Cada una es `{"familia": "<claude-fable | gpt-astra | gemini-carbon>", "tareas": ["<ID>", ...], "max_lanzamientos": N}`, sin `tareas` para toda la ejecución y sin `max_lanzamientos` si no hay máximo; como mucho una por familia. Usa en el plan los mismos ID de tarea. Si el usuario da la autorización por chat, confírmala una vez con la herramienta de preguntas antes de registrarla. Una vez registradas no se pueden cambiar ni ampliar: `orq` rechaza con código 2 volver a registrar la ejecución con otras autorizaciones; para otras, abre una ejecución nueva ([referencias/historico.md](referencias/historico.md#autorizaciones-registradas)).
 
    Sigue [referencias/cuotas.md](referencias/cuotas.md) para interpretar lecturas y las rutas manuales cuando no haya telemetría automática.
 6. Consigue el mapa de archivos, las convenciones, los comandos reales de verificación y las dependencias, leyendo tú o delegando según el criterio de Roles. Usa ese mapa para elegir la estrategia y dividir las pistas. No leas todo el repositorio para redactar el encargo.
@@ -142,7 +144,7 @@ Lee la `explicacion` devuelta: tarea, seleccionado, motivo y confianza. Cópiala
 
 `familias_confirmacion_lanzamiento` de `politica.json` contiene las familias que requieren confirmación (por defecto `claude-fable`, `gpt-astra`, `gemini-carbon`). La exploración controlada excluye esas familias. Si el elegido pertenece a una, `orq seleccionar` indica `requiere_confirmacion_lanzamiento: true`. En modo noche esas familias no se lanzan y no se pregunta nada ([Inicio programado y modo noche](#inicio-programado-y-modo-noche)).
 
-**Antes de cada lanzamiento de un subagente de una de esas familias, pide confirmación explícita al usuario y espera su respuesta.** Aplica la regla por familia aunque cambie la versión o el alias, tanto con herramientas nativas como por CLI y en cualquier fase, incluidos reintentos en sesiones nuevas y escalados. Una autorización registrada, una aprobación anterior o la selección de `orq` no sustituyen esta confirmación.
+**Antes de cada lanzamiento de un subagente de una de esas familias, pide confirmación explícita al usuario y espera su respuesta.** Aplica la regla por familia aunque cambie la versión o el alias, tanto con herramientas nativas como por CLI y en cualquier fase, incluidos reintentos en sesiones nuevas y escalados. Una aprobación anterior o la selección de `orq` no sustituyen esta confirmación; una autorización registrada que cubre la tarea sí la sustituye, y entonces `orq seleccionar` omite `requiere_confirmacion_lanzamiento` y devuelve su `autorizacion_id`.
 
 Usa la herramienta de preguntas del entorno (o pregunta en texto si no existe). Indica la tarea, el modelo exacto y el esfuerzo, y explica qué ventaja concreta esperas del modelo tope de gama frente al inferior en esa tarea. Si no hay evidencia suficiente, presenta esa ventaja como una estimación. Ofrece tres opciones:
 

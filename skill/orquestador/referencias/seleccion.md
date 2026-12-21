@@ -73,13 +73,16 @@ Las familias de `familias_confirmacion_lanzamiento` en `politica.json` quedan fu
 
 Con `--ejecucion <id>` de una ejecución registrada con `"modo": "noche"`, un filtro duro más, evaluado después de los demás (un candidato ya excluido conserva su motivo), deja `excluido: "modo noche: <razón>"`:
 
-- R1: `la familia <familia> requiere confirmación del usuario en cada lanzamiento`, si la `familia` está en `familias_confirmacion_lanzamiento` (con sus valores por defecto si falta).
-- R2: `<proveedor>/<modelo> no está autorizado ni probado`, justo cuando hoy devolvería `requiere_autorizacion_usuario: true`.
-- Si se cumplen ambas, R1.
+- R1: `la familia <familia> requiere confirmación del usuario en cada lanzamiento`, si la familia necesita confirmación y ninguna [autorización registrada](historico.md#autorizaciones-registradas) la cubre para esa tarea.
+- R1b: `la autorización <id> de <familia> ya agotó sus <n> lanzamientos`, si la autorización de esa familia y tarea llegó a su `max_lanzamientos`.
+- R2: `<proveedor>/<modelo> no está autorizado ni probado`, justo cuando hoy devolvería `requiere_autorizacion_usuario: true`. Una autorización registrada no lo levanta.
+- Si se cumplen varias, R1 o R1b antes que R2.
 
-La salida añade `"modo": "noche"` justo después de `"tarea"`, nunca trae `requiere_autorizacion_usuario: true` ni `requiere_confirmacion_lanzamiento`, y `autorizacion_pendiente` es `null`. `--forzar` sobre un modelo que cumple R1 o R2 sale con código 2, `error: la ejecución <id> está en modo noche: <razón>`, sin registrar nada. Una `--ejecucion` inexistente se trata en modo normal (con `--registrar` ya falla, porque la ejecución debe existir). En modo normal la salida no cambia.
+En modo noche las familias con confirmación son las de la política activa más las de `politica.json` de la carpeta de datos (las predeterminadas si falta o no es válido), y la familia del modelo es la de la configuración activa y también la de `proveedores.json` de la carpeta de datos si el modelo está allí; basta con que una de las dos necesite confirmación. Así, ni `--politica` ni `--config` relajan la barrera. Si las dos familias necesitan confirmación y son distintas, ninguna autorización cubre el modelo.
 
-La misma barrera, con ese error y código 2 sin escribir, se aplica en `registrar asignacion`, que cubre también a los trabajadores Claude nativos, y en `comando` y `lanzar` con `--asignacion`: el modo es el de la ejecución de la asignación, la barrera se evalúa sobre `--proveedor`/`--modelo` y R2 no cuenta la propia asignación. Si `lanzar` rechaza, cierra la asignación como `fallido`/`infraestructura` sin arrancar nada. Sin `--asignacion` no hay ejecución asociada y rige el modo normal.
+La salida añade `"modo": "noche"` justo después de `"tarea"`, nunca trae `requiere_autorizacion_usuario: true` ni `requiere_confirmacion_lanzamiento`, y `autorizacion_pendiente` es `null`. Si el elegido es de una familia cubierta, añade `autorizacion_id`. `--forzar` sobre un modelo que cumple una razón sale con código 2, `error: la ejecución <id> está en modo noche: <razón>`, sin registrar nada. Una `--ejecucion` inexistente se trata en modo normal (con `--registrar` ya falla, porque la ejecución debe existir). En modo normal, sin autorizaciones, la salida no cambia; con una que cubre al elegido, omite `requiere_confirmacion_lanzamiento` y añade `autorizacion_id`.
+
+La misma barrera, con ese error y código 2 sin escribir, se aplica en `registrar asignacion`, que cubre también a los trabajadores Claude nativos y guarda el `autorizacion_id` que cubre la asignación, y en `comando` y `lanzar` con `--asignacion`: el modo es el de la ejecución de la asignación, la barrera se evalúa sobre `--proveedor`/`--modelo`, R2 no cuenta la propia asignación y R1 no se aplica si la asignación ya lleva una autorización de esa familia. Si `lanzar` rechaza, cierra la asignación como `fallido`/`infraestructura` sin arrancar nada. Sin `--asignacion` no hay ejecución asociada y rige el modo normal.
 
 ### Arranque sin histórico
 

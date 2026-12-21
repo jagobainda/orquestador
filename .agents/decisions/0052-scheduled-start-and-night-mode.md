@@ -1,5 +1,7 @@
 # Scheduled start and night mode
 
+Partly superseded by [ADR 0054](0054-registered-launch-authorizations.md): a confirmation family covered by a registered authorization passes the night barrier, the barrier's families no longer come only from the active policy and configuration, and histories are at schema v5.
+
 ## Context
 
 Users want to hand `/orquestador` a task before leaving and have it start later, for example at 03:00, and run unattended until the end. Unattended runs cannot stop to ask the user, so they must never need the per-launch confirmation of `claude-fable`, `gpt-astra` and `gemini-carbon` ([ADR 0045](0045-launch-confirmation-families.md)) nor a first-use authorization. A rule enforced only by the skill depends on the orchestrator model following it. The machine must also stay awake while waiting and working.

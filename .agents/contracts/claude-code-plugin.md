@@ -26,6 +26,7 @@ Keys are Spanish, like the CLI.
 | `asignacion` | integer | no |
 | `timeout` | integer, seconds | no |
 | `solo_lectura` | boolean | no |
+| `politica` | absolute path of a `politica.json` | no |
 
 A first line that is not a JSON object, an unknown key, a wrong type or no brief at all, neither `briefs` nor a track block, launches nothing. The subagent answers with a Spanish error text that starts with `orquestador: `.
 
@@ -36,10 +37,10 @@ Header strings, including list items, reject C0 and C1 controls (U+0000–U+001F
 The plugin spawns `orq` without a shell, in `repo` as the working directory, and always writes options as `--key=value` so a value can never be read as an option:
 
 ```text
-<orq> lanzar --sin-sandbox-autorizado --orquestador=claude --proveedor=<p> --modelo=<m> --rol=<r> --repo=<repo> --meta=<meta> --salida=<salida> [--scratch=<s>] [--add-dir=<d>]* [--brief=<b>]* [--brief=-] [--asignacion=<n>] [--timeout=<n>] [--solo-lectura] --progreso
+<orq> [--politica=<politica>] lanzar --sin-sandbox-autorizado --orquestador=claude --proveedor=<p> --modelo=<m> --rol=<r> --repo=<repo> --meta=<meta> --salida=<salida> [--scratch=<s>] [--add-dir=<d>]* [--brief=<b>]* [--brief=-] [--asignacion=<n>] [--timeout=<n>] [--solo-lectura] --progreso
 ```
 
-`<orq>` is the plugin's `orqPath` option from `userConfig`, `orq` by default.
+`<orq>` is the plugin's `orqPath` option from `userConfig`, `orq` by default. `politica` goes as the global option `--politica=<ruta>` before `lanzar`, so the worker launches with that policy. In a night execution it cannot relax the confirmation families: confirmation-family launches need a [registered authorization](orq-cli.md#registered-authorizations) ([ADR 0054](../decisions/0054-registered-launch-authorizations.md)).
 
 ## Output
 
