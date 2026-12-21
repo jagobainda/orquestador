@@ -1,6 +1,12 @@
 use std::cell::Cell;
+use std::fmt::Display;
+use std::fs;
+use std::io;
+use std::path::Path;
 
-use orq_core::config::{Budget, Config, ConfigError, Policy, load, parse_document};
+use orq_core::config::{
+    Budget, Config, ConfigError, Policy, load, load_policy, load_providers, parse_document,
+};
 use orq_core::provider::ProviderDescriptor;
 use orq_core::selection::InstalledFamilies;
 
@@ -77,21 +83,25 @@ impl CommandContext {
             .collect())
     }
 
-    pub fn installed_families(&self) -> InstalledFamilies {
-        let installed = read(&self.root.files(&Overrides::default()))
-            .ok()
-            .and_then(|document| {
-                load(
-                    &document.providers,
-                    &document.policy,
-                    &self.registry.validation(),
-                )
-                .ok()
-            });
-        match installed {
-            Some((config, policy)) => InstalledFamilies::new(Some((config, &policy))),
-            None => InstalledFamilies::new(None),
-        }
+    pub fn installed_families(&self) -> Result<InstalledFamilies, String> {
+        let lock = (!self.holds_lock() && self.root.path().is_dir())
+            .then(|| portable::lock_shared(&self.root))
+            .transpose()
+            .map_err(|error| installed_error(&self.root.data_lock(), error))?;
+        let registry = self.registry.validation();
+        let config = read_installed(&self.root.providers(), |text| {
+            load_providers(text, &registry)
+        })?;
+        let policy = read_installed(&self.root.policy(), load_policy)?;
+        drop(lock);
+        Ok(InstalledFamilies::new(config, policy.as_ref()))
+    }
+
+    fn holds_lock(&self) -> bool {
+        let lock = self.lock.take();
+        let held = lock.is_some();
+        self.lock.set(lock);
+        held
     }
 
     pub fn descriptors(&self) -> Vec<ProviderDescriptor> {
@@ -110,4 +120,24 @@ impl CommandContext {
     pub fn uses_default_config(&self) -> bool {
         self.files.providers == self.root.providers()
     }
+}
+
+fn read_installed<T>(
+    path: &Path,
+    load: impl FnOnce(&str) -> Result<T, ConfigError>,
+) -> Result<Option<T>, String> {
+    match fs::read_to_string(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(installed_error(path, error)),
+        Ok(text) => load(&text)
+            .map(Some)
+            .map_err(|error| installed_error(path, error)),
+    }
+}
+
+fn installed_error(path: &Path, error: impl Display) -> String {
+    format!(
+        "no se puede usar {} de la raíz de datos: {error}",
+        path.display()
+    )
 }

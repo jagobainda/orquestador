@@ -649,6 +649,50 @@ fn another_configuration_does_not_change_the_installed_model_family_at_night() {
     assert_night_barrier_holds_for_b(&orq);
 }
 
+#[test]
+fn installed_files_are_read_separately_at_night() {
+    let orq = Orq::with_family("otra");
+    orq.install_data();
+    fs::remove_file(orq.path("datos").join("politica.json")).unwrap();
+    assert_night_barrier_holds_for_b(&orq);
+}
+
+#[test]
+fn an_unreadable_installed_file_closes_the_night_barrier() {
+    for broken in ["politica.json", "proveedores.json"] {
+        let mut orq = Orq::with_family("otra");
+        orq.install_data();
+        orq.relax_policy();
+        orq.night();
+        let path = orq.path("datos").join(broken);
+        fs::write(&path, "{").unwrap();
+        let prefix = format!(
+            "error: no se puede usar {} de la raíz de datos: ",
+            path.display()
+        );
+        let unchecked = orq.unchecked_assignment("E1", "b");
+        let outputs = [
+            orq.select("E1", &[]),
+            orq.task_assignment("E1", "T1", "b"),
+            orq.launch_run("comando", "b", Some(&unchecked)),
+            orq.launch_run("lanzar", "b", Some(&unchecked)),
+        ];
+        for output in outputs {
+            assert_eq!(output.status.code(), Some(2), "{broken}");
+            assert_eq!(text(&output.stdout), "", "{broken}");
+            assert!(
+                text(&output.stderr).starts_with(&prefix),
+                "{broken}: {}",
+                text(&output.stderr)
+            );
+        }
+        assert_eq!(orq.count("asignaciones"), 1, "{broken}");
+        orq.execution("E2", None);
+        let (_, normal) = orq.selected("E2", &[]);
+        assert!(normal.get("modo").is_none(), "{broken}");
+    }
+}
+
 fn assigned(output: &Output) -> Value {
     assert!(output.status.success(), "{}", text(&output.stderr));
     serde_json::from_str::<Value>(text(&output.stdout)).unwrap()["asignacion_id"].clone()

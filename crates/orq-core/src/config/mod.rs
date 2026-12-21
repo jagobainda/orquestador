@@ -64,19 +64,42 @@ pub fn load_values(
     policy: Value,
     registry: &ValidationRegistry<'_>,
 ) -> Result<(Config, Policy), ConfigError> {
-    let errors = validate_configuration(&providers, &policy, registry);
-    if !errors.is_empty() {
-        return Err(ConfigError { errors });
-    }
-    let incompatible = |name| ConfigError {
-        errors: vec![format!(
-            "{name}: estructura incompatible con la configuración v1"
-        )],
-    };
+    checked(validate_configuration(&providers, &policy, registry))?;
     Ok((
         serde_json::from_value(providers).map_err(|_| incompatible("proveedores.json"))?,
         serde_json::from_value(policy).map_err(|_| incompatible("politica.json"))?,
     ))
+}
+
+pub fn load_providers(
+    providers: &str,
+    registry: &ValidationRegistry<'_>,
+) -> Result<Config, ConfigError> {
+    let providers = parse_document(providers, "proveedores.json")?;
+    checked(validate_providers(&providers, registry))?;
+    serde_json::from_value(providers).map_err(|_| incompatible("proveedores.json"))
+}
+
+pub fn load_policy(policy: &str) -> Result<Policy, ConfigError> {
+    let policy = parse_document(policy, "politica.json")?;
+    checked(validate_policy(&policy))?;
+    serde_json::from_value(policy).map_err(|_| incompatible("politica.json"))
+}
+
+fn checked(errors: Vec<String>) -> Result<(), ConfigError> {
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(ConfigError { errors })
+    }
+}
+
+fn incompatible(name: &str) -> ConfigError {
+    ConfigError {
+        errors: vec![format!(
+            "{name}: estructura incompatible con la configuración v1"
+        )],
+    }
 }
 
 pub fn validate_configuration(

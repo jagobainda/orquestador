@@ -53,18 +53,22 @@ fn record_execution(
     history: &mut History,
     data: &Row,
 ) -> Result<Value, CommandError> {
-    let installed = context.installed_families();
-    let gate = LaunchGate {
-        policy: &context.policy,
-        installed: Some(&installed),
-        authorizations: &[],
-        task: None,
+    let granted = data.get("autorizaciones").unwrap_or(&Value::Null);
+    let authorizations = if granted.is_null() {
+        None
+    } else {
+        let installed = context
+            .installed_families()
+            .map_err(CommandError::Rejected)?;
+        let gate = LaunchGate {
+            policy: &context.policy,
+            installed: Some(&installed),
+            authorizations: &[],
+            task: None,
+        };
+        parse_authorizations(granted, |family| gate.requires_family(family))
+            .map_err(CommandError::Rejected)?
     };
-    let authorizations = parse_authorizations(
-        data.get("autorizaciones").unwrap_or(&Value::Null),
-        |family| gate.requires_family(family),
-    )
-    .map_err(CommandError::Rejected)?;
     Ok(history.record_authorized_execution(data, authorizations.as_deref())?)
 }
 

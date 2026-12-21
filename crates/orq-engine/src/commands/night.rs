@@ -27,7 +27,9 @@ pub(super) fn reject_night_launch(
         return Ok(());
     }
     let state = history.model_states_without(Some(assignment))?.into();
-    let installed = context.installed_families();
+    let installed = context
+        .installed_families()
+        .map_err(CommandError::Rejected)?;
     let held: Vec<_> = history
         .assignment_authorization(assignment)?
         .into_iter()
@@ -98,7 +100,10 @@ pub(super) fn record_gated_assignment(
         None => None,
     };
     let data = resolved.as_ref().unwrap_or(data);
-    let installed = night.then(|| context.installed_families());
+    let installed = night
+        .then(|| context.installed_families())
+        .transpose()
+        .map_err(CommandError::Rejected)?;
     let state: ModelState = if night {
         history.model_states()?.into()
     } else {

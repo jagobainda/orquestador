@@ -66,19 +66,14 @@ pub struct InstalledFamilies {
 }
 
 impl InstalledFamilies {
-    pub fn new(installed: Option<(Config, &Policy)>) -> Self {
-        match installed {
-            Some((config, policy)) => Self {
-                families: policy.confirmation_families().map(str::to_owned).collect(),
-                config: Some(config),
-            },
-            None => Self {
-                families: DEFAULT_LAUNCH_CONFIRMATION_FAMILIES
-                    .map(str::to_owned)
-                    .into(),
-                config: None,
-            },
-        }
+    pub fn new(config: Option<Config>, policy: Option<&Policy>) -> Self {
+        let families = match policy {
+            Some(policy) => policy.confirmation_families().map(str::to_owned).collect(),
+            None => DEFAULT_LAUNCH_CONFIRMATION_FAMILIES
+                .map(str::to_owned)
+                .into(),
+        };
+        Self { families, config }
     }
 
     fn models(&self, candidate: &NightCandidate<'_>) -> Vec<&Model> {

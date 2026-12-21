@@ -171,7 +171,10 @@ pub fn select_task(
         }
         _ => None,
     };
-    let installed_families = night_execution.map(|_| context.installed_families());
+    let installed_families = night_execution
+        .map(|_| context.installed_families())
+        .transpose()
+        .map_err(QueryError::Rejected)?;
     let authorizations = match (request.execution, history.as_ref()) {
         (Some(execution), Some(history)) => history.execution_authorizations(execution)?,
         _ => Vec::new(),
