@@ -269,6 +269,109 @@ fn launch_without_sandbox_disables_paid_credits_and_deduplicates_directories() {
 }
 
 #[test]
+fn provider_contract_read_only_launch_adds_existing_rust_sources() {
+    let (home, skills) = skill_home(true, true);
+    let cargo_home = home.path().join(".cargo");
+    let sysroot = home
+        .path()
+        .join(".rustup")
+        .join("toolchains")
+        .join("fixture");
+    let rust_sources = sysroot.join("lib").join("rustlib").join("src");
+    let cargo_sources = cargo_home.join("registry").join("src");
+    write(&cargo_home.join("credentials.toml"), "fixture = true");
+    let mut request = LaunchRequest {
+        project: home.path().join("repo"),
+        extra_dirs: vec![home.path().join("sibling")],
+        ..contract::launch_request(true)
+    };
+    let manifest = request.project.join("Cargo.toml");
+    write(&manifest, "[workspace]\n");
+    let fake = FakeIo::default().home(home.path()).command(
+        "rustc",
+        &["--print", "sysroot"],
+        Ok(output(0, &format!("{}\r\n", text(&sysroot)), "")),
+    );
+
+    let check = |request: &LaunchRequest, sources: &[&Path]| {
+        let (file, bytes) = if request.read_only { REVIEWER } else { WORKER };
+        let path = settings(request, file);
+        let mut args = base_args(true);
+        if !request.read_only {
+            args.extend(["--mode", "accept-edits", "--sandbox"].map(String::from));
+        }
+        args.extend(["--settings".into(), text(&path)]);
+        args.push("--disable-slash-commands".into());
+        let mut dirs = vec![
+            request.scratch.as_deref().unwrap(),
+            skills[0].as_path(),
+            skills[1].as_path(),
+        ];
+        dirs.extend_from_slice(sources);
+        dirs.push(request.extra_dirs[0].as_path());
+        args.extend(add_dirs(&dirs));
+        contract::assert_process_launch(
+            &Adapter,
+            &cli(),
+            request,
+            &fake,
+            "x",
+            &spec(args, vec![ProviderResource { path, bytes }]),
+            b"{\"event\": \"user\", \"message\": {\"content\": \"x\"}}\n",
+        );
+    };
+
+    check(&request, &[]);
+    std::fs::create_dir_all(&rust_sources).unwrap();
+    std::fs::create_dir_all(&cargo_sources).unwrap();
+    request.extra_dirs.push(cargo_sources.clone());
+    check(&request, &[&rust_sources, &cargo_sources]);
+
+    request.extra_dirs.pop();
+    request.read_only = false;
+    check(&request, &[]);
+    request.read_only = true;
+    request.project = home.path().join("sibling");
+    std::fs::create_dir_all(request.project.join("Cargo.toml")).unwrap();
+    check(&request, &[]);
+    assert_eq!(fake.commands_run().len(), 2);
+}
+
+#[test]
+fn provider_contract_read_only_launch_uses_cargo_home_when_rustc_is_unavailable() {
+    let (home, _) = skill_home(false, false);
+    let cargo_home = home.path().join("custom cargo home");
+    let cargo_sources = cargo_home.join("registry").join("src");
+    std::fs::create_dir_all(&cargo_sources).unwrap();
+    std::fs::create_dir_all(home.path().join(".cargo/registry/src")).unwrap();
+    let request = LaunchRequest {
+        project: home.path().join("repo"),
+        scratch: None,
+        ..contract::launch_request(true)
+    };
+    write(&request.project.join("Cargo.toml"), "[workspace]\n");
+    let fake = FakeIo::default()
+        .home(home.path())
+        .var("CARGO_HOME", &text(&cargo_home));
+    let (file, bytes) = REVIEWER;
+    let path = settings(&request, file);
+    let mut args = base_args(true);
+    args.extend(["--settings".into(), text(&path)]);
+    args.push("--disable-slash-commands".into());
+    args.extend(add_dirs(&[&cargo_sources]));
+    contract::assert_process_launch(
+        &Adapter,
+        &cli(),
+        &request,
+        &fake,
+        "x",
+        &spec(args, vec![ProviderResource { path, bytes }]),
+        b"{\"event\": \"user\", \"message\": {\"content\": \"x\"}}\n",
+    );
+    assert_eq!(fake.commands_run().len(), 1);
+}
+
+#[test]
 fn launch_without_executable_fails_and_native_input_is_unsupported() {
     let request = contract::launch_request(false);
     let mut unconfigured = cli();

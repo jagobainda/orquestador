@@ -59,6 +59,7 @@ pub trait FileReader: Send + Sync {
     fn exists(&self, path: &Path) -> bool;
     fn is_file(&self, path: &Path) -> bool;
     fn is_dir(&self, path: &Path) -> bool;
+    fn canonicalize(&self, path: &Path) -> Option<PathBuf>;
     fn open_immutable_sqlite(&self, path: &Path) -> Result<Connection, AdapterError>;
 }
 
@@ -139,6 +140,10 @@ impl FileReader for SystemFiles {
 
     fn is_dir(&self, path: &Path) -> bool {
         path.is_dir()
+    }
+
+    fn canonicalize(&self, path: &Path) -> Option<PathBuf> {
+        path.canonicalize().ok()
     }
 
     fn open_immutable_sqlite(&self, path: &Path) -> Result<Connection, AdapterError> {

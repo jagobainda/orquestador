@@ -3,6 +3,7 @@ pub mod transcript;
 #[cfg(test)]
 mod provider_contract_antigravity;
 
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -29,6 +30,7 @@ pub struct Adapter;
 const QUOTA_SOURCE: &str = "antigravity-usage";
 const QUOTA_ARGS: [&str; 4] = ["-p", "/usage", "--output-format", "json"];
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
+const SYSROOT_TIMEOUT: Duration = Duration::from_secs(5);
 const DETAIL_CHARS: usize = 300;
 const UNKNOWN_QUOTA: &str = "tratar la cuota como desconocida, no como libre";
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
@@ -118,10 +120,17 @@ fn process_spec(
         args.extend(["--settings".into(), utf8(&settings.path)?]);
     }
     args.push("--disable-slash-commands".into());
+    let mut automatic_dirs = skill_dirs(io);
+    if request.read_only && io.files.is_file(&request.project.join("Cargo.toml")) {
+        automatic_dirs
+            .extend(rust_sysroot(io).and_then(|root| source_dir(&root, "lib/rustlib/src", io)));
+        automatic_dirs
+            .extend(cargo_home(io).and_then(|root| source_dir(&root, "registry/src", io)));
+    }
     append_add_dirs(
         &mut args,
         request.scratch.as_ref(),
-        &skill_dirs(io),
+        &automatic_dirs,
         &request.extra_dirs,
     )?;
     Ok(ProcessSpec {
@@ -132,6 +141,41 @@ fn process_spec(
         brief_by_file: false,
         resources,
     })
+}
+
+fn rust_sysroot(io: &ProviderIo) -> Option<PathBuf> {
+    let output = io
+        .commands
+        .run(&CommandRequest {
+            executable: "rustc".into(),
+            args: vec!["--print".into(), "sysroot".into()],
+            stdin: None,
+            timeout: SYSROOT_TIMEOUT,
+        })
+        .ok()?;
+    let path = std::str::from_utf8(&output.stdout)
+        .ok()?
+        .trim_end_matches(['\r', '\n']);
+    let path = Path::new(path);
+    (output.exit_code == Some(0) && path.is_absolute()).then(|| path.to_path_buf())
+}
+
+fn cargo_home(io: &ProviderIo) -> Option<PathBuf> {
+    io.environment
+        .var("CARGO_HOME")
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| io.environment.home().map(|home| home.join(".cargo")))
+}
+
+fn source_dir(root: &Path, relative: &str, io: &ProviderIo) -> Option<PathBuf> {
+    let relative = Path::new(relative);
+    let mut path = std::path::absolute(root).ok()?;
+    path.extend(relative);
+    path.to_str()?;
+    let mut expected = io.files.canonicalize(root)?;
+    expected.extend(relative);
+    (io.files.is_dir(&path) && io.files.canonicalize(&path)? == expected).then_some(path)
 }
 
 fn stream_input(brief: &str) -> Vec<u8> {
