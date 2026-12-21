@@ -588,6 +588,7 @@ fn normal_launch_with_an_assignment_ignores_the_night_rules() {
 fn a_tampered_mode_in_the_history_is_rejected() {
     let orq = Orq::new();
     orq.night();
+    let assignment = orq.unchecked_assignment("E1", "a");
     let raw = rusqlite::Connection::open(orq.db()).unwrap();
     raw.pragma_update(None, "ignore_check_constraints", "ON")
         .unwrap();
@@ -598,7 +599,6 @@ fn a_tampered_mode_in_the_history_is_rejected() {
     let output = orq.select("E1", &[]);
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(text(&output.stderr), expected);
-    let assignment = orq.unchecked_assignment("E1", "a");
     let output = orq.launch_run("comando", "a", Some(&assignment));
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(text(&output.stderr), expected);
@@ -1013,6 +1013,41 @@ fn an_assignment_never_borrows_another_execution_authorization() {
     let output = orq.launch_run("comando", "b", Some(&borrowed));
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(text(&output.stderr), night_error(CONFIRMATION));
+}
+
+#[test]
+fn an_assignment_checks_the_mode_stored_when_it_writes() {
+    let orq = Orq::new();
+    orq.execution("E0", None);
+    let writer = rusqlite::Connection::open(orq.db()).unwrap();
+    writer.busy_timeout(Duration::from_secs(30)).unwrap();
+    writer
+        .execute_batch(
+            "BEGIN IMMEDIATE; \
+             INSERT INTO ejecuciones (id, fecha, orquestador_proveedor, orquestador_modelo, modo) \
+             VALUES ('E1', '2026-12-21T00:00:00Z', 'sim', 'a', 'noche'); \
+             INSERT INTO tareas (ejecucion_id, id, rol, categorias, complejidad, criticidad) \
+             VALUES ('E1', 'T1', 'implementacion', '[\"testing\"]', 2, 'media');",
+        )
+        .unwrap();
+    let data = assignment_data("E1", "c").to_string();
+    let pending = orq
+        .command(&["registrar", "asignacion", "--datos", &data])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    writer.execute_batch("COMMIT").unwrap();
+    let output = pending.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output.stdout));
+    let changed = "error: el modo de la ejecución E1 cambió durante el registro; repite\n";
+    assert!(
+        [changed.to_owned(), night_error(UNTESTED)].contains(&text(&output.stderr).to_owned()),
+        "{}",
+        text(&output.stderr)
+    );
+    assert_eq!(orq.count("asignaciones"), 0);
 }
 
 #[test]

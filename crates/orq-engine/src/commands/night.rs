@@ -1,6 +1,6 @@
 use orq_core::config::{Model, find_model};
 use orq_core::selection::{
-    ExecutionMode, LaunchGate, ModelState, NightCandidate, night_mode_reason, night_mode_rejection,
+    ExecutionMode, LaunchGate, NightCandidate, night_mode_reason, night_mode_rejection,
 };
 use orq_core::text::value_text;
 use serde_json::Value;
@@ -104,29 +104,27 @@ pub(super) fn record_gated_assignment(
         .then(|| context.installed_families())
         .transpose()
         .map_err(CommandError::Rejected)?;
-    let state: ModelState = if night {
-        history.model_states()?.into()
-    } else {
-        ModelState::default()
-    };
-    Ok(
-        history.record_authorized_assignment(data, |authorizations| {
-            let gate = LaunchGate {
-                policy: &context.policy,
-                installed: installed.as_ref(),
-                authorizations,
-                task: text("tarea_id"),
-            };
-            if night && let Some(reason) = night_mode_reason(&gate, &state, &candidate) {
-                return Err(night_mode_rejection(execution, &reason));
-            }
-            let decision = gate.decide(&candidate);
-            if relies_on_authorization && let Some(reason) = decision.reason() {
-                return Err(reason);
-            }
-            Ok(decision.authorization_id())
-        })?,
-    )
+    Ok(history.record_authorized_assignment(data, |checks| {
+        if (checks.mode == Some(ExecutionMode::Night)) != night {
+            return Err(format!(
+                "el modo de la ejecución {execution} cambió durante el registro; repite"
+            ));
+        }
+        let gate = LaunchGate {
+            policy: &context.policy,
+            installed: installed.as_ref(),
+            authorizations: &checks.authorizations,
+            task: text("tarea_id"),
+        };
+        if night && let Some(reason) = night_mode_reason(&gate, &checks.model_states, &candidate) {
+            return Err(night_mode_rejection(execution, &reason));
+        }
+        let decision = gate.decide(&candidate);
+        if relies_on_authorization && let Some(reason) = decision.reason() {
+            return Err(reason);
+        }
+        Ok(decision.authorization_id())
+    })?)
 }
 
 fn resolved_assignment(

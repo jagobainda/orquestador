@@ -360,37 +360,7 @@ impl History {
         &self,
         assignment_id: Option<i64>,
     ) -> Result<ModelStates, HistoryError> {
-        let mut states = ModelStates::default();
-        let mut used = self.conn.prepare(
-            "SELECT DISTINCT proveedor, modelo, COALESCE(version_modelo, '') FROM asignaciones \
-             WHERE ?1 IS NULL OR id != ?1",
-        )?;
-        for key in used.query_map([assignment_id], |row| model_key(row, 0))? {
-            states.authorized.insert(key?);
-        }
-        let mut decisions = self.conn.prepare(
-            "SELECT proveedor, modelo, version_modelo, estado, motivo FROM autorizaciones_modelos",
-        )?;
-        let rows = decisions.query_map([], |row| {
-            Ok((
-                model_key(row, 0)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, Option<String>>(4)?,
-            ))
-        })?;
-        for row in rows {
-            let (key, state, reason) = row?;
-            match state.as_str() {
-                "baneado" => {
-                    states.banned.insert(key, stated_reason(reason));
-                }
-                "autorizado" => {
-                    states.authorized.insert(key);
-                }
-                _ => {}
-            }
-        }
-        Ok(states)
+        stored_model_states(&self.conn, assignment_id)
     }
 
     pub fn registered_models(&self) -> Result<Vec<RegisteredModel>, HistoryError> {
@@ -467,6 +437,43 @@ pub(super) fn stored_ban_reason(
         )
         .optional()?;
     Ok(reason.map(stated_reason))
+}
+
+pub(super) fn stored_model_states(
+    conn: &Connection,
+    assignment_id: Option<i64>,
+) -> Result<ModelStates, HistoryError> {
+    let mut states = ModelStates::default();
+    let mut used = conn.prepare(
+        "SELECT DISTINCT proveedor, modelo, COALESCE(version_modelo, '') FROM asignaciones \
+         WHERE ?1 IS NULL OR id != ?1",
+    )?;
+    for key in used.query_map([assignment_id], |row| model_key(row, 0))? {
+        states.authorized.insert(key?);
+    }
+    let mut decisions = conn.prepare(
+        "SELECT proveedor, modelo, version_modelo, estado, motivo FROM autorizaciones_modelos",
+    )?;
+    let rows = decisions.query_map([], |row| {
+        Ok((
+            model_key(row, 0)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, Option<String>>(4)?,
+        ))
+    })?;
+    for row in rows {
+        let (key, state, reason) = row?;
+        match state.as_str() {
+            "baneado" => {
+                states.banned.insert(key, stated_reason(reason));
+            }
+            "autorizado" => {
+                states.authorized.insert(key);
+            }
+            _ => {}
+        }
+    }
+    Ok(states)
 }
 
 pub(super) fn stored_mode(

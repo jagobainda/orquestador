@@ -5,7 +5,7 @@ use orq_core::config::{CRITICALITIES, Config, same_model, validate_task_taxonomy
 use orq_core::rounding::round_to;
 use orq_core::secrets::contains_secret;
 use orq_core::selection::{
-    Authorization, ExecutionMode, RegisteredAuthorization, night_mode_rejection,
+    Authorization, ExecutionMode, ModelState, RegisteredAuthorization, night_mode_rejection,
 };
 use orq_core::text::{boolean_flag, invalid_type, non_empty_str, quoted_list, value_text};
 use orq_core::time::parse_utc_timestamp;
@@ -15,7 +15,8 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::query::{
-    stored_authorizations, stored_ban_reason, stored_mode, stored_registered_authorizations,
+    stored_authorizations, stored_ban_reason, stored_mode, stored_model_states,
+    stored_registered_authorizations,
 };
 use super::{
     ASSIGNMENT_STATES, History, HistoryError, RESULTS, Row, SOURCES, field, now, rejected,
@@ -29,6 +30,12 @@ const EVIDENCE_LIMIT: usize = 300;
 const MAX_EVIDENCES: usize = 20;
 const DEFAULT_BAN_REASON: &str = "baneado permanentemente por el usuario";
 const TOKEN_KEYS: [&str; 5] = ["entrada", "salida", "pensamiento", "cache_leida", "total"];
+
+pub struct AssignmentChecks {
+    pub mode: Option<ExecutionMode>,
+    pub authorizations: Vec<RegisteredAuthorization>,
+    pub model_states: ModelState,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ModelDecision {
@@ -173,7 +180,7 @@ impl History {
     pub fn record_authorized_assignment(
         &mut self,
         data: &Row,
-        authorize: impl FnOnce(&[RegisteredAuthorization]) -> Result<Option<i64>, String>,
+        authorize: impl FnOnce(&AssignmentChecks) -> Result<Option<i64>, String>,
     ) -> Result<i64, HistoryError> {
         for key in [
             "ejecucion_id",
@@ -214,8 +221,12 @@ impl History {
         let execution = &data["ejecucion_id"];
         let task = &data["tarea_id"];
         let tx = self.conn.transaction()?;
-        let authorization = authorize(&stored_registered_authorizations(&tx, execution)?)
-            .map_err(HistoryError::Rejected)?;
+        let checks = AssignmentChecks {
+            mode: stored_mode(&tx, execution)?,
+            authorizations: stored_registered_authorizations(&tx, execution)?,
+            model_states: stored_model_states(&tx, None)?.into(),
+        };
+        let authorization = authorize(&checks).map_err(HistoryError::Rejected)?;
         if let Some(reason) =
             stored_ban_reason(&tx, &provider, &model, version.unwrap_or_default())?
         {
