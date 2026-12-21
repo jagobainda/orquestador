@@ -6,8 +6,9 @@ mod versions;
 use std::collections::BTreeMap;
 use std::fmt;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
+use crate::progress::canonical_role;
 use crate::text::{non_empty_str, quoted_list, value_list, value_text};
 pub use prohibition::{ProhibitionMatcher, prohibition};
 pub use types::{
@@ -180,11 +181,18 @@ pub fn validate_task_taxonomy<'a>(
         .cloned()
         .collect();
     if !unknown.is_empty() {
-        return Err(format!(
+        let mut message = format!(
             "tarea.categorias: {} no están en la taxonomía ({})",
             value_list(&unknown),
             quoted_list(taxonomy.keys().map(String::as_str))
-        ));
+        );
+        for category in &unknown {
+            if let Some(suggestion) = category_suggestion(taxonomy, category) {
+                message.push_str("; ");
+                message.push_str(&suggestion);
+            }
+        }
+        return Err(message);
     }
     if !subcategory.is_null()
         && subcategory != ""
@@ -199,6 +207,62 @@ pub fn validate_task_taxonomy<'a>(
         ));
     }
     Ok(categories)
+}
+
+fn category_suggestion(
+    taxonomy: &BTreeMap<String, Vec<Value>>,
+    category: &Value,
+) -> Option<String> {
+    let name = category.as_str()?;
+    if let Some((parent, _)) = taxonomy
+        .iter()
+        .find(|(_, children)| children.contains(category))
+    {
+        return Some(format!(
+            "usa categorias: {} y subcategoria: {category}",
+            json!([parent])
+        ));
+    }
+
+    let role_category = match canonical_role(name) {
+        "exploracion" => "investigacion",
+        "integracion" => "integracion-apis",
+        role => role,
+    };
+    let candidate = taxonomy
+        .get_key_value(role_category)
+        .map(|(key, _)| key)
+        .or_else(|| {
+            let name = name.to_lowercase();
+            taxonomy
+                .keys()
+                .filter_map(|candidate| {
+                    similar_category(&name, &candidate.to_lowercase())
+                        .map(|difference| (difference, candidate))
+                })
+                .min()
+                .map(|(_, candidate)| candidate)
+        })?;
+    Some(format!("usa categorias: {}", json!([candidate])))
+}
+
+fn similar_category(input: &str, category: &str) -> Option<usize> {
+    let input_len = input.chars().count();
+    let category_len = category.chars().count();
+    let common_start = input
+        .chars()
+        .zip(category.chars())
+        .take_while(|(left, right)| left == right)
+        .count();
+    let common_end = input
+        .chars()
+        .rev()
+        .zip(category.chars().rev())
+        .take_while(|(left, right)| left == right)
+        .count();
+    let common = (common_start + common_end).min(input_len.min(category_len));
+    let difference = input_len.max(category_len) - common;
+    (common >= 4 && difference <= 2).then_some(difference)
 }
 
 pub fn resolve_effort<'a>(

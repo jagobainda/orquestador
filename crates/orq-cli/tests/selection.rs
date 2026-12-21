@@ -886,16 +886,42 @@ fn forced_selection_rejects_banned_models_and_requires_a_bounded_motive() {
 #[test]
 fn taxonomy_errors_match_with_without_and_during_registration() {
     let orq = Orq::new();
-    for (category, subcategory, message) in [
+    for (category, subcategory, message, suggestion) in [
         (
             "frontend",
             None,
             "tarea.categorias: 'frontend' no están en la taxonomía",
+            r#"; usa categorias: ["implementacion"] y subcategoria: "frontend""#,
+        ),
+        (
+            "integracion",
+            None,
+            "tarea.categorias: 'integracion' no están en la taxonomía",
+            r#"; usa categorias: ["testing"] y subcategoria: "integracion""#,
+        ),
+        (
+            "exploracion",
+            None,
+            "tarea.categorias: 'exploracion' no están en la taxonomía",
+            r#"; usa categorias: ["investigacion"]"#,
+        ),
+        (
+            "revisor",
+            None,
+            "tarea.categorias: 'revisor' no están en la taxonomía",
+            r#"; usa categorias: ["revision"]"#,
+        ),
+        (
+            "implemntacion",
+            None,
+            "tarea.categorias: 'implemntacion' no están en la taxonomía",
+            r#"; usa categorias: ["implementacion"]"#,
         ),
         (
             "implementacion",
             Some("visual"),
             "tarea.subcategoria: 'visual' no pertenece a 'implementacion'",
+            "",
         ),
     ] {
         let mut task = task("T1", "implementacion", category, "media");
@@ -919,6 +945,7 @@ fn taxonomy_errors_match_with_without_and_during_registration() {
         for output in [&query, &recorded, &direct] {
             assert_eq!(output.status.code(), Some(2));
             assert!(text(&output.stderr).contains(message));
+            assert!(text(&output.stderr).trim_end().ends_with(suggestion));
         }
         assert_eq!(query.stderr, recorded.stderr);
         assert_eq!(query.stderr, direct.stderr);
