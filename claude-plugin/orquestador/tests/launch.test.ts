@@ -64,6 +64,11 @@ describe("parsePrompt", () => {
     expect(rejection(prompt({ ...BASE, briefs: ["brief.md"] }))).toContain(
       "«briefs» debe ser una lista de rutas absolutas",
     );
+    for (const politica of ["politica.json", "-politica.json", "", 7]) {
+      expect(rejection(prompt({ ...BASE, politica }, "pista"))).toBe(
+        "orquestador: cabecera no válida: «politica» debe ser una ruta absoluta",
+      );
+    }
   });
 
   test("a missing required key is named", () => {
@@ -97,6 +102,7 @@ describe("parsePrompt", () => {
         repo: BASE.repo + control,
         briefs: ["C:\\b.md" + control],
         add_dir: ["C:\\extra" + control],
+        politica: "C:\\politica.json" + control,
       };
       for (const [field, value] of Object.entries(fields)) {
         expect(rejection(prompt({ ...BASE, [field]: value }, "pista"))).toBe(
@@ -137,6 +143,7 @@ describe("launchArgv", () => {
       asignacion: 42,
       timeout: 1800,
       solo_lectura: true,
+      politica: "C:\\Temp\\copia de\\politica.json",
     },
     stdinBrief: "pista",
   };
@@ -147,6 +154,7 @@ describe("launchArgv", () => {
         launchArgv("C:\\Program Files\\Orquestador\\orq.exe", provider, full),
       ).toEqual([
         "C:\\Program Files\\Orquestador\\orq.exe",
+        "--politica=C:\\Temp\\copia de\\politica.json",
         "lanzar",
         "--sin-sandbox-autorizado",
         "--orquestador=claude",

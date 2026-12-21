@@ -20,6 +20,7 @@ export type Header = {
   asignacion?: number;
   timeout?: number;
   solo_lectura?: boolean;
+  politica?: string;
 };
 
 export type Launch = { header: Header; stdinBrief?: string };
@@ -103,6 +104,7 @@ const RULES: Record<keyof Header, Rule> = {
     check: (value) => typeof value === "boolean",
     expected: "true o false",
   },
+  politica: absolutePath,
 };
 
 function headerProblems(fields: Record<string, unknown>) {
@@ -167,6 +169,7 @@ export function launchArgv(
 ) {
   return [
     orq,
+    ...option("politica", header.politica),
     "lanzar",
     "--sin-sandbox-autorizado",
     "--orquestador=claude",
