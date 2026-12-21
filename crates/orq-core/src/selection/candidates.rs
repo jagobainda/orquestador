@@ -181,16 +181,10 @@ impl<'a> Eligibility<'a> {
 
     pub fn night_exclusion(&self, candidate: &Candidate<'_>) -> Option<(&'a str, String)> {
         let execution = self.night_execution?;
-        let model = candidate.model;
         night_mode_reason(
             &self.gate,
             self.state,
-            &NightCandidate {
-                provider: &candidate.provider.id,
-                model: &model.id,
-                family: &model.family,
-                version: &model.version,
-            },
+            &NightCandidate::configured(&candidate.provider.id, candidate.model),
         )
         .map(|reason| (execution, reason))
     }

@@ -6,8 +6,8 @@ use crate::text::value_text;
 
 use super::{
     AuthorizationOption, CandidateOutput, Confidence, Evidence, ExecutionMode, GateDecision,
-    ModelState, PendingAuthorization, SelectedModel, SelectionError, SelectionInput,
-    SelectionResult, Task, Thresholds,
+    ModelState, NightCandidate, PendingAuthorization, SelectedModel, SelectionError,
+    SelectionInput, SelectionResult, Task, Thresholds,
     candidates::{Candidate, EvidenceClass},
     evidence::numeric,
     launch_gate, profile, same_optional_text,
@@ -121,7 +121,8 @@ pub(super) fn build_result(
         );
     }
     let gate = launch_gate(input);
-    let decision = gate.decide(&chosen.provider, &chosen.model, &candidate.model.family);
+    let launched = NightCandidate::configured(&candidate.provider.id, candidate.model);
+    let decision = gate.decide(&launched);
     result.authorization_id = decision.authorization_id();
     if let GateDecision::Confirm { family, .. } = decision {
         result.requires_launch_confirmation = true;

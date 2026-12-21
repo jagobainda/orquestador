@@ -185,12 +185,7 @@ fn prepare<'a>(
     let role = WorkerRole::from_role(options.role)
         .ok_or_else(|| CommandError::Rejected(format!("rol no válido: {}", options.role)))?;
     if let Some(assignment) = options.assignment {
-        let candidate = NightCandidate {
-            provider: provider_id,
-            model: &model.id,
-            family: &model.family,
-            version: &model.version,
-        };
+        let candidate = NightCandidate::configured(provider_id, model);
         reject_night_launch(context, history.as_ref(), assignment, &candidate)?;
     }
     let owned = |path: Option<&Path>| path.map(Path::to_path_buf);

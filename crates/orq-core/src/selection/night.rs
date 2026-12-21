@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::config::{Config, DEFAULT_LAUNCH_CONFIRMATION_FAMILIES, Policy, find_model};
+use crate::config::{Config, DEFAULT_LAUNCH_CONFIRMATION_FAMILIES, Model, Policy, find_model};
 
 use super::{ModelState, RegisteredAuthorization};
 
@@ -42,8 +42,21 @@ impl ExecutionMode {
 pub struct NightCandidate<'a> {
     pub provider: &'a str,
     pub model: &'a str,
+    pub alias: Option<&'a str>,
     pub family: &'a Value,
     pub version: &'a Value,
+}
+
+impl<'a> NightCandidate<'a> {
+    pub fn configured(provider: &'a str, model: &'a Model) -> Self {
+        Self {
+            provider,
+            model: &model.id,
+            alias: model.alias.as_ref().and_then(Value::as_str),
+            family: &model.family,
+            version: &model.version,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -68,9 +81,22 @@ impl InstalledFamilies {
         }
     }
 
-    fn model_family(&self, provider: &str, model: &str) -> Option<&str> {
-        let config = self.config.as_ref()?;
-        find_model(config, provider, model).ok()?.family.as_str()
+    fn models(&self, candidate: &NightCandidate<'_>) -> Vec<&Model> {
+        let Some(config) = &self.config else {
+            return Vec::new();
+        };
+        let mut models: Vec<&Model> = Vec::new();
+        for name in [Some(candidate.model), candidate.alias]
+            .into_iter()
+            .flatten()
+        {
+            if let Ok(model) = find_model(config, candidate.provider, name)
+                && !models.iter().any(|known| known.id == model.id)
+            {
+                models.push(model);
+            }
+        }
+        models
     }
 }
 
@@ -121,13 +147,8 @@ impl GateDecision<'_> {
 }
 
 impl<'a> LaunchGate<'a> {
-    pub fn decide<'c>(
-        &'c self,
-        provider: &str,
-        model: &str,
-        family: &'c Value,
-    ) -> GateDecision<'c> {
-        match self.gated_families(provider, model, family).as_slice() {
+    pub fn decide<'c>(&'c self, candidate: &NightCandidate<'c>) -> GateDecision<'c> {
+        match self.gated_families(candidate).as_slice() {
             [] => GateDecision::Free,
             [family] => {
                 let found = self.authorizations.iter().find(|authorization| {
@@ -148,8 +169,8 @@ impl<'a> LaunchGate<'a> {
         }
     }
 
-    pub fn requires_confirmation(&self, provider: &str, model: &str, family: &Value) -> bool {
-        !self.gated_families(provider, model, family).is_empty()
+    pub fn requires_confirmation(&self, candidate: &NightCandidate<'_>) -> bool {
+        !self.gated_families(candidate).is_empty()
     }
 
     pub fn requires_family(&self, family: &str) -> bool {
@@ -161,22 +182,40 @@ impl<'a> LaunchGate<'a> {
                 .is_some_and(|installed| installed.families.contains(family))
     }
 
-    fn gated_families<'c>(
-        &'c self,
-        provider: &str,
-        model: &str,
-        family: &'c Value,
-    ) -> Vec<&'c str> {
-        let installed = self
-            .installed
-            .and_then(|installed| installed.model_family(provider, model));
-        let mut families: Vec<&str> = [family.as_str(), installed]
-            .into_iter()
-            .flatten()
-            .filter(|family| self.requires_family(family))
-            .collect();
-        families.dedup();
+    fn gated_families<'c>(&'c self, candidate: &NightCandidate<'c>) -> Vec<&'c str> {
+        let installed = self.installed_models(candidate);
+        let mut families: Vec<&str> = Vec::new();
+        for family in std::iter::once(candidate.family)
+            .chain(installed.iter().map(|model| &model.family))
+            .filter_map(Value::as_str)
+        {
+            if self.requires_family(family) && !families.contains(&family) {
+                families.push(family);
+            }
+        }
         families
+    }
+
+    fn installed_models(&self, candidate: &NightCandidate<'_>) -> Vec<&'a Model> {
+        self.installed
+            .map(|installed| installed.models(candidate))
+            .unwrap_or_default()
+    }
+
+    fn untested<'c>(
+        &'c self,
+        state: &ModelState,
+        candidate: &NightCandidate<'c>,
+    ) -> Option<&'c str> {
+        let installed = self.installed_models(candidate);
+        std::iter::once((candidate.model, candidate.version))
+            .chain(
+                installed
+                    .iter()
+                    .map(|model| (model.id.as_str(), &model.version)),
+            )
+            .find(|(model, version)| !state.is_authorized(candidate.provider, model, version))
+            .map(|(model, _)| model)
     }
 }
 
@@ -185,18 +224,14 @@ pub fn night_mode_reason(
     state: &ModelState,
     candidate: &NightCandidate<'_>,
 ) -> Option<String> {
-    gate.decide(candidate.provider, candidate.model, candidate.family)
-        .reason()
-        .or_else(|| {
-            (!state.is_authorized(candidate.provider, candidate.model, candidate.version)).then(
-                || {
-                    format!(
-                        "{}/{} no está autorizado ni probado",
-                        candidate.provider, candidate.model
-                    )
-                },
+    gate.decide(candidate).reason().or_else(|| {
+        gate.untested(state, candidate).map(|model| {
+            format!(
+                "{}/{model} no está autorizado ni probado",
+                candidate.provider
             )
         })
+    })
 }
 
 pub fn night_mode_rejection(execution: &str, reason: &str) -> String {

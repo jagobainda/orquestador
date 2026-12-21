@@ -46,6 +46,41 @@ impl Orq {
         fs::copy(fixture("politica.json"), data.join("politica.json")).unwrap();
     }
 
+    fn edit_models(&self, edit: impl FnOnce(&mut Value)) {
+        let mut providers: Value =
+            serde_json::from_str(&fs::read_to_string(self.config()).unwrap()).unwrap();
+        edit(&mut providers["proveedores"][0]["modelos"]);
+        fs::write(self.config(), providers.to_string()).unwrap();
+    }
+
+    fn authorize(&self, model: &str) {
+        self.json(&[
+            "modelo",
+            "autorizar",
+            "--proveedor",
+            "sim",
+            "--modelo",
+            model,
+        ]);
+    }
+
+    fn stored_models(&self) -> Value {
+        let connection = rusqlite::Connection::open(self.db()).unwrap();
+        let mut statement = connection
+            .prepare("SELECT modelo, version_modelo, familia FROM asignaciones ORDER BY id")
+            .unwrap();
+        let rows = statement
+            .query_map([], |row| {
+                Ok(json!([
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?
+                ]))
+            })
+            .unwrap();
+        Value::Array(rows.map(Result::unwrap).collect())
+    }
+
     fn relax_policy(&mut self) {
         let mut policy: Value =
             serde_json::from_str(&fs::read_to_string(&self.policy).unwrap()).unwrap();
@@ -457,16 +492,17 @@ fn night_assignments_reject_excluded_models_without_writing() {
     let orq = Orq::new();
     orq.night();
     orq.execution("E2", None);
-    for (data, reason) in [
-        (assignment_data("E1", "b"), CONFIRMATION),
+    for (data, message) in [
+        (assignment_data("E1", "b"), night_error(CONFIRMATION)),
         (
             json!({"ejecucion_id": "E1", "tarea_id": "T1", "proveedor": "sim", "modelo": "b",
                    "familia": "otra", "adaptador": "simulado"}),
-            CONFIRMATION,
+            "error: asignacion.familia: otra no coincide con la configuración de sim/b (gpt-astra)\n"
+                .to_owned(),
         ),
-        (assignment_data("E1", "c"), UNTESTED),
+        (assignment_data("E1", "c"), night_error(UNTESTED)),
     ] {
-        assert_eq!(orq.record_rejected("asignacion", data), night_error(reason));
+        assert_eq!(orq.record_rejected("asignacion", data), message);
     }
     assert_eq!(orq.count("asignaciones"), 0);
     assert_eq!(orq.assignment("E1", "a"), json!(1));
@@ -488,7 +524,7 @@ fn night_assignments_check_the_configured_version_not_the_recorded_one() {
     tested["ejecucion_id"] = json!("E1");
     assert_eq!(
         orq.record_rejected("asignacion", tested),
-        night_error(UNTESTED)
+        "error: asignacion.version_modelo: 1 no coincide con la configuración de sim/c (2)\n"
     );
     assert_eq!(orq.count("asignaciones"), 1);
 }
@@ -933,6 +969,95 @@ fn an_assignment_never_borrows_another_execution_authorization() {
     let output = orq.launch_run("comando", "b", Some(&borrowed));
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(text(&output.stderr), night_error(CONFIRMATION));
+}
+
+#[test]
+fn another_configuration_cannot_downgrade_the_installed_version_at_night() {
+    let orq = Orq::new();
+    orq.edit_models(|models| models[2]["version"] = json!("1"));
+    orq.install_data();
+    orq.night();
+    orq.execution("E2", None);
+    assert_eq!(orq.assignment("E2", "c"), json!(1));
+    let (_, selection) = orq.selected("E1", &[]);
+    assert_eq!(
+        excluded(&selection, "sim/c"),
+        &json!(format!("modo noche: {UNTESTED}"))
+    );
+    let forced = orq.select("E1", &["--forzar", "sim/c", "--motivo", "prueba"]);
+    assert_eq!(text(&forced.stderr), night_error(UNTESTED));
+    assert_eq!(
+        orq.record_rejected("asignacion", assignment_data("E1", "c")),
+        night_error(UNTESTED)
+    );
+    let unchecked = orq.unchecked_assignment("E1", "c");
+    for verb in ["comando", "lanzar"] {
+        let output = orq.launch_run(verb, "c", Some(&unchecked));
+        assert_eq!(output.status.code(), Some(2), "{verb}");
+        assert_eq!(text(&output.stderr), night_error(UNTESTED), "{verb}");
+    }
+}
+
+#[test]
+fn another_configuration_cannot_reach_an_installed_model_through_an_alias() {
+    let orq = Orq::new();
+    orq.edit_models(|models| models[0]["alias"] = json!("c"));
+    orq.night();
+    assert_eq!(
+        orq.record("asignacion", assignment_data("E1", "c")),
+        json!({"asignacion_id": 1})
+    );
+    assert_eq!(orq.stored_models(), json!([["a", "1", "a"]]));
+
+    orq.install_data();
+    assert_eq!(
+        orq.record_rejected("asignacion", assignment_data("E1", "c")),
+        night_error(UNTESTED)
+    );
+
+    orq.edit_models(|models| {
+        models[0].as_object_mut().unwrap().remove("alias");
+        models[2]["alias"] = json!("b");
+    });
+    orq.authorize("b");
+    orq.authorize("c");
+    let (_, selection) = orq.selected("E1", &[]);
+    assert_eq!(
+        excluded(&selection, "sim/c"),
+        &json!(format!("modo noche: {CONFIRMATION}"))
+    );
+    assert_eq!(
+        orq.record_rejected("asignacion", assignment_data("E1", "c")),
+        night_error(CONFIRMATION)
+    );
+    assert_eq!(orq.count("asignaciones"), 1);
+}
+
+#[test]
+fn a_night_assignment_stores_the_configured_identity() {
+    let orq = Orq::new();
+    orq.night();
+    for (key, value, message) in [
+        (
+            "version_modelo",
+            json!("2"),
+            "error: asignacion.version_modelo: 2 no coincide con la configuración de sim/a (1)\n",
+        ),
+        (
+            "familia",
+            json!("otra"),
+            "error: asignacion.familia: otra no coincide con la configuración de sim/a (a)\n",
+        ),
+    ] {
+        let mut data = assignment_data("E1", "a");
+        data[key] = value;
+        assert_eq!(orq.record_rejected("asignacion", data), message);
+    }
+    let mut same = assignment_data("E1", "a");
+    same["version_modelo"] = json!("1");
+    same["familia"] = Value::Null;
+    orq.record("asignacion", same);
+    assert_eq!(orq.stored_models(), json!([["a", "1", "a"]]));
 }
 
 #[test]

@@ -1,7 +1,8 @@
-use orq_core::config::find_model;
+use orq_core::config::{Model, find_model};
 use orq_core::selection::{
     ExecutionMode, LaunchGate, ModelState, NightCandidate, night_mode_reason, night_mode_rejection,
 };
+use orq_core::text::value_text;
 use serde_json::Value;
 
 use super::CommandError;
@@ -80,21 +81,23 @@ pub(super) fn record_gated_assignment(
         return Ok(history.record_assignment(data)?);
     };
     let given = |key: &str| data.get(key).unwrap_or(&Value::Null);
-    let candidate = match find_model(&context.config, provider, model) {
-        Ok(configured) => NightCandidate {
-            provider,
-            model: &configured.id,
-            family: &configured.family,
-            version: &configured.version,
-        },
-        Err(_) => NightCandidate {
+    let configured = find_model(&context.config, provider, model).ok();
+    let candidate = match configured {
+        Some(configured) => NightCandidate::configured(provider, configured),
+        None => NightCandidate {
             provider,
             model,
+            alias: None,
             family: given("familia"),
             version: given("version_modelo"),
         },
     };
     let night = history.execution_mode(execution)? == Some(ExecutionMode::Night);
+    let resolved = match configured.filter(|_| night) {
+        Some(configured) => Some(resolved_assignment(data, provider, configured)?),
+        None => None,
+    };
+    let data = resolved.as_ref().unwrap_or(data);
     let installed = night.then(|| context.installed_families());
     let state: ModelState = if night {
         history.model_states()?.into()
@@ -112,11 +115,38 @@ pub(super) fn record_gated_assignment(
             if night && let Some(reason) = night_mode_reason(&gate, &state, &candidate) {
                 return Err(night_mode_rejection(execution, &reason));
             }
-            let decision = gate.decide(candidate.provider, candidate.model, candidate.family);
+            let decision = gate.decide(&candidate);
             if relies_on_authorization && let Some(reason) = decision.reason() {
                 return Err(reason);
             }
             Ok(decision.authorization_id())
         })?,
     )
+}
+
+fn resolved_assignment(
+    data: &Row,
+    provider: &str,
+    configured: &Model,
+) -> Result<Row, CommandError> {
+    let mut resolved = data.clone();
+    for (key, value) in [
+        ("version_modelo", &configured.version),
+        ("familia", &configured.family),
+    ] {
+        if let Some(given) = data
+            .get(key)
+            .filter(|given| !given.is_null() && *given != value)
+        {
+            return Err(CommandError::Rejected(format!(
+                "asignacion.{key}: {} no coincide con la configuración de {provider}/{} ({})",
+                value_text(given),
+                configured.id,
+                value_text(value)
+            )));
+        }
+        resolved.insert(key.to_owned(), value.clone());
+    }
+    resolved.insert("modelo".to_owned(), configured.id.clone().into());
+    Ok(resolved)
 }

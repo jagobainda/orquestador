@@ -501,11 +501,10 @@ fn exploration_candidate<'a>(
                     .quota
                     .as_ref()
                     .is_some_and(|quota| quota.state == QuotaState::Normal)
-                && !gate.requires_confirmation(
+                && !gate.requires_confirmation(&NightCandidate::configured(
                     &candidate.provider.id,
-                    &candidate.model.id,
-                    &candidate.model.family,
-                )
+                    candidate.model,
+                ))
                 && !equivalents
                     .iter()
                     .any(|equivalent| candidate.order == equivalent.order)
