@@ -41,8 +41,15 @@ impl SystemCommands {
 impl CommandRunner for SystemCommands {
     fn run(&self, request: &CommandRequest) -> Result<CommandOutput, AdapterError> {
         runtime()?.block_on(async {
+            let mut spec = command_spec(&request.executable, &request.args);
+            spec.cwd.clone_from(&request.cwd);
+            spec.env_set = request
+                .env
+                .iter()
+                .map(|(key, value)| (key.into(), value.into()))
+                .collect();
             let mut child = spawn_with_stdio(
-                &command_spec(&request.executable, &request.args),
+                &spec,
                 stdin_mode(request.stdin.is_some()),
                 Stdio::piped(),
                 Stdio::piped(),

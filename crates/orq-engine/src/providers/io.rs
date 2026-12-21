@@ -63,12 +63,14 @@ pub trait FileReader: Send + Sync {
     fn open_immutable_sqlite(&self, path: &Path) -> Result<Connection, AdapterError>;
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CommandRequest {
     pub executable: String,
     pub args: Vec<String>,
     pub stdin: Option<Vec<u8>>,
     pub timeout: Duration,
+    pub cwd: Option<PathBuf>,
+    pub env: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

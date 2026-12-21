@@ -184,8 +184,8 @@ pub fn probe_version(
     let request = CommandRequest {
         executable: executable(integration)?,
         args: vec!["--version".into()],
-        stdin: None,
         timeout: VERSION_TIMEOUT,
+        ..CommandRequest::default()
     };
     Ok(match io.commands.run(&request) {
         Err(error) => Availability::failed(error.to_string()),

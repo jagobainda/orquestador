@@ -22,6 +22,7 @@ fn command(root: &Path, mode: &str, stdin: Option<Vec<u8>>, timeout: Duration) -
         args: fixture::args(root, mode),
         stdin,
         timeout,
+        ..CommandRequest::default()
     }
 }
 
@@ -99,6 +100,27 @@ fn run_uses_null_stdin_and_reports_a_missing_executable() {
     let mut request = session_request(data.path(), "close", true, true);
     request.executable = MISSING.into();
     assert_eq!(SystemCommands.spawn(&request).err(), Some(missing));
+}
+
+#[test]
+fn run_applies_the_requested_cwd_and_environment_to_the_child() {
+    let data = tempfile::tempdir().unwrap();
+    let cwd = data.path().join("repo");
+    fs::create_dir(&cwd).unwrap();
+    let mut request = command(data.path(), "context", None, STARTUP_TIMEOUT);
+    request.cwd = Some(cwd.clone());
+    request.env = vec![("ORQ_A6_CONTEXT".into(), "fixture value".into())];
+    let output = SystemCommands.run(&request).unwrap();
+    assert_eq!(
+        output.exit_code,
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(cwd.join("command-context")).unwrap(),
+        "fixture value"
+    );
 }
 
 #[test]

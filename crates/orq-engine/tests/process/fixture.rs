@@ -73,6 +73,9 @@ fn fake_cli() {
             let args: Vec<_> = env::args().skip(1).collect();
             fs::write(root.join("args.json"), serde_json::to_vec(&args).unwrap()).unwrap();
         }
+        "context" => {
+            fs::write("command-context", env::var("ORQ_A6_CONTEXT").unwrap()).unwrap();
+        }
         "lookup" => {
             let path_dir = root.join("fake PATH");
             for (name, filename) in [("fixture", "fixture.exe"), ("codex", "codex.cmd")] {

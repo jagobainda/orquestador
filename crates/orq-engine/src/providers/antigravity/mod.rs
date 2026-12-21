@@ -3,7 +3,7 @@ pub mod transcript;
 #[cfg(test)]
 mod provider_contract_antigravity;
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -122,8 +122,10 @@ fn process_spec(
     args.push("--disable-slash-commands".into());
     let mut automatic_dirs = skill_dirs(io);
     if request.read_only && io.files.is_file(&request.project.join("Cargo.toml")) {
-        automatic_dirs
-            .extend(rust_sysroot(io).and_then(|root| source_dir(&root, "lib/rustlib/src", io)));
+        automatic_dirs.extend(
+            rust_sysroot(&request.project, io)
+                .and_then(|root| source_dir(&root, "lib/rustlib/src", io)),
+        );
         automatic_dirs
             .extend(cargo_home(io).and_then(|root| source_dir(&root, "registry/src", io)));
     }
@@ -143,7 +145,7 @@ fn process_spec(
     })
 }
 
-fn rust_sysroot(io: &ProviderIo) -> Option<PathBuf> {
+fn rust_sysroot(project: &Path, io: &ProviderIo) -> Option<PathBuf> {
     let output = io
         .commands
         .run(&CommandRequest {
@@ -151,13 +153,14 @@ fn rust_sysroot(io: &ProviderIo) -> Option<PathBuf> {
             args: vec!["--print".into(), "sysroot".into()],
             stdin: None,
             timeout: SYSROOT_TIMEOUT,
+            cwd: Some(project.to_owned()),
+            env: vec![("RUSTUP_AUTO_INSTALL".into(), "0".into())],
         })
         .ok()?;
     let path = std::str::from_utf8(&output.stdout)
         .ok()?
         .trim_end_matches(['\r', '\n']);
-    let path = Path::new(path);
-    (output.exit_code == Some(0) && path.is_absolute()).then(|| path.to_path_buf())
+    (output.exit_code == Some(0)).then(|| PathBuf::from(path))
 }
 
 fn cargo_home(io: &ProviderIo) -> Option<PathBuf> {
@@ -169,13 +172,28 @@ fn cargo_home(io: &ProviderIo) -> Option<PathBuf> {
 }
 
 fn source_dir(root: &Path, relative: &str, io: &ProviderIo) -> Option<PathBuf> {
+    if !local_absolute(root) {
+        return None;
+    }
     let relative = Path::new(relative);
-    let mut path = std::path::absolute(root).ok()?;
+    let mut path: PathBuf = root.components().collect();
     path.extend(relative);
     path.to_str()?;
     let mut expected = io.files.canonicalize(root)?;
     expected.extend(relative);
     (io.files.is_dir(&path) && io.files.canonicalize(&path)? == expected).then_some(path)
+}
+
+fn local_absolute(path: &Path) -> bool {
+    path.is_absolute()
+        && !path.as_os_str().as_encoded_bytes().starts_with(b"//")
+        && path.components().all(|component| match component {
+            Component::Prefix(prefix) => {
+                matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+            }
+            Component::ParentDir => false,
+            _ => true,
+        })
 }
 
 fn stream_input(brief: &str) -> Vec<u8> {
@@ -397,8 +415,8 @@ impl ProviderAdapter for Adapter {
         let output = io.commands.run(&CommandRequest {
             executable: executable(integration)?,
             args: vec!["models".into()],
-            stdin: None,
             timeout: COMMAND_TIMEOUT,
+            ..CommandRequest::default()
         })?;
         if output.exit_code != Some(0) {
             let code = output.exit_code.map_or_else(
@@ -440,8 +458,8 @@ impl ProviderAdapter for Adapter {
         let request = CommandRequest {
             executable: executable(integration)?,
             args: QUOTA_ARGS.map(String::from).to_vec(),
-            stdin: None,
             timeout: COMMAND_TIMEOUT,
+            ..CommandRequest::default()
         };
         let observed_at = utc_seconds(io.environment.now());
         match io.commands.run(&request) {

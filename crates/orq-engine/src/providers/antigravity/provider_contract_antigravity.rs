@@ -1,4 +1,6 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use orq_core::config::Integration;
@@ -8,9 +10,9 @@ use serde_json::{Value, json};
 use super::{Adapter, REVIEWER, UNSANDBOXED_WORKER, WORKER, parse_models, parse_usage};
 use crate::providers::contract::{self, FakeIo, LAUNCH_ID, output, provider_contract};
 use crate::providers::{
-    AdapterError, CatalogModel, CommandRequest, LaunchRequest, LaunchSpec, NativeSpec, ObservedRun,
-    ProbeRequest, ProcessSpec, ProviderAdapter, ProviderResource, QuotaSnapshot, SessionMetadata,
-    StdinKind, TranscriptLocation, TranscriptSource, WorkerExit, WorkerOutcome,
+    AdapterError, CatalogModel, CommandRequest, FileReader, LaunchRequest, LaunchSpec, NativeSpec,
+    ObservedRun, ProbeRequest, ProcessSpec, ProviderAdapter, ProviderResource, QuotaSnapshot,
+    SessionMetadata, StdinKind, TranscriptLocation, TranscriptSource, WorkerExit, WorkerOutcome,
 };
 
 provider_contract!(Adapter);
@@ -290,7 +292,7 @@ fn provider_contract_read_only_launch_adds_existing_rust_sources() {
     let fake = FakeIo::default().home(home.path()).command(
         "rustc",
         &["--print", "sysroot"],
-        Ok(output(0, &format!("{}\r\n", text(&sysroot)), "")),
+        Ok(output(0, &format!("{}/./\r\n", text(&sysroot)), "")),
     );
 
     let check = |request: &LaunchRequest, sources: &[&Path]| {
@@ -335,6 +337,116 @@ fn provider_contract_read_only_launch_adds_existing_rust_sources() {
     std::fs::create_dir_all(request.project.join("Cargo.toml")).unwrap();
     check(&request, &[]);
     assert_eq!(fake.commands_run().len(), 2);
+    for probe in fake.commands_run() {
+        assert_eq!(
+            probe,
+            CommandRequest {
+                executable: "rustc".into(),
+                args: vec!["--print".into(), "sysroot".into()],
+                timeout: Duration::from_secs(5),
+                cwd: Some(manifest.parent().unwrap().to_owned()),
+                env: vec![("RUSTUP_AUTO_INSTALL".into(), "0".into())],
+                ..CommandRequest::default()
+            }
+        );
+    }
+}
+
+#[derive(Default)]
+struct ToolchainFiles {
+    canonical_paths: HashMap<PathBuf, PathBuf>,
+    lookups: Mutex<Vec<PathBuf>>,
+}
+
+impl FileReader for ToolchainFiles {
+    fn read(&self, _: &Path, _: u64) -> Result<Vec<u8>, AdapterError> {
+        unreachable!()
+    }
+
+    fn find(&self, _: &Path, _: &str, _: usize) -> Result<Vec<PathBuf>, AdapterError> {
+        unreachable!()
+    }
+
+    fn exists(&self, _: &Path) -> bool {
+        unreachable!()
+    }
+
+    fn is_file(&self, path: &Path) -> bool {
+        path.ends_with("Cargo.toml")
+    }
+
+    fn is_dir(&self, path: &Path) -> bool {
+        self.lookups.lock().unwrap().push(path.to_owned());
+        self.canonical_paths.contains_key(path)
+    }
+
+    fn canonicalize(&self, path: &Path) -> Option<PathBuf> {
+        self.lookups.lock().unwrap().push(path.to_owned());
+        self.canonical_paths.get(path).cloned()
+    }
+
+    fn open_immutable_sqlite(&self, _: &Path) -> Result<rusqlite::Connection, AdapterError> {
+        unreachable!()
+    }
+}
+
+fn toolchain_args(cargo_home: &str, sysroot: &str, files: Arc<ToolchainFiles>) -> Vec<String> {
+    let request = LaunchRequest {
+        scratch: None,
+        ..contract::launch_request(true)
+    };
+    let mut io = FakeIo::default()
+        .var("CARGO_HOME", cargo_home)
+        .command("rustc", &["--print", "sysroot"], Ok(output(0, sysroot, "")))
+        .io();
+    io.files = files;
+    let LaunchSpec::Process(spec) = Adapter.command(&cli(), &request, &io).unwrap() else {
+        panic!("expected process");
+    };
+    spec.args
+}
+
+#[test]
+fn provider_contract_relative_cargo_home_is_ignored_before_filesystem_access() {
+    let files = Arc::new(ToolchainFiles::default());
+    let args = toolchain_args("relative-cargo-home", "", files.clone());
+    assert!(!args.iter().any(|arg| arg == "--add-dir"), "{args:?}");
+    assert!(
+        files.lookups.lock().unwrap().is_empty(),
+        "relative CARGO_HOME was probed"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn provider_contract_nonlocal_toolchain_roots_are_ignored_before_filesystem_access() {
+    let roots = [
+        r"\\fixture\share",
+        r"//fixture/share",
+        r"\\?\UNC\fixture\share",
+        r"\\.\C:\fixture",
+    ];
+    let mut probed = Vec::new();
+    for root in roots {
+        let files = Arc::new(ToolchainFiles::default());
+        let args = toolchain_args(root, root, files.clone());
+        assert!(!args.iter().any(|arg| arg == "--add-dir"), "{args:?}");
+        probed.extend(files.lookups.lock().unwrap().iter().cloned());
+    }
+    assert!(probed.is_empty(), "nonlocal roots were probed: {probed:?}");
+}
+
+#[test]
+fn provider_contract_parent_components_in_toolchain_roots_are_ignored_before_filesystem_access() {
+    let root = tempfile::tempdir().unwrap();
+    let escaped = root.path().join("elsewhere").join("..");
+    let files = Arc::new(ToolchainFiles::default());
+    let args = toolchain_args(&text(&escaped), &text(&escaped), files.clone());
+    assert!(!args.iter().any(|arg| arg == "--add-dir"), "{args:?}");
+    assert!(
+        files.lookups.lock().unwrap().is_empty(),
+        "root with .. was probed"
+    );
 }
 
 #[test]
@@ -474,8 +586,8 @@ fn catalog_groups_effort_slugs_into_base_models() {
         [CommandRequest {
             executable: "agy".into(),
             args: vec!["models".into()],
-            stdin: None,
             timeout: Duration::from_secs(60),
+            ..CommandRequest::default()
         }]
     );
 }
@@ -600,8 +712,8 @@ fn quota_reads_every_group_and_window_without_a_turn() {
         [CommandRequest {
             executable: "agy".into(),
             args: USAGE_ARGS.map(String::from).to_vec(),
-            stdin: None,
             timeout: Duration::from_secs(60),
+            ..CommandRequest::default()
         }]
     );
 }

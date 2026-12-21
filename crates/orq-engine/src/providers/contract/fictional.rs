@@ -63,8 +63,8 @@ fn run_json(
     let output = io.commands.run(&CommandRequest {
         executable: executable(integration)?,
         args: vec![command.into(), "--json".into()],
-        stdin: None,
         timeout: COMMAND_TIMEOUT,
+        ..CommandRequest::default()
     })?;
     serde_json::from_slice(&output.stdout)
         .map_err(|error| AdapterError::Protocol(error.to_string()))

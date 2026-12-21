@@ -254,8 +254,8 @@ fn quota_reads_usage_report_meters_and_extra_usage() {
         == CommandRequest {
             executable: "claude".into(),
             args: QUOTA_ARGS.map(String::from).to_vec(),
-            stdin: None,
             timeout: Duration::from_secs(60),
+            ..CommandRequest::default()
         }));
 }
 

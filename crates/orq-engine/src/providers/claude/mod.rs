@@ -244,8 +244,8 @@ impl ProviderAdapter for Adapter {
         let request = CommandRequest {
             executable: executable(integration)?,
             args: QUOTA_ARGS.map(String::from).to_vec(),
-            stdin: None,
             timeout: QUOTA_TIMEOUT,
+            ..CommandRequest::default()
         };
         let observed_at = utc_seconds(io.environment.now());
         match io.commands.run(&request) {
