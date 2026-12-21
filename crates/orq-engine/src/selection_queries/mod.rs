@@ -10,15 +10,15 @@ use orq_core::config::{
 use orq_core::secrets::contains_secret;
 use orq_core::selection::{
     Attempt, Capacity, ExecutionMode, FailedModel, ForcedChoice, HistoricalAssignment, ModelState,
-    PendingModel, PendingModelsInput, RegisteredAuthorization, SelectionError, SelectionInput,
-    SelectionOptions, SelectionResult, StatisticsRow, Task, pending_models, select_with_override,
-    statistics,
+    PendingModel, PendingModelsInput, RegisteredAuthorization, SelectedModel, SelectionError,
+    SelectionInput, SelectionOptions, SelectionResult, StatisticsRow, Task, pending_models,
+    select_with_override, statistics,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::commands::context::CommandContext;
+use crate::commands::{capacity::UNSTARTED_WINDOW, context::CommandContext};
 use crate::store::history::{History, HistoryError, ModelDecision, RegisteredModel, Row};
 use crate::supervisor::process::pid_is_alive;
 
@@ -207,8 +207,16 @@ pub fn select_task(
     .map_err(|error| match error {
         SelectionError::Rejected(reason) => QueryError::Rejected(reason),
         error => error.into(),
-    })?
-    .with_warnings(orphan_warnings(&open));
+    })?;
+    let mut warnings = orphan_warnings(&open);
+    if let Some(chosen) = &result.chosen {
+        warnings.extend(unstarted_window_warnings(
+            &context.config,
+            &capacity,
+            chosen,
+        ));
+    }
+    result = result.with_warnings(warnings);
     if let (Some(history), Some(execution)) = (
         history.as_mut().filter(|_| request.record),
         request.execution,
@@ -223,6 +231,33 @@ pub fn select_task(
         )?);
     }
     Ok(result)
+}
+
+fn unstarted_window_warnings(
+    config: &Config,
+    capacity: &Capacity,
+    chosen: &SelectedModel,
+) -> Vec<String> {
+    let Ok(model) = find_model(config, &chosen.provider, &chosen.model) else {
+        return Vec::new();
+    };
+    let mut warnings = Vec::new();
+    for budget in &model.budgets {
+        let windows = capacity
+            .budgets
+            .get(budget)
+            .and_then(|observation| observation.windows.as_array());
+        for window in windows.into_iter().flatten() {
+            if window[UNSTARTED_WINDOW] == true
+                && let Some(meter) = window["id"].as_str()
+            {
+                warnings.push(format!(
+                    "el presupuesto {budget} tiene una ventana sin empezar en el medidor {meter}"
+                ));
+            }
+        }
+    }
+    warnings
 }
 
 pub fn model_statistics(

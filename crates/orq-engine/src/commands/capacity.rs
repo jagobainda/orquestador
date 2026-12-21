@@ -11,7 +11,7 @@ use crate::store::config::write_atomic;
 pub type CapacityDocument = Map<String, Value>;
 
 pub(super) const ANTIGRAVITY_QUOTA_SOURCE: &str = "antigravity-usage";
-pub(super) const UNSTARTED_WINDOW: &str = "sin_empezar";
+pub(crate) const UNSTARTED_WINDOW: &str = "sin_empezar";
 
 pub fn read(path: Option<&Path>) -> Result<CapacityDocument, CommandError> {
     let Some(path) = path.filter(|path| path.exists()) else {

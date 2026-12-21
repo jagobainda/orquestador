@@ -184,6 +184,49 @@ fn chosen_model(selection: &Value) -> &str {
 }
 
 #[test]
+fn seleccionar_warns_about_unstarted_windows_of_the_chosen_budget() {
+    let orq = Orq::new();
+    let path = orq.dir.path().join("capacidad.json");
+    let mut capacity: Value = serde_json::from_str(&read_fixture("capacidad.json")).unwrap();
+    let task = task("T1", "implementacion", "implementacion", "media").to_string();
+    let select = |capacity: &Value| {
+        fs::write(&path, serde_json::to_vec(capacity).unwrap()).unwrap();
+        orq.json(&[
+            "seleccionar",
+            "--tarea",
+            &task,
+            "--capacidad",
+            path.to_str().unwrap(),
+        ])
+    };
+    capacity["presupuestos"]["sim-plan"]["ventanas"] = json!([
+        {"id": "3p-5h", "restante_pct": 100, "reset": null},
+        {"id": "3p-weekly", "restante_pct": 90, "reset": "2030-01-01T00:00:00Z"},
+    ]);
+    capacity["presupuestos"]["otro-plan"] = json!({
+        "ventanas": [{"id": "otro-medidor", "sin_empezar": true}],
+    });
+    let baseline = select(&capacity);
+    assert_eq!(baseline["accion"], "delegar");
+    assert!(baseline.get("avisos").is_none());
+
+    capacity["presupuestos"]["sim-plan"]["ventanas"][0]["sin_empezar"] = true.into();
+    let mut warned = select(&capacity);
+    let aviso = "el presupuesto sim-plan tiene una ventana sin empezar en el medidor 3p-5h";
+    assert_eq!(warned["avisos"], json!([aviso]));
+    assert_eq!(
+        warned["explicacion"],
+        format!(
+            "{}\nAviso: {aviso}",
+            baseline["explicacion"].as_str().unwrap()
+        )
+    );
+    warned.as_object_mut().unwrap().remove("avisos");
+    warned["explicacion"] = baseline["explicacion"].clone();
+    assert_eq!(warned, baseline);
+}
+
+#[test]
 fn selection_outputs_match_golden_bytes() {
     let orq = Orq::seeded();
     let cases: Vec<Case> = serde_json::from_str(&read_fixture("casos.json")).unwrap();
