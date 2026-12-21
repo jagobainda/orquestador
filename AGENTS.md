@@ -51,7 +51,7 @@ Run from the repository root in PowerShell. Install and lock dependencies in pha
 | Tauri smoke | `npm --prefix e2e run test:desktop` |
 | Installer smoke | `npm --prefix e2e run test:installer` |
 | Skill smoke | `npm --prefix e2e run test:skill` |
-| Unsigned setup | `.\scripts\build-release.ps1 -Version 0.9.15 -Installer` |
+| Unsigned setup | `.\scripts\build-release.ps1 -Version 0.9.16 -Installer` |
 
 - Build `web` before the end-to-end suites, because the server embeds the built assets.
 - The end-to-end, desktop and installer suites honor `CARGO_TARGET_DIR`.
