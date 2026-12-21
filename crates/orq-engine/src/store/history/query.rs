@@ -65,6 +65,7 @@ pub struct AssignedModel {
     pub execution: String,
     pub provider: String,
     pub model: String,
+    pub state: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -132,13 +133,14 @@ impl History {
         Ok(self
             .conn
             .query_row(
-                "SELECT ejecucion_id, proveedor, modelo FROM asignaciones WHERE id=?",
+                "SELECT ejecucion_id, proveedor, modelo, estado FROM asignaciones WHERE id=?",
                 [assignment_id],
                 |row| {
                     Ok(AssignedModel {
                         execution: row.get(0)?,
                         provider: row.get(1)?,
                         model: row.get(2)?,
+                        state: row.get(3)?,
                     })
                 },
             )

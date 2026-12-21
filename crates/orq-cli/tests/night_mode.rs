@@ -969,6 +969,9 @@ fn a_night_assignment_launches_once_and_only_its_own_model() {
         assert_eq!(text(&output.stderr), night_error(&reused), "{model}");
         assert_eq!(orq.launch_state(&first), finished, "{model}");
     }
+    let output = orq.launch_run("comando", "b", Some(&first));
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(text(&output.stderr), night_error(&reused));
 
     let mut running = assignment_data("E1", "a");
     running["pid"] = json!(4242);
@@ -1048,6 +1051,46 @@ fn an_assignment_checks_the_mode_stored_when_it_writes() {
         text(&output.stderr)
     );
     assert_eq!(orq.count("asignaciones"), 0);
+}
+
+#[test]
+fn another_configuration_cannot_skip_a_ban_on_the_installed_version_at_night() {
+    let orq = Orq::new();
+    orq.edit_models(|models| models[2]["version"] = json!("1"));
+    orq.install_data();
+    orq.night();
+    orq.execution("E2", None);
+    assert_eq!(orq.assignment("E2", "c"), json!(1));
+    let mut installed = assignment_data("E2", "c");
+    installed["version_modelo"] = json!("2");
+    History::open(&orq.db())
+        .unwrap()
+        .record_assignment(&row(installed))
+        .unwrap();
+    rusqlite::Connection::open(orq.db())
+        .unwrap()
+        .execute(
+            "INSERT INTO autorizaciones_modelos (proveedor, modelo, version_modelo, estado, fecha, motivo) \
+             VALUES ('sim', 'c', '2', 'baneado', '2026-12-21T00:00:00Z', 'falla')",
+            [],
+        )
+        .unwrap();
+    let banned = "sim/c está baneado por el usuario: falla";
+    let (_, selection) = orq.selected("E1", &[]);
+    assert_eq!(
+        excluded(&selection, "sim/c"),
+        &json!(format!("modo noche: {banned}"))
+    );
+    assert_eq!(
+        orq.record_rejected("asignacion", assignment_data("E1", "c")),
+        night_error(banned)
+    );
+    let unchecked = orq.unchecked_assignment("E1", "c");
+    for verb in ["comando", "lanzar"] {
+        let output = orq.launch_run(verb, "c", Some(&unchecked));
+        assert_eq!(output.status.code(), Some(2), "{verb}");
+        assert_eq!(text(&output.stderr), night_error(banned), "{verb}");
+    }
 }
 
 #[test]

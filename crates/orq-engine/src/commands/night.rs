@@ -40,14 +40,21 @@ pub(super) fn reject_night_launch(
         authorizations: &held,
         task: None,
     };
-    let reason = night_mode_reason(&gate, &state, candidate).or_else(|| {
-        (assigned.provider != candidate.provider || assigned.model != candidate.model).then(|| {
-            format!(
-                "la asignación {assignment} es de {}/{} y no de {}/{}",
-                assigned.provider, assigned.model, candidate.provider, candidate.model
+    let reason = night_mode_reason(&gate, &state, candidate)
+        .or_else(|| {
+            (assigned.provider != candidate.provider || assigned.model != candidate.model).then(
+                || {
+                    format!(
+                        "la asignación {assignment} es de {}/{} y no de {}/{}",
+                        assigned.provider, assigned.model, candidate.provider, candidate.model
+                    )
+                },
             )
         })
-    });
+        .or_else(|| {
+            (assigned.state != "lanzado")
+                .then(|| format!("la asignación {assignment} ya se lanzó o está cerrada"))
+        });
     match reason {
         Some(reason) => Err(CommandError::Rejected(night_mode_rejection(
             &assigned.execution,

@@ -212,6 +212,21 @@ impl<'a> LaunchGate<'a> {
             .find(|(model, version)| !state.is_authorized(candidate.provider, model, version))
             .map(|(model, _)| model)
     }
+
+    fn installed_ban(&self, state: &ModelState, candidate: &NightCandidate<'_>) -> Option<String> {
+        self.installed_models(candidate)
+            .into_iter()
+            .find_map(|model| {
+                state
+                    .ban_reason(candidate.provider, &model.id, &model.version)
+                    .map(|reason| {
+                        format!(
+                            "{}/{} está baneado por el usuario: {reason}",
+                            candidate.provider, model.id
+                        )
+                    })
+            })
+    }
 }
 
 pub fn night_mode_reason(
@@ -220,11 +235,13 @@ pub fn night_mode_reason(
     candidate: &NightCandidate<'_>,
 ) -> Option<String> {
     gate.decide(candidate).reason().or_else(|| {
-        gate.untested(state, candidate).map(|model| {
-            format!(
-                "{}/{model} no está autorizado ni probado",
-                candidate.provider
-            )
+        gate.installed_ban(state, candidate).or_else(|| {
+            gate.untested(state, candidate).map(|model| {
+                format!(
+                    "{}/{model} no está autorizado ni probado",
+                    candidate.provider
+                )
+            })
         })
     })
 }
