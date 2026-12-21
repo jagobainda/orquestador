@@ -1,5 +1,7 @@
 use orq_core::config::find_model;
-use orq_core::selection::{ExecutionMode, NightCandidate, night_mode_reason, night_mode_rejection};
+use orq_core::selection::{
+    ExecutionMode, LaunchGate, NightCandidate, night_mode_reason, night_mode_rejection,
+};
 use serde_json::Value;
 
 use super::CommandError;
@@ -34,7 +36,12 @@ fn reject_night_model(
         return Ok(());
     }
     let state = history.model_states_without(own_assignment)?.into();
-    match night_mode_reason(&context.policy, &state, candidate) {
+    let installed = context.installed_families();
+    let gate = LaunchGate {
+        policy: &context.policy,
+        installed: Some(&installed),
+    };
+    match night_mode_reason(&gate, &state, candidate) {
         Some(reason) => Err(CommandError::Rejected(night_mode_rejection(
             execution, &reason,
         ))),

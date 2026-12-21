@@ -5,12 +5,12 @@ use serde_json::{Number, Value};
 use crate::text::value_text;
 
 use super::{
-    AuthorizationOption, CandidateOutput, Confidence, Evidence, ExecutionMode, ModelState,
-    PendingAuthorization, SelectedModel, SelectionError, SelectionInput, SelectionResult, Task,
-    Thresholds,
+    AuthorizationOption, CandidateOutput, Confidence, Evidence, ExecutionMode, GateDecision,
+    ModelState, PendingAuthorization, SelectedModel, SelectionError, SelectionInput,
+    SelectionResult, Task, Thresholds,
     candidates::{Candidate, EvidenceClass},
     evidence::numeric,
-    profile, same_optional_text,
+    launch_gate, profile, same_optional_text,
 };
 
 const AUTHORIZATION_OPTIONS: [AuthorizationOption; 3] = [
@@ -119,11 +119,9 @@ pub(super) fn build_result(
             "\nAutorización requerida: modelo no registrado aún en la BD interna; preguntar al usuario con AskUserQuestion/ask_question (o equivalente) antes de lanzar, ofreciendo autorizar, banear permanentemente o descartar solo esta vez.",
         );
     }
-    if let Some(family) = candidate.model.family.as_str().filter(|_| {
-        input
-            .policy
-            .requires_launch_confirmation(&candidate.model.family)
-    }) {
+    if let GateDecision::Confirm { family } =
+        launch_gate(input).decide(&chosen.provider, &chosen.model, &candidate.model.family)
+    {
         result.requires_launch_confirmation = true;
         let _ = write!(
             result.explanation,

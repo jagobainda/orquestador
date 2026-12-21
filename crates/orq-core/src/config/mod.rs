@@ -11,8 +11,8 @@ use serde_json::Value;
 use crate::text::{non_empty_str, quoted_list, value_list, value_text};
 pub use prohibition::{ProhibitionMatcher, prohibition};
 pub use types::{
-    Budget, ClaudeTier, Config, EscalationPolicy, ExplorationPolicy, Integration, Model, Object,
-    Policy, Prohibition, Provider, SelectionPolicy,
+    Budget, ClaudeTier, Config, DEFAULT_LAUNCH_CONFIRMATION_FAMILIES, EscalationPolicy,
+    ExplorationPolicy, Integration, Model, Object, Policy, Prohibition, Provider, SelectionPolicy,
 };
 pub(crate) use validation::READ_ONLY_MODES;
 pub use validation::{

@@ -202,13 +202,21 @@ pub struct Policy {
 
 impl Policy {
     pub fn requires_launch_confirmation(&self, family: &Value) -> bool {
-        let Some(family) = family.as_str() else {
-            return false;
-        };
-        match &self.launch_confirmation_families {
-            Some(families) => families.iter().any(|item| item == family),
-            None => DEFAULT_LAUNCH_CONFIRMATION_FAMILIES.contains(&family),
-        }
+        family
+            .as_str()
+            .is_some_and(|family| self.confirmation_families().any(|item| item == family))
+    }
+
+    pub fn confirmation_families(&self) -> impl Iterator<Item = &str> {
+        let explicit = self.launch_confirmation_families.as_deref();
+        let defaults = explicit
+            .is_none()
+            .then_some(DEFAULT_LAUNCH_CONFIRMATION_FAMILIES.as_slice());
+        explicit
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .chain(defaults.into_iter().flatten().copied())
     }
 }
 

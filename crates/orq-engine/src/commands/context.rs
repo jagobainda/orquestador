@@ -2,6 +2,7 @@ use std::cell::Cell;
 
 use orq_core::config::{Budget, Config, ConfigError, Policy, load, parse_document};
 use orq_core::provider::ProviderDescriptor;
+use orq_core::selection::InstalledFamilies;
 
 use crate::providers::Registry;
 use crate::store::config::{ConfigDocument, ConfigStoreError, read};
@@ -74,6 +75,23 @@ impl CommandContext {
             .filter_map(|(id, _)| self.config.budgets.get_key_value(id))
             .map(|(id, budget)| (id.as_str(), budget))
             .collect())
+    }
+
+    pub fn installed_families(&self) -> InstalledFamilies {
+        let installed = read(&self.root.files(&Overrides::default()))
+            .ok()
+            .and_then(|document| {
+                load(
+                    &document.providers,
+                    &document.policy,
+                    &self.registry.validation(),
+                )
+                .ok()
+            });
+        match installed {
+            Some((config, policy)) => InstalledFamilies::new(Some((config, &policy))),
+            None => InstalledFamilies::new(None),
+        }
     }
 
     pub fn descriptors(&self) -> Vec<ProviderDescriptor> {

@@ -8,7 +8,7 @@ use crate::progress::is_pause_cut;
 use crate::text::boolean_flag;
 use crate::time::parse_utc_timestamp;
 
-use super::ExecutionMode;
+use super::{ExecutionMode, InstalledFamilies};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Task {
@@ -216,6 +216,7 @@ pub struct SelectionOptions<'a> {
     pub attempts: &'a [Attempt],
     pub model_state: Option<&'a ModelState>,
     pub night_execution: Option<&'a str>,
+    pub installed_families: Option<&'a InstalledFamilies>,
 }
 
 #[derive(Debug, Clone, Copy)]

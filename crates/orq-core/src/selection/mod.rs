@@ -22,7 +22,10 @@ pub use evidence::{
     HistoricalAssignment, HistoricalQuota, OperationalFailures, Sample, Score, StatisticsRow,
     build_evidence, profile, score, statistics,
 };
-pub use night::{ExecutionMode, NightCandidate, night_mode_reason, night_mode_rejection};
+pub use night::{
+    ExecutionMode, GateDecision, InstalledFamilies, LaunchGate, NightCandidate, night_mode_reason,
+    night_mode_rejection,
+};
 pub use quota::{assess_quota, orchestrator_budgets};
 pub use types::*;
 
@@ -157,9 +160,11 @@ pub fn select_with_override(
         None => FailureDecision::Continue("delegar"),
     };
     let evidence = build_evidence(history, policy);
+    let gate = launch_gate(&input);
     let eligibility = Eligibility {
         config,
         policy,
+        gate,
         prohibitions: ProhibitionMatcher::new(policy),
         task,
         capacity,
@@ -358,7 +363,14 @@ fn rank_candidates(
 
     let mut equivalents = equivalent_candidates(&eligible, task, thresholds.margin);
     rank_equivalents(&mut equivalents, &task.role, thresholds.margin, minimum);
-    let exploration = exploration_candidate(&eligible, &equivalents, task, policy, options)?;
+    let exploration = exploration_candidate(
+        &eligible,
+        &equivalents,
+        task,
+        policy,
+        &launch_gate(input),
+        options,
+    )?;
     let preferred = equivalents
         .first()
         .copied()
@@ -437,6 +449,7 @@ fn exploration_candidate<'a>(
     equivalents: &[&Candidate<'_>],
     task: &Task,
     policy: &Policy,
+    gate: &LaunchGate<'_>,
     options: SelectionOptions<'_>,
 ) -> Result<Option<&'a Candidate<'a>>, SelectionError> {
     let Some(prior) = options
@@ -486,7 +499,11 @@ fn exploration_candidate<'a>(
                     .quota
                     .as_ref()
                     .is_some_and(|quota| quota.state == QuotaState::Normal)
-                && !policy.requires_launch_confirmation(&candidate.model.family)
+                && !gate.requires_confirmation(
+                    &candidate.provider.id,
+                    &candidate.model.id,
+                    &candidate.model.family,
+                )
                 && !equivalents
                     .iter()
                     .any(|equivalent| candidate.order == equivalent.order)
@@ -498,6 +515,13 @@ fn exploration_candidate<'a>(
                 .then_with(|| left.tier().cmp(&right.tier()))
                 .then_with(|| left.order.cmp(&right.order))
         }))
+}
+
+fn launch_gate<'a>(input: &SelectionInput<'a>) -> LaunchGate<'a> {
+    LaunchGate {
+        policy: input.policy,
+        installed: input.options.installed_families,
+    }
 }
 
 fn same_optional_text(left: Option<&str>, right: &Value) -> bool {

@@ -13,7 +13,7 @@ use crate::rounding::round_to;
 
 use super::evidence::{EvidenceProfile, numeric};
 use super::{
-    CandidateSummary, Capacity, Confidence, ModelState, NightCandidate, PendingModel,
+    CandidateSummary, Capacity, Confidence, LaunchGate, ModelState, NightCandidate, PendingModel,
     QuotaAssessment, QuotaState, SelectionError, Task, assess_quota, night_mode_reason,
 };
 
@@ -152,6 +152,7 @@ impl<'a> Candidate<'a> {
 pub(super) struct Eligibility<'a> {
     pub config: &'a Config,
     pub policy: &'a Policy,
+    pub gate: LaunchGate<'a>,
     pub prohibitions: ProhibitionMatcher<'a>,
     pub task: &'a Task,
     pub capacity: &'a Capacity,
@@ -182,7 +183,7 @@ impl<'a> Eligibility<'a> {
         let execution = self.night_execution?;
         let model = candidate.model;
         night_mode_reason(
-            self.policy,
+            &self.gate,
             self.state,
             &NightCandidate {
                 provider: &candidate.provider.id,

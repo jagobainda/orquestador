@@ -18,19 +18,40 @@ const UNTESTED: &str = "sim/c no está autorizado ni probado";
 
 struct Orq {
     dir: TempDir,
+    policy: PathBuf,
 }
 
 impl Orq {
     fn new() -> Self {
+        Self::with_family("gpt-astra")
+    }
+
+    fn with_family(family: &str) -> Self {
         let orq = Self {
             dir: tempfile::tempdir().unwrap(),
+            policy: fixture("politica.json"),
         };
-        let mut providers: Value =
-            serde_json::from_str(&fs::read_to_string(fixture("proveedores.json")).unwrap())
-                .unwrap();
-        providers["proveedores"][0]["modelos"][1]["familia"] = json!("gpt-astra");
-        fs::write(orq.config(), providers.to_string()).unwrap();
+        fs::write(orq.config(), providers_with_family(family).to_string()).unwrap();
         orq
+    }
+
+    fn install_data(&self) {
+        let data = self.path("datos");
+        fs::create_dir_all(&data).unwrap();
+        fs::write(
+            data.join("proveedores.json"),
+            providers_with_family("gpt-astra").to_string(),
+        )
+        .unwrap();
+        fs::copy(fixture("politica.json"), data.join("politica.json")).unwrap();
+    }
+
+    fn relax_policy(&mut self) {
+        let mut policy: Value =
+            serde_json::from_str(&fs::read_to_string(&self.policy).unwrap()).unwrap();
+        policy["familias_confirmacion_lanzamiento"] = json!([]);
+        self.policy = self.path("politica-relajada.json");
+        fs::write(&self.policy, policy.to_string()).unwrap();
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -55,7 +76,7 @@ impl Orq {
             .arg("--config")
             .arg(self.config())
             .arg("--politica")
-            .arg(fixture("politica.json"))
+            .arg(&self.policy)
             .arg("--db")
             .arg(self.db())
             .args(args)
@@ -219,6 +240,13 @@ impl Orq {
 
 fn fixture(name: &str) -> PathBuf {
     support::fixture("selection", name)
+}
+
+fn providers_with_family(family: &str) -> Value {
+    let mut providers: Value =
+        serde_json::from_str(&fs::read_to_string(fixture("proveedores.json")).unwrap()).unwrap();
+    providers["proveedores"][0]["modelos"][1]["familia"] = json!(family);
+    providers
 }
 
 fn fake_worker() -> &'static Path {
@@ -472,6 +500,51 @@ fn a_tampered_mode_in_the_history_is_rejected() {
     let output = orq.launch_run("comando", "a", Some(&assignment));
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(text(&output.stderr), expected);
+}
+
+fn assert_night_barrier_holds_for_b(orq: &Orq) {
+    orq.night();
+    orq.json(&["modelo", "autorizar", "--proveedor", "sim", "--modelo", "b"]);
+    let (_, selection) = orq.selected("E1", &[]);
+    assert_eq!(
+        excluded(&selection, "sim/b"),
+        &json!(format!("modo noche: {CONFIRMATION}"))
+    );
+    let forced = orq.select("E1", &["--forzar", "sim/b", "--motivo", "prueba"]);
+    assert_eq!(forced.status.code(), Some(2));
+    assert_eq!(text(&forced.stderr), night_error(CONFIRMATION));
+    assert_eq!(
+        orq.record_rejected("asignacion", assignment_data("E1", "b")),
+        night_error(CONFIRMATION)
+    );
+    let unchecked = orq.unchecked_assignment("E1", "b");
+    for verb in ["comando", "lanzar"] {
+        let output = orq.launch_run(verb, "b", Some(&unchecked));
+        assert_eq!(output.status.code(), Some(2), "{verb}");
+        assert_eq!(text(&output.stderr), night_error(CONFIRMATION), "{verb}");
+    }
+}
+
+#[test]
+fn a_relaxed_policy_does_not_lift_the_night_barrier() {
+    for installed in [false, true] {
+        let mut orq = Orq::new();
+        if installed {
+            orq.install_data();
+        }
+        orq.relax_policy();
+        assert_night_barrier_holds_for_b(&orq);
+        orq.execution("E2", None);
+        let (_, normal) = orq.selected("E2", &["--forzar", "sim/b", "--motivo", "prueba"]);
+        assert!(normal.get("requiere_confirmacion_lanzamiento").is_none());
+    }
+}
+
+#[test]
+fn another_configuration_does_not_change_the_installed_model_family_at_night() {
+    let orq = Orq::with_family("otra");
+    orq.install_data();
+    assert_night_barrier_holds_for_b(&orq);
 }
 
 fn bare_orq(data_dir: &Path, args: &[&str]) -> Output {

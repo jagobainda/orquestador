@@ -169,6 +169,7 @@ pub fn select_task(
         }
         _ => None,
     };
+    let installed_families = night_execution.map(|_| context.installed_families());
     let assignments = assignments(history.as_ref(), None, None)?;
     let state = model_state(history.as_ref())?;
     let descriptors = context.descriptors();
@@ -188,6 +189,7 @@ pub fn select_task(
                 attempts: &attempts,
                 model_state: Some(&state),
                 night_execution,
+                installed_families: installed_families.as_ref(),
             },
             now: Utc::now(),
         },
