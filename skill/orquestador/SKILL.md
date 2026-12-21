@@ -191,6 +191,8 @@ Valores iniciales por presupuesto en `proveedores.json` (heurísticas de esta sk
 
 Antes de esperar a un reset, busca otra vía con un presupuesto con margen. Elige un modelo equivalente o divide la tarea. Esperar horas es el último recurso.
 
+En Antigravity, `sin_empezar: true` indica una ventana al 100 % cuyo reset se fija con el primer uso. En presupuestos pequeños como `antigravity-3p`, refresca la cuota del grupo antes de relanzar otra tarea pesada, incluso si el intento anterior falló por permisos.
+
 Evalúa siempre el mínimo restante entre todas las ventanas aplicables al modelo candidato, globales y específicas. No sumes porcentajes de ventanas ni de proveedores; varios modelos pueden compartir un presupuesto, así que cambiar a un modelo inferior no crea cuota. No inventes equivalencias tokens→porcentaje→dinero.
 
 ### Bucle de supervisión

@@ -126,6 +126,8 @@ Cada grupo expone `name`, `description` y `buckets[]`, y cada bucket trae `id`, 
 - `Gemini 4 Argon` → `limit_id: "gemini-4-argon"` → presupuesto `antigravity-argon` (ventana semanal separada en planes Google AI Pro; en Google AI Ultra Argon comparte el grupo `Gemini Models`, así que en Ultra conviene apuntar `gemini-4-argon` a `["antigravity-gemini"]`).
 - `Claude and GPT models` → `limit_id: "claude-and-gpt-models"` → presupuesto `antigravity-3p` (`claude-opus-5-5`, `claude-sonnet-5-5`, `gpt-oss-120b`; ventanas de 5 h y semanal).
 
+Cuando una ventana de Antigravity trae `restante_pct: 100` y `reset: null`, `orq cuota` y `orq capacidad` la marcan con `sin_empezar: true`. El reset se fija al empezar a usar la ventana. Antes de relanzar otra tarea pesada en un grupo pequeño como `antigravity-3p`, refresca su cuota con `orq cuota --proveedor antigravity --capacidad <scratch>/capacidad.json`, incluso tras un fallo de permisos. Un intento fallido puede consumir cuota.
+
 En la sesión observada con `agy` 1.5.31, `/usage` no devolvió el grupo de Argon, de modo que `antigravity-argon` quedó sin ventanas. Consulta el [desajuste de catálogo observado](cli.md#comprobaciones-de-capacidad) antes de atribuir la ausencia al plan o a un cambio de ID.
 
 Cualquier grupo nuevo no declarado aparece como aviso. Los créditos extra de pago (`AI credits` / `useG1Credits` / `/credits`) tienen un presupuesto separado de la cuota incluida. Los perfiles `agy-sin-sandbox.json`, `agy-trabajador.json` y `agy-revisor.json` que aplica `orq lanzar` fijan `useG1Credits: false`. Si la consulta falla, devuelve `status != "SUCCESS"` o devuelve una respuesta sin grupos, la cuota queda desconocida.

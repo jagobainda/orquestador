@@ -10,6 +10,8 @@ En la sesión observada con `agy` 1.5.31, `agy models` ya no listaba `gemini-4-a
 
 Resuelve IDs completos mediante el catálogo, la configuración efectiva y los metadatos de sesión. Si `orq cuota` avisa de un presupuesto sin ventanas, la cuota es [desconocida](cuotas.md#consulta-de-cuota-de-suscripción). Comprueba catálogo y plan, y pide autorización al usuario antes de dar de alta un modelo en `proveedores.json`. Evita inferir modelos a partir del nombre de un agente. No inventes un slug ni extrapoles versiones futuras.
 
+`orq cuota --proveedor codex` consulta al proveedor. Para registrar una lectura manual del presupuesto usa `orq cuota --presupuesto codex-suscripcion --restante <pct>`. Si pasas un ID de presupuesto como proveedor, `orq cuota` sale con código 2 y sugiere la opción correcta por stderr. Al convertir la salida JSON, comprueba el código de salida y canaliza solo stdout a `ConvertFrom-Json`. Mantén stderr separado y evita `2>&1`.
+
 ## Adaptadores y supervisor
 
 Los adaptadores del motor `orq` aíslan las diferencias por proveedor: disponibilidad, resolución de modelo y esfuerzo, argv del lanzamiento, solo lectura, cuota y catálogo. `orq comando` imprime el argv (o los parámetros de la herramienta nativa) sin iniciar el trabajador ni materializar sus recursos. `orq lanzar` ejecuta el trabajador bajo supervisión.
@@ -77,7 +79,7 @@ Cómo estima:
 - Avance por tarea: terminada = peso completo; en curso o pendiente con crédito de cortes por pausa consecutivos al final = `min(crédito, 0,9 × peso)` (los intentos fallidos no dan crédito); resto = 0. Añade un 10 % para el cierre del orquestador y redondea a múltiplos de 5 con tope 95 % mientras la ejecución siga `en_curso`. Con ejecución cerrada y todas las tareas terminadas devuelve 100 % y `restante_min: {"min": 0, "max": 0}`; sin tareas contadas, 0 %, `restante_min: null` y `total: 0`.
 - Tiempo restante: peso pendiente × 0,7 (hacia abajo a múltiplo de 5 min) y × 1,2 (hacia arriba a múltiplo de 5 min). Si `max > 120`, `texto` lo formatea en horas en medios tramos con coma decimal (`quedan ~2,5-4 h`).
 
-Errores: ejecución inexistente o sin histórico sale con código 2 (`error: no existe la ejecución <ID>`); un plan mal formado usa los mismos códigos y mensajes que `orq validar-plan`; un histórico antiguo u ocupado, los mismos que `orq metricas`.
+Una ejecución inexistente o sin histórico sale con código 2 (`error: no existe la ejecución <ID>`). Un plan mal formado usa los mismos códigos y mensajes que `orq validar-plan`. Si una tarea trae un `estado` desconocido, ambos comandos salen con código 2, identifican la tarea y listan los estados válidos por stderr. Un histórico antiguo u ocupado da los mismos errores que `orq metricas`.
 
 ## Inicio programado y modo noche
 
