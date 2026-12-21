@@ -12,6 +12,14 @@ Resuelve IDs completos mediante el catálogo, la configuración efectiva y los m
 
 `orq cuota --proveedor codex` consulta al proveedor. Para registrar una lectura manual del presupuesto usa `orq cuota --presupuesto codex-suscripcion --restante <pct>`. Si pasas un ID de presupuesto como proveedor, `orq cuota` sale con código 2 y sugiere la opción correcta por stderr. Al convertir la salida JSON, comprueba el código de salida y canaliza solo stdout a `ConvertFrom-Json`. Mantén stderr separado y evita `2>&1`.
 
+## Selección y asignación
+
+`orq seleccionar --tarea <tarea.json> --capacidad <capacidad.json> --ejecucion <id> --asignar` registra la tarea y la selección igual que con `--registrar`. Si la acción es `delegar` y no hace falta confirmar el lanzamiento ni autorizar la primera prueba, registra también la asignación con el siguiente intento y devuelve `asignacion_id`. Pasa ese ID en `--asignacion` o en `asignacion` en la cabecera del plugin. Una autorización registrada aplicable aparece en `autorizacion_id`.
+
+Si la acción es otra o hay una confirmación o autorización pendiente, `asignacion_id` es `null` y `motivo_sin_asignar` explica la causa. `--asignar` exige `--ejecucion` (código 2) y admite `--forzar` con `--motivo`. El registro usa las mismas comprobaciones y devuelve los mismos errores que `registrar asignacion` cuando este rechazaría la asignación. Para registrar solo la tarea y la decisión usa `--registrar`.
+
+Cuando una ventana del presupuesto del candidato elegido trae `sin_empezar: true`, `avisos` y `explicacion` nombran el presupuesto y el medidor. El aviso no cambia la decisión.
+
 ## Adaptadores y supervisor
 
 Los adaptadores del motor `orq` aíslan las diferencias por proveedor: disponibilidad, resolución de modelo y esfuerzo, argv del lanzamiento, solo lectura, cuota y catálogo. `orq comando` imprime el argv (o los parámetros de la herramienta nativa) sin iniciar el trabajador ni materializar sus recursos. `orq lanzar` ejecuta el trabajador bajo supervisión.

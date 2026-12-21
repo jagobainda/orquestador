@@ -55,7 +55,9 @@ Las categorías y la subcategoría se comprueban contra la taxonomía de `politi
 
 ### Elección del orquestador
 
-Cuando decidas lanzar otro modelo que el elegido por `orq` (cuota en presión con un equivalente en otro presupuesto, cuota que se pierde con el reset, una petición del usuario), no registres la asignación sin rastro: ejecuta `orq seleccionar ... --forzar <proveedor>/<modelo> --motivo "<por qué>" --registrar` y pasa su `seleccion_id` a `registrar asignacion`. Los filtros duros se mantienen (un modelo baneado, prohibido, deshabilitado o sin la escritura que el rol exige sale con código 2); la evidencia, la reserva y la concurrencia se ignoran, y las que habrían descartado el modelo quedan en `limitaciones`. El motivo es una sola línea sin secretos; si no lo es, `orq` lo rechaza con código 2 sin registrar nada. El motivo registrado dice qué habría elegido `orq`, para que el histórico distinga ambas decisiones.
+Usa `orq seleccionar ... --ejecucion <id> --asignar` justo antes de lanzar. Si devuelve un `asignacion_id`, úsalo para el lanzamiento. Si la acción es `delegar` y queda pendiente una confirmación o autorización, resuélvela antes de usar `registrar asignacion` con el `seleccion_id` de la decisión.
+
+Si eliges otro modelo por la presión de cuota o por petición del usuario, ejecuta `orq seleccionar ... --ejecucion <id> --forzar <proveedor>/<modelo> --motivo "<por qué>" --asignar`. Para registrar solo la decisión usa `--registrar`. Los filtros duros se mantienen. Un modelo baneado, prohibido, deshabilitado o sin la escritura que el rol exige sale con código 2. La evidencia, la reserva y la concurrencia se ignoran y figuran en `limitaciones` si habrían descartado el modelo. El motivo debe ser una sola línea sin secretos. Si no cumple ese formato, `orq` sale con código 2 sin registrar nada. El motivo registrado conserva la elección que habría hecho `orq`.
 
 ### Primera prueba de un modelo y baneos
 
