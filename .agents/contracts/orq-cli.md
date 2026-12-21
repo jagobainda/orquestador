@@ -39,6 +39,8 @@ Automatic `cuota` adds a top-level `avisos` entry for each budget for the observ
 
 CLI defaults remain unchanged. The `orquestador` skill always passes `--sin-sandbox-autorizado` to `comando` and `lanzar`, and to `seleccionar` only for the writing roles `implementacion` and `integracion`. Read-only launches retain precedence over bypass, so selecting a read-only role with the flag could choose a candidate that lacks the network or command writes the task requires. See [ADR 0031](../decisions/0031-hosted-runs-and-workers-bypass-permissions.md). The [Claude Code plugin](claude-code-plugin.md) launches workers with `--sin-sandbox-autorizado`, `--brief=-` and `--progreso`.
 
+Read-only Antigravity launches for projects with a root `Cargo.toml` add existing Rust standard-library sources and Cargo registry sources to `--add-dir`. Both `lanzar` and its `comando` preview resolve them through the same bounded local `rustc --print sysroot` probe and filesystem checks ([ADR 0055](../decisions/0055-readonly-toolchain-source-roots.md)).
+
 ### Launch progress
 
 `lanzar --progreso` follows only the worker's own logs, the `OwnedLog` [transcript sources](normalized-event.md), and polls them every 400 ms. See [ADR 0040](../decisions/0040-launch-progress-from-owned-logs.md).

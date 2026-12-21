@@ -58,3 +58,4 @@ Each ADR records one non-obvious decision. Add the next number and a row here wh
 | [0052](0052-scheduled-start-and-night-mode.md) | Scheduled start and night mode | [0054](0054-registered-launch-authorizations.md) in part |
 | [0053](0053-pause-and-progress.md) | Pause cuts and progress estimation |  |
 | [0054](0054-registered-launch-authorizations.md) | Registered launch authorizations |  |
+| [0055](0055-readonly-toolchain-source-roots.md) | Read-only toolchain source roots |  |

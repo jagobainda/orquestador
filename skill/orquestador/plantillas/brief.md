@@ -4,6 +4,8 @@ Completar los marcadores con valores reales. Guardar el bloque común una vez y 
 
 Da en el bloque de pista una sola ruta absoluta por skill obligatoria (`always`, más `checklist` y `security-audit` cuando correspondan), la del proveedor del trabajador, sin alternativas. Antigravity y Kimi ya añaden `~/.claude/skills` y `~/.agents/skills`; en solo lectura (revisión o exploración), incluye en `add_dir` solo los directorios de skills que queden fuera de esas raíces.
 
+En solo lectura, lista en `add_dir` los worktrees hermanos y los repositorios externos que se vayan a leer. Antigravity puede terminar la sesión sin informe si intenta leer fuera de `repo`, `scratch`, las raíces de skills, las raíces de fuentes de Rust que añade el adaptador y `add_dir`. En Kimi, usa rutas absolutas para las lecturas fuera de su workspace.
+
 ## Bloque común
 
 Eres un trabajador de una ejecución coordinada por el orquestador <proveedor/modelo del orquestador>. Ejecuta solo tu pista y no lances otros agentes, porque el orquestador controla la cuota y la propiedad de los archivos.
