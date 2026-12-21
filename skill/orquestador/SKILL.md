@@ -142,7 +142,7 @@ Lee la `explicacion` devuelta: tarea, seleccionado, motivo y confianza. Cópiala
 
 ### Confirmación por lanzamiento para Fable, Astra y Carbon
 
-`familias_confirmacion_lanzamiento` de `politica.json` contiene las familias que requieren confirmación (por defecto `claude-fable`, `gpt-astra`, `gemini-carbon`). La exploración controlada excluye esas familias. Si el elegido pertenece a una, `orq seleccionar` indica `requiere_confirmacion_lanzamiento: true`. En modo noche esas familias no se lanzan y no se pregunta nada ([Inicio programado y modo noche](#inicio-programado-y-modo-noche)).
+`familias_confirmacion_lanzamiento` de `politica.json` contiene las familias que requieren confirmación (por defecto `claude-fable`, `gpt-astra`, `gemini-carbon`). La exploración controlada excluye esas familias. Si el elegido pertenece a una, `orq seleccionar` indica `requiere_confirmacion_lanzamiento: true`. En modo noche esas familias solo se lanzan en las tareas y hasta el límite que cubre una autorización registrada, y no se pregunta nada ([Inicio programado y modo noche](#inicio-programado-y-modo-noche)).
 
 **Antes de cada lanzamiento de un subagente de una de esas familias, pide confirmación explícita al usuario y espera su respuesta.** Aplica la regla por familia aunque cambie la versión o el alias, tanto con herramientas nativas como por CLI y en cualquier fase, incluidos reintentos en sesiones nuevas y escalados. Una aprobación anterior o la selección de `orq` no sustituyen esta confirmación; una autorización registrada que cubre la tarea sí la sustituye, y entonces `orq seleccionar` omite `requiere_confirmacion_lanzamiento` y devuelve su `autorizacion_id`.
 
