@@ -11,7 +11,6 @@ use serde_json::Value;
 use super::{History, HistoryError, Row, json_value, rejected, sql, user_version};
 
 const UNSPECIFIED_BAN_REASON: &str = "decisión del usuario";
-const MODE_SCHEMA: i64 = 4;
 const AUTHORIZATION_SCHEMA: i64 = 5;
 pub(super) const AUTHORIZATION_COLUMNS: &str = "au.id, au.familia, au.tareas, au.max_lanzamientos, \
      (SELECT COUNT(*) FROM asignaciones a WHERE a.autorizacion_id = au.id)";
@@ -480,14 +479,9 @@ pub(super) fn stored_mode(
     conn: &Connection,
     execution_id: &Value,
 ) -> Result<Option<ExecutionMode>, HistoryError> {
-    let column = if user_version(conn)? < MODE_SCHEMA {
-        "'normal'"
-    } else {
-        "modo"
-    };
     let stored = conn
         .query_row(
-            &format!("SELECT {column} FROM ejecuciones WHERE id=?"),
+            "SELECT modo FROM ejecuciones WHERE id=?",
             [sql(execution_id)?],
             |row| Ok(json_value(row.get_ref(0)?)),
         )
