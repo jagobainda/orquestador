@@ -70,6 +70,8 @@ const isText = (value: unknown): value is string =>
   typeof value === "string" && value.trim() !== "";
 const isAbsolutePath = (value: unknown) =>
   isText(value) && /^(?:[A-Za-z]:[\\/]|[\\/]{2}|\/)/.test(value);
+const isLocalAbsolutePath = (value: unknown) =>
+  isText(value) && /^(?:[A-Za-z]:[\\/]|\/(?![\\/]))/.test(value);
 const isInteger = (value: unknown): value is number => Number.isInteger(value);
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -104,7 +106,7 @@ const RULES: Record<keyof Header, Rule> = {
     check: (value) => typeof value === "boolean",
     expected: "true o false",
   },
-  politica: absolutePath,
+  politica: { check: isLocalAbsolutePath, expected: "una ruta absoluta local" },
 };
 
 function headerProblems(fields: Record<string, unknown>) {

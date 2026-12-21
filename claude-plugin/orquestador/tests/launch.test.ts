@@ -64,9 +64,19 @@ describe("parsePrompt", () => {
     expect(rejection(prompt({ ...BASE, briefs: ["brief.md"] }))).toContain(
       "«briefs» debe ser una lista de rutas absolutas",
     );
-    for (const politica of ["politica.json", "-politica.json", "", 7]) {
+    for (const politica of [
+      "politica.json",
+      "-politica.json",
+      "",
+      7,
+      "\\\\servidor\\share\\politica.json",
+      "//servidor/share/politica.json",
+      "/\\servidor\\share\\politica.json",
+      "\\\\.\\CON",
+      "\\\\?\\C:\\politica.json",
+    ]) {
       expect(rejection(prompt({ ...BASE, politica }, "pista"))).toBe(
-        "orquestador: cabecera no válida: «politica» debe ser una ruta absoluta",
+        "orquestador: cabecera no válida: «politica» debe ser una ruta absoluta local",
       );
     }
   });
@@ -177,6 +187,27 @@ describe("launchArgv", () => {
       ]);
     });
   }
+
+  test("a local policy path with quotes and spaces stays one argument", () => {
+    for (const politica of [
+      "C:\\Temp\\\"otra\" 'politica' final.json",
+      "/tmp/copia de/'politica'.json",
+    ]) {
+      const argv = launchArgv(
+        "orq",
+        "codex",
+        launched(prompt({ ...BASE, politica }, "pista")),
+      );
+      expect(argv.slice(0, 3)).toEqual([
+        "orq",
+        `--politica=${politica}`,
+        "lanzar",
+      ]);
+      expect(argv.filter((item) => item.includes("politica"))).toEqual([
+        `--politica=${politica}`,
+      ]);
+    }
+  });
 
   test("optional flags are left out when absent", () => {
     expect(
