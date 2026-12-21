@@ -1,8 +1,9 @@
 use std::fmt::Write;
 
-use orq_core::selection::{FailedModel, ForcedChoice, RegisteredAuthorization};
+use orq_core::selection::{FailedModel, ForcedChoice, RegisteredAuthorization, SelectionResult};
 use orq_engine::commands::context::CommandContext;
 use orq_engine::commands::models;
+use orq_engine::commands::record::record_assignment;
 use orq_engine::selection_queries::{self as queries, FlowFilter, FlowMetrics, SelectionRequest};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -79,6 +80,9 @@ pub fn select(context: &CommandContext, args: &SelectArgs) -> Result<(), CliErro
         task.insert("sin_sandbox_autorizado".into(), true.into());
     }
     let execution = non_empty(args.execution.as_deref());
+    if args.assign && execution.is_none() {
+        return Err(CliError::rejected("error: --asignar necesita --ejecucion"));
+    }
     if args.record && execution.is_none() {
         return Err(CliError::runtime("--registrar necesita --ejecucion"));
     }
@@ -115,13 +119,71 @@ pub fn select(context: &CommandContext, args: &SelectArgs) -> Result<(), CliErro
                 .zip(args.force_reason.as_deref())
                 .map(|(reference, reason)| ForcedChoice { reference, reason }),
             exploration: !args.no_exploration,
-            record: args.record,
+            record: args.record || args.assign,
         },
     )?;
     if !args.detail {
         result.compact_candidates();
     }
+    if let Some(execution) = execution.filter(|_| args.assign) {
+        return print_json(&assign_selection(context, execution, &result)?);
+    }
     print_json(&result)
+}
+
+#[derive(Serialize)]
+struct AssignedSelection<'a> {
+    #[serde(flatten)]
+    selection: &'a SelectionResult,
+    #[serde(rename = "asignacion_id")]
+    assignment_id: Option<i64>,
+    #[serde(rename = "motivo_sin_asignar", skip_serializing_if = "Option::is_none")]
+    reason: Option<&'static str>,
+}
+
+fn assign_selection<'a>(
+    context: &CommandContext,
+    execution: &str,
+    selection: &'a SelectionResult,
+) -> Result<AssignedSelection<'a>, CliError> {
+    let (assignment_id, reason) = match (
+        selection.action.as_str(),
+        selection.chosen.as_ref(),
+        selection.requires_launch_confirmation,
+        selection.requires_user_authorization,
+    ) {
+        ("delegar", Some(chosen), false, false) => {
+            let data = Map::from_iter([
+                ("ejecucion_id".into(), execution.into()),
+                ("tarea_id".into(), json!(selection.task)),
+                ("proveedor".into(), json!(chosen.provider)),
+                ("modelo".into(), json!(chosen.model)),
+                ("adaptador".into(), json!(chosen.adapter)),
+                ("esfuerzo".into(), json!(chosen.effort)),
+                ("seleccion_id".into(), json!(selection.selection_id)),
+                ("exploracion".into(), selection.exploration.into()),
+            ]);
+            let mut history = context.write_history()?;
+            let relies_on_authorization = selection.authorization_id.is_some();
+            (
+                Some(record_assignment(
+                    context,
+                    &mut history,
+                    data,
+                    relies_on_authorization,
+                )?),
+                None,
+            )
+        }
+        ("delegar", _, true, _) => (None, Some("confirmación por lanzamiento pendiente")),
+        ("delegar", _, _, true) => (None, Some("autorización de primera prueba pendiente")),
+        _ => (None, Some("la acción no es delegar")),
+    };
+    Ok(AssignedSelection {
+        selection,
+        assignment_id,
+        reason,
+    })
 }
 
 fn parse_failure(failure: &str) -> Result<FailedModel, CliError> {

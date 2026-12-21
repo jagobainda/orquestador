@@ -6,7 +6,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
 use orq_core::config::{CRITICALITIES, Policy};
+use orq_engine::commands::{context::CommandContext, record::record_assignment};
+use orq_engine::providers::REGISTRY;
 use orq_engine::store::history::{History, Row};
+use orq_engine::store::paths::{DataRoot, Overrides, PathEnv};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use support::text;
@@ -118,7 +121,11 @@ impl Orq {
     }
 
     fn json(&self, args: &[&str]) -> Value {
-        let output = self.run(args);
+        self.json_with_config(&fixture("proveedores.json"), args)
+    }
+
+    fn json_with_config(&self, config: &Path, args: &[&str]) -> Value {
+        let output = self.run_with_config(config, args, None);
         assert!(
             output.status.success(),
             "{args:?}: {}",
@@ -1141,9 +1148,342 @@ fn seleccionar_help_documents_forced_choice() {
     let output = Orq::new().run(&["seleccionar", "--help"]);
     assert_eq!(output.status.code(), Some(0));
     let help = text(&output.stdout);
-    for flag in ["--forzar", "--motivo", "--excluir"] {
+    for flag in ["--forzar", "--motivo", "--excluir", "--asignar"] {
         assert!(help.contains(flag), "{flag}");
     }
+}
+
+#[test]
+fn seleccionar_asignar_matches_manual_registration_and_uses_the_next_attempt() {
+    let task = task("T1", "implementacion", "implementacion", "media").to_string();
+    let mut flows = Vec::new();
+    for flag in ["--registrar", "--asignar"] {
+        let orq = Orq::new();
+        let config = astra_config(&orq);
+        orq.json(&[
+            "registrar",
+            "ejecucion",
+            "--datos",
+            r#"{"id":"E1","orquestador_proveedor":"sim","orquestador_modelo":"a","modo":"noche",
+                "autorizaciones":[{"familia":"gpt-astra","tareas":["T1"],"max_lanzamientos":2}]}"#,
+        ]);
+        orq.json(&["modelo", "autorizar", "--proveedor", "sim", "--modelo", "b"]);
+        let mut selections = Vec::new();
+        for attempt in 1..=2 {
+            let mut selection = orq.json_with_config(
+                &config,
+                &[
+                    "seleccionar",
+                    "--tarea",
+                    &task,
+                    "--capacidad",
+                    &orq.capacity(),
+                    "--ejecucion",
+                    "E1",
+                    "--forzar",
+                    "sim/b",
+                    "--motivo",
+                    "Astra autorizado",
+                    flag,
+                ],
+            );
+            assert_eq!(selection["autorizacion_id"], 1);
+            assert!(selection.get("motivo_sin_asignar").is_none());
+            let id = if flag == "--registrar" {
+                assert!(selection.get("asignacion_id").is_none());
+                let chosen = &selection["elegido"];
+                let assignment = json!({
+                    "ejecucion_id": "E1", "tarea_id": selection["tarea"], "intento": attempt,
+                    "proveedor": chosen["proveedor"], "modelo": chosen["modelo"],
+                    "adaptador": chosen["adaptador"], "esfuerzo": chosen["esfuerzo"],
+                    "seleccion_id": selection["seleccion_id"], "exploracion": selection["exploracion"],
+                });
+                orq.json_with_config(
+                    &config,
+                    &[
+                        "registrar",
+                        "asignacion",
+                        "--datos",
+                        &assignment.to_string(),
+                    ],
+                )["asignacion_id"]
+                    .clone()
+            } else {
+                selection
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("asignacion_id")
+                    .unwrap()
+            };
+            assert_eq!(id, attempt);
+            orq.json(&[
+                "registrar",
+                "cierre",
+                "--datos",
+                &json!({"asignacion_id": id, "estado": "terminado"}).to_string(),
+            ]);
+            selections.push(selection);
+        }
+        let history = History::open(&orq.db()).unwrap();
+        let rows: Vec<_> = history
+            .assignments_with_evaluations(Some("sim"), Some("b"))
+            .unwrap()
+            .into_iter()
+            .map(|row| {
+                let fields = [
+                    "proveedor",
+                    "modelo",
+                    "adaptador",
+                    "esfuerzo",
+                    "seleccion_id",
+                    "exploracion",
+                    "familia",
+                    "version_modelo",
+                    "autorizacion_id",
+                    "ejecucion_id",
+                    "tarea_id",
+                    "intento",
+                ];
+                fields.map(|field| row[field].clone())
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [1, 2].map(|attempt| [
+                json!("sim"),
+                json!("b"),
+                json!("simulado"),
+                json!("alto"),
+                json!(attempt),
+                json!(0),
+                json!("gpt-astra"),
+                json!("1"),
+                json!(1),
+                json!("E1"),
+                json!("T1"),
+                json!(attempt)
+            ])
+        );
+        flows.push((selections, rows));
+
+        if flag == "--asignar" {
+            let automatic = orq.run_with_config(
+                &config,
+                &[
+                    "seleccionar",
+                    "--tarea",
+                    &task,
+                    "--ejecucion",
+                    "E1",
+                    "--forzar",
+                    "sim/b",
+                    "--motivo",
+                    "límite",
+                    "--asignar",
+                ],
+                None,
+            );
+            let manual = orq.run_with_config(&config, &[
+                "registrar", "asignacion", "--datos",
+                r#"{"ejecucion_id":"E1","tarea_id":"T1","proveedor":"sim","modelo":"b","adaptador":"simulado"}"#,
+            ], None);
+            assert_eq!(automatic.status.code(), Some(2));
+            assert_eq!(manual.status.code(), Some(2));
+            assert!(automatic.stdout.is_empty());
+            assert_eq!(automatic.stderr, manual.stderr);
+            assert!(text(&automatic.stderr).contains("ya agotó sus 2 lanzamientos"));
+            assert_eq!(
+                orq.json(&["historial", "--json"]).as_array().unwrap().len(),
+                2
+            );
+        }
+    }
+    assert_eq!(flows[0], flows[1]);
+}
+
+#[test]
+fn seleccionar_asignar_reports_why_it_did_not_assign() {
+    let orq = Orq::new();
+    let config = astra_config(&orq);
+    let task = task("T1", "implementacion", "implementacion", "media").to_string();
+    let no_execution = orq.run(&["seleccionar", "--tarea", &task, "--asignar"]);
+    assert_eq!(no_execution.status.code(), Some(2));
+    assert!(text(&no_execution.stderr).contains("--ejecucion"));
+    orq.json(&[
+        "registrar",
+        "ejecucion",
+        "--datos",
+        r#"{"id":"E1","orquestador_proveedor":"sim","orquestador_modelo":"a"}"#,
+    ]);
+    orq.json(&["modelo", "autorizar", "--proveedor", "sim", "--modelo", "b"]);
+    let cases: [(&[&str], &str); 3] = [
+        (
+            &["--forzar", "sim/b", "--motivo", "confirmación"],
+            "confirmación por lanzamiento pendiente",
+        ),
+        (
+            &["--forzar", "sim/c", "--motivo", "primera prueba"],
+            "autorización de primera prueba pendiente",
+        ),
+        (
+            &["--excluir", "sim/a,sim/b,sim/c"],
+            "la acción no es delegar",
+        ),
+    ];
+    for (extra, reason) in cases {
+        let mut args = vec![
+            "seleccionar",
+            "--tarea",
+            &task,
+            "--ejecucion",
+            "E1",
+            "--asignar",
+        ];
+        args.extend_from_slice(extra);
+        let selection = orq.json_with_config(&config, &args);
+        assert_eq!(selection.get("asignacion_id"), Some(&Value::Null));
+        assert_eq!(selection["motivo_sin_asignar"], reason);
+        assert!(selection["seleccion_id"].is_i64());
+    }
+    assert_eq!(orq.json(&["historial", "--json"]), json!([]));
+}
+
+#[test]
+fn seleccionar_asignar_respects_bans_and_night_mode() {
+    let orq = Orq::new();
+    let config = astra_config(&orq);
+    orq.json(&[
+        "registrar",
+        "ejecucion",
+        "--datos",
+        r#"{"id":"E1","orquestador_proveedor":"sim","orquestador_modelo":"a","modo":"noche"}"#,
+    ]);
+    orq.json(&["modelo", "banear", "--proveedor", "sim", "--modelo", "a"]);
+    orq.json(&["modelo", "autorizar", "--proveedor", "sim", "--modelo", "b"]);
+    let task = task("T1", "implementacion", "implementacion", "media").to_string();
+    let selection = orq.json_with_config(
+        &config,
+        &[
+            "seleccionar",
+            "--tarea",
+            &task,
+            "--ejecucion",
+            "E1",
+            "--asignar",
+        ],
+    );
+    assert_eq!(selection.get("asignacion_id"), Some(&Value::Null));
+    for (reference, reason) in [
+        ("sim/a", "baneado por el usuario"),
+        (
+            "sim/b",
+            "la familia gpt-astra requiere confirmación del usuario",
+        ),
+        ("sim/c", "sim/c no está autorizado ni probado"),
+    ] {
+        let candidate = selection["candidatos"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|candidate| candidate["ref"] == reference)
+            .unwrap();
+        assert!(candidate["excluido"].as_str().unwrap().contains(reason));
+        let rejected = orq.run_with_config(
+            &config,
+            &[
+                "seleccionar",
+                "--tarea",
+                &task,
+                "--ejecucion",
+                "E1",
+                "--forzar",
+                reference,
+                "--motivo",
+                "prueba",
+                "--asignar",
+            ],
+            None,
+        );
+        assert_eq!(rejected.status.code(), Some(2));
+        assert!(text(&rejected.stderr).contains(reason));
+        assert!(rejected.stdout.is_empty());
+    }
+    assert_eq!(orq.json(&["historial", "--json"]), json!([]));
+}
+
+#[test]
+fn seleccionar_asignar_rechecks_coverage_when_a_normal_selection_relies_on_it() {
+    let orq = Orq::new();
+    let config = astra_config(&orq);
+    orq.json(&[
+        "registrar",
+        "ejecucion",
+        "--datos",
+        r#"{"id":"E1","orquestador_proveedor":"sim","orquestador_modelo":"a",
+            "autorizaciones":[{"familia":"gpt-astra","max_lanzamientos":1}]}"#,
+    ]);
+    orq.json(&["modelo", "autorizar", "--proveedor", "sim", "--modelo", "b"]);
+    let task = task("T1", "implementacion", "implementacion", "media").to_string();
+    let selection = orq.json_with_config(
+        &config,
+        &[
+            "seleccionar",
+            "--tarea",
+            &task,
+            "--ejecucion",
+            "E1",
+            "--registrar",
+            "--forzar",
+            "sim/b",
+            "--motivo",
+            "Astra autorizado",
+        ],
+    );
+    assert_eq!(selection["autorizacion_id"], 1);
+    let root = DataRoot::resolve(&PathEnv {
+        data_dir: Some(orq.dir.path().join("datos").into_os_string()),
+        local_data: None,
+    })
+    .unwrap();
+    let context = CommandContext::load(
+        &root,
+        Overrides {
+            config: Some(&config),
+            policy: Some(&fixture("politica.json")),
+            db: Some(&orq.db()),
+        },
+        &REGISTRY,
+    )
+    .unwrap();
+    let mut history = context.write_history().unwrap();
+    let data: Row = serde_json::from_value(json!({
+        "ejecucion_id": "E1", "tarea_id": "T1", "proveedor": "sim", "modelo": "b",
+        "adaptador": "simulado", "seleccion_id": selection["seleccion_id"],
+    }))
+    .unwrap();
+    let recorded = record_assignment(&context, &mut history, data.clone(), false).unwrap();
+    assert!(
+        history
+            .assignment_authorization(recorded)
+            .unwrap()
+            .is_some()
+    );
+    let error = record_assignment(&context, &mut history, data.clone(), true).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "la autorización 1 de gpt-astra ya agotó sus 1 lanzamientos"
+    );
+    assert_eq!(history.attempts("E1", &json!("T1")).unwrap().len(), 1);
+    let manual = record_assignment(&context, &mut history, data, false).unwrap();
+    assert!(history.assignment_authorization(manual).unwrap().is_none());
+}
+
+fn astra_config(orq: &Orq) -> PathBuf {
+    let path = orq.dir.path().join("proveedores.json");
+    let mut config: Value = serde_json::from_str(&read_fixture("proveedores.json")).unwrap();
+    config["proveedores"][0]["modelos"][1]["familia"] = json!("gpt-astra");
+    fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
+    path
 }
 
 fn low_risk_task(id: Value) -> Value {

@@ -49,6 +49,7 @@ pub(super) fn record_gated_assignment(
     context: &CommandContext,
     history: &mut History,
     data: &Row,
+    relies_on_authorization: bool,
 ) -> Result<i64, CommandError> {
     let text = |key: &str| data.get(key).and_then(Value::as_str);
     let (Some(execution), Some(provider), Some(model)) =
@@ -89,9 +90,11 @@ pub(super) fn record_gated_assignment(
             if night && let Some(reason) = night_mode_reason(&gate, &state, &candidate) {
                 return Err(night_mode_rejection(execution, &reason));
             }
-            Ok(gate
-                .decide(candidate.provider, candidate.model, candidate.family)
-                .authorization_id())
+            let decision = gate.decide(candidate.provider, candidate.model, candidate.family);
+            if relies_on_authorization && let Some(reason) = decision.reason() {
+                return Err(reason);
+            }
+            Ok(decision.authorization_id())
         })?,
     )
 }

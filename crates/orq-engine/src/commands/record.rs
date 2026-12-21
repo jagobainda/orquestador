@@ -21,7 +21,7 @@ pub fn record(context: &CommandContext, kind: &str, data: Row) -> Result<Value, 
             ok
         }
         "asignacion" => {
-            json!({"asignacion_id": record_assignment(context, &mut history, data)?})
+            json!({"asignacion_id": record_assignment(context, &mut history, data, false)?})
         }
         "cierre" => {
             history.record_close(&data, &context.escalation_causes())?;
@@ -42,9 +42,10 @@ pub fn record_assignment(
     context: &CommandContext,
     history: &mut History,
     mut data: Row,
+    relies_on_authorization: bool,
 ) -> Result<i64, CommandError> {
     complete_model(context, &mut data);
-    record_gated_assignment(context, history, &data)
+    record_gated_assignment(context, history, &data, relies_on_authorization)
 }
 
 fn record_execution(

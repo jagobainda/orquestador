@@ -333,6 +333,12 @@ pub struct SelectArgs {
     pub unsandboxed_authorized: bool,
     #[arg(long = "registrar")]
     pub record: bool,
+    #[arg(
+        long = "asignar",
+        requires = "execution",
+        help = "registra la selección y la asignación del elegido si no requiere confirmación ni autorización"
+    )]
+    pub assign: bool,
     #[arg(long = "detalle")]
     pub detail: bool,
 }
