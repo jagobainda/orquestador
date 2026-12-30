@@ -62,7 +62,7 @@ Asigna las letras al azar antes de registrar la ejecución. Usa solo letras en l
 ```
 
 - `<scratch>` y `<debate>` son carpetas distintas y ninguna contiene a la otra. Un debatiente recibe solo `publico/` y su carpeta de esa ronda, nunca `<scratch>` ni `<debate>` entero.
-- Si el harness anuncia a sus subagentes un scratchpad de sesión, como hace Claude Code, `<scratch>` no puede estar dentro de él: créalo en otra carpeta temporal. `<debate>` sí puede estar ahí.
+- Si el harness anuncia a sus subagentes un scratchpad de sesión, como hace Claude Code, crea `<scratch>` y `<debate>` en otras carpetas temporales: dentro de él, cada debatiente tendría anunciado el trabajo de los demás. Comprueba también que ni `repo` ni ningún directorio concedido contiene `<scratch>` o la carpeta de otra letra.
 - `meta.json`, la traza y el brief enviado van en `debate/lanzamientos/<ID>/`. En la cabecera del plugin o en `orq lanzar`: `scratch` es la carpeta de la ronda, `add_dir` lleva `publico/`, `salida` queda en la carpeta de la ronda y `meta`, en la privada.
 - Excepción, Kimi: `orq` le da el encargo como archivo junto a `meta`, así que esa ruta le llega. Para un debatiente de Kimi usa como carpeta de `meta` una temporal solo para ese lanzamiento, fuera de `<scratch>` y de `<debate>`, y muévela a `debate/lanzamientos/<ID>/` cuando termine.
 - Cada ronda es una sesión nueva. No reanudes la de una ronda anterior ni des al debatiente sus informes previos: así tampoco sabe con certeza qué propuesta es suya.
@@ -96,10 +96,12 @@ El anonimato es, por tanto, un procedimiento con comprobación posterior, no una
 | R2 | `R2-normalizacion` | R1 y asignación de números | `P1`…`Pn` y matriz |
 | R3 | `R3-A`… | R0 y R2 | Críticas, agrupaciones y papeletas; acta con finalistas |
 | R4 | `R4-A`… | R0, R2, acta de R3 y puntos `D1`…`Dn` | Votos razonados; acta con decisiones |
-| R5 | `R5-A-F1`… | R0, propuestas de la finalista y actas | Especificación `F1` y anexo de trazabilidad |
-| R6 | `R6-B-F1`… y `R6-correccion-A-F1` | R0, actas y especificación | Validación, bloqueos y corrección |
+| R5 | `R5-A`… | R0, propuestas de la finalista y actas | Especificación `F1` y anexo de trazabilidad |
+| R6 | `R6-B`… y `R6-correccion-A` | R0, actas y especificación | Validación, bloqueos y corrección |
 | Final | `FINAL-documento` | Contrato, actas, matriz y especificaciones | Documento final |
 | Revisión | `REV-final`, `REV-final-2`… | Encargo, contrato, actas y documento | Hallazgos |
+
+Los ID llevan solo la ronda y la letra, para conocerlos antes de registrar la ejecución. Si a una letra le tocan varias especificaciones o validaciones, las hace en el único lanzamiento de esa ronda, con un archivo por finalista.
 
 Antes de cada ronda: lee las cuotas, mira qué debatientes participan, resuelve las confirmaciones y congela el brief. Al terminar: mide los tamaños, revisa las trazas, evalúa cada entrega y actualiza `plan.json` y `estado.md`. No abras una ronda hasta cerrar la anterior.
 
@@ -137,13 +139,13 @@ Cada debatiente critica todas las propuestas, propone agrupaciones y entrega su 
 
 1. Extrae de las críticas los puntos en disputa de cada finalista, `D1`…`Dn`, cada uno con opciones excluyentes y su mejor argumento. Un punto que se resuelve leyendo el código no se vota: compruébalo y ciérralo con su referencia.
 2. Cada debatiente vota una opción por punto, la justifica en una línea y dice si aceptaría la contraria.
-3. Decide la mayoría. Los disensos constan con su letra y su motivo.
+3. Decide con las reglas de [Votación](#votación). Los disensos constan con su letra y su motivo.
 
 Si no queda ningún punto en disputa, omite R4 y anótalo.
 
 ### R5 · Especificación
 
-Cada finalista tiene un único autor, el que diga el encargo. «El mejor situado» es el debatiente cuyas propuestas dieron más puntos a esa familia, sin votos propios. La especificación cumple la versión vigente del contrato y lleva un anexo de trazabilidad: cada decisión con su origen (`P`, `D`, contrato o decisión del autor).
+Cada finalista tiene un único autor, el que diga el encargo. «El mejor situado» es el debatiente cuyas propuestas dieron más puntos a esa familia, sin votos propios, entre los que participan en R5 y dejan a otro que valide en R6. En un empate, quien menos se haya pasado de los topes y, si siguen iguales, la primera letra, que se asignó al azar. La especificación cumple la versión vigente del contrato y lleva un anexo de trazabilidad: cada decisión con su origen (`P`, `D`, contrato o decisión del autor).
 
 ### R6 · Validación cruzada
 
@@ -154,7 +156,7 @@ Valida cada especificación quien no la escribió. La checklist es obligatoria:
 3. Todo estado o dato de entrada tiene un destino en el formato de salida, y toda salida tiene un origen.
 4. Nada depende de información que el sistema no puede observar.
 
-Cada punto se responde con evidencia, no con un sí. Junta los bloqueos, descarta con motivo los que no se sostengan, publica antes una versión nueva del contrato si alguno viene de él y pasa el resto al autor en un único lanzamiento, `R6-correccion-…`, limitado a esos bloqueos. Comprueba tú que cada uno quedó cerrado. No hay otra ronda de validación: lo que siga abierto llega marcado a la revisión.
+Cada punto se responde con evidencia, no con un sí. Junta los bloqueos, descarta con motivo los que no se sostengan, publica antes una versión nueva del contrato si alguno viene de él y pasa el resto al autor en un único lanzamiento, `R6-correccion-<letra>`, limitado a esos bloqueos. Comprueba tú que cada uno quedó cerrado. No hay otra ronda de validación: lo que siga abierto llega marcado a la revisión.
 
 ### Documento final
 
@@ -170,7 +172,7 @@ El documento se entrega en la ruta del encargo o, si no la dice, en `<debate>/do
 
 Elige al revisor con `rol: revision`, y con todos los autores en `--autores` y en `--excluir`. Recibe el encargo, el contrato vigente, las actas completas, las especificaciones y el documento, y aplica `checklist` si hay diff. Las actas completas le muestran qué letra escribió cada propuesta, algo que necesita para comprobar los recuentos, pero no qué modelo es cada letra: no le des `correspondencia.md`.
 
-- Un hallazgo de **contrato** lo resuelves tú con una versión nueva, `contrato-v1.1.md`, con una sección por cambio (A, B… G): hallazgo, decisión, texto nuevo y partes afectadas. Vuelve a votar solo si cambia una decisión de R4. Si afecta a una especificación, su autor aplica el texto nuevo en un único lanzamiento, `REV-correccion-…`, limitado a esos cambios, y tú compruebas que no tocó nada más.
+- Un hallazgo de **contrato** lo resuelves tú con una versión nueva, `contrato-v1.1.md`, con una sección por cambio (A, B… G): hallazgo, decisión, texto nuevo y partes afectadas. Vuelve a votar solo si cambia una decisión de R4. Si afecta a una especificación, su autor aplica el texto nuevo en un único lanzamiento, `REV-correccion-<letra>` (la segunda vez, `REV-correccion-2-<letra>`), limitado a esos cambios, y tú compruebas que no tocó nada más.
 - Un hallazgo de **redacción** lo corrige el redactor, en un único lanzamiento con la lista cerrada.
 - Antes de corregir, guarda una copia del documento y de las especificaciones. La revisión siguiente compara contra ella y se limita a los hallazgos anteriores y a la ausencia de regresiones.
 - **Parada:** termina cuando una revisión no deja hallazgos que bloqueen. El máximo son 3 revisiones. Si la tercera aún bloquea, entrega el documento como «no aprobado», con los hallazgos abiertos. Los menores no abren otra vuelta: corrígelos o pásalos a trabajo futuro.
@@ -201,13 +203,13 @@ Mide tú cada entrega al recibirla (`(Get-Item <archivo>).Length`) y escribe `me
 
 - Hasta un 10 % por encima: se acepta y se anota.
 - Más de un 10 %: se devuelve una vez a su autor, solo para recortar.
-- Si vuelve a pasarse: el ligero recorta ejemplos y repeticiones, nunca decisiones, y baja `cumplimiento_instrucciones` en la evaluación.
+- Si vuelve a pasarse: el ligero recorta ejemplos y repeticiones, nunca decisiones, y tú bajas `cumplimiento_instrucciones` en la evaluación. Mide otra vez: si aún no cabe sin quitar decisiones, acéptala y anota el exceso en el acta.
 
 ## Lanzamientos, cuotas y registro
 
 - **Selección.** El encargo fija los debatientes: usa `orq seleccionar --tarea <tarea.json> --capacidad <capacidad.json> --ejecucion <id> --forzar <proveedor>/<modelo> --motivo "debatiente elegido por el usuario" --asignar`, con `rol: exploracion`. Para el ligero, fuerza también uno ya probado de gama `ligero` o `estandar` con cuota, con el motivo «trabajo mecánico del debate»: sin forzar, `orq` puede elegir uno premium, porque ordena por calidad. Lánzalo siempre con `solo_lectura: true`, también en R2 y en el documento final. Al revisor lo elige `orq` sin forzar.
 - **Confirmaciones.** En modo normal, agrupa en una sola pregunta por ronda los lanzamientos de Fable, Astra y Carbon y, si toca, la primera prueba. Enumera cada lanzamiento y ofrece su alternativa inferior. Confirmar una ronda no confirma la siguiente.
-- **Autorizaciones.** `Autorizado: <claude-fable | gpt-astra | gemini-carbon> para toda la ejecución (máximo N lanzamientos)` es la forma recomendada: un debatiente completo usa hasta 6 (R1, R3, R4, R5, R6 y corrección), más los reintentos y hasta 2 correcciones que pida la revisión. Si la línea nombra rondas, tradúcelas a los ID de los debatientes de esa familia antes de registrar la ejecución, porque después son inmutables. En modo noche, un debatiente sin autorización no participa.
+- **Autorizaciones.** `Autorizado: <claude-fable | gpt-astra | gemini-carbon> para toda la ejecución (máximo N lanzamientos)` es la forma recomendada: un debatiente completo usa hasta 6 (R1, R3, R4, R5, R6 y corrección), más los reintentos y hasta 2 correcciones que pida la revisión. Si la línea nombra rondas, tradúcelas antes de registrar la ejecución, porque después son inmutables, a todos los ID que puedan tocarles a las letras de esa familia: R6 da `R6-A` y `R6-correccion-A`, y la revisión, `REV-correccion-A` y `REV-correccion-2-A`. En modo noche, un debatiente no participa en las rondas que no cubre su autorización.
 - **Cuota.** Lee `orq cuota` antes de cada ronda y respeta los suelos del encargo además de las reservas. Un debatiente por debajo de su suelo se trata como sin cuota. Nunca consumas créditos de reinicio sin permiso.
 - **Tareas largas.** Lánzalas en segundo plano con el plugin o con `orq lanzar --progreso`, que emite latidos contra el watchdog. Pide a los Agent de Claude que escriban por partes.
 - **Registro.** Una tarea, una asignación y una evaluación por debatiente y ronda, también entre instancias del mismo modelo. Usa `fuente: orquestador` en todas las rondas, incluida R6: `orq` rechaza `revision` si el evaluador es el mismo modelo que el autor. En `notas`: letra, ronda, `medido/tope` e incidencias.
@@ -219,7 +221,7 @@ Mide tú cada entrega al recibirla (`(Get-Item <archivo>).Length`) y escribe `me
 | Infraestructura o permisos | Corrige el entorno y repite la ronda una vez con el mismo modelo |
 | Entrega fuera de formato o incompleta | Una corrección acotada |
 | Sin cuota | Espera al reset si es conocido y cabe en el encargo; si no, trátalo como baja |
-| Baja antes de entregar R1 | Sustitúyelo por otra instancia de un debatiente o por un modelo permitido, con letra nueva. En modo normal, pregunta antes |
+| Baja antes de entregar R1 | Sustitúyelo por otra instancia de un debatiente o por un modelo permitido, con letra nueva. Una autorización por rondas no cubre la letra nueva: en modo noche, sustitúyelo por una familia que no la necesite. En modo normal, pregunta antes |
 | Baja después de R1 | No se sustituye. Sus propuestas siguen, sus votos cuentan como abstención y el debate continúa si quedan dos |
 | Baja del autor de una especificación | Pasa al siguiente mejor situado, que deja de validarla |
 | No queda quien valide | Pasa la checklist de R6 al revisor independiente y anótalo |

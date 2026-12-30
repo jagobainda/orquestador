@@ -54,7 +54,7 @@ A un Agent de Claude pídele que escriba la entrega en su ruta, por partes si es
 1. Requisitos: <los del encargo, numerados>
 2. Fuera de alcance: <...>
 3. Criterios de evaluación, por orden de peso: <...>
-4. Regla de decisión: papeletas 3-2-1; el voto propio no cuenta; en R4 decide la mayoría; en un empate decide el moderador con los criterios de la sección 3.
+4. Regla de decisión: papeletas 3-2-1; el voto propio no cuenta; en R4 gana la opción más votada; en un empate decide el moderador con los criterios de la sección 3.
 5. Criterio de familia: mismo mecanismo para la decisión central, que es <...>.
 6. Formato de salida: <estructura exacta del entregable y de las especificaciones>
 7. Datos de ejemplo: <un único juego de datos para los ejemplos de todas las propuestas>.

@@ -75,7 +75,7 @@ En modo noche:
 
 Una línea `Debate: <documento | decisión | especificación>` en el encargo, o que el usuario pida «modo debate» o poner a debatir a varios modelos, activa este modo: los debatientes proponen por separado, critican y votan propuestas anonimizadas, acuerdan los puntos en disputa y especifican la ganadora, sin implementar nada. Se combina con `Inicio:`, `Modo:` y `Autorizado:`, que no cambian de significado.
 
-**Lee [referencias/debate.md](referencias/debate.md) antes de crear el scratchpad y de registrar la ejecución**, y usa los textos de [plantillas/debate.md](plantillas/debate.md). El método sustituye a las secciones 3 a 6 y mantiene todo lo demás. Tú moderas: no propones ni votas, guardas en privado qué modelo es cada letra y no afirmas nada sin comprobarlo. Una mención al debate como tema del producto no activa el modo.
+**Guarda el encargo y lee [referencias/debate.md](referencias/debate.md) antes de registrar la ejecución y de cualquier espera**, y usa los textos de [plantillas/debate.md](plantillas/debate.md). El método sustituye a las secciones 3 a 6 y mantiene todo lo demás. Tú moderas: no propones ni votas, guardas en privado qué modelo es cada letra y no afirmas nada sin comprobarlo. Una mención al debate como tema del producto no activa el modo.
 
 ## Pausa y reanudación
 
