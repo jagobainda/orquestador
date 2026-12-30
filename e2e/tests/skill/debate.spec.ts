@@ -26,7 +26,10 @@ const DEBATER_MODEL = "kimi-code/k3.1-pro";
 const DEBATER_REF = `${DEBATER_PROVIDER}/${DEBATER_MODEL}`;
 const MIRROR_PROVIDER = "sim";
 const MIRROR_REF = `${MIRROR_PROVIDER}/${DEBATER_MODEL}`;
-const REVIEWER_REF = "sim/a";
+const REVIEWER_MODEL = "a";
+const MODERATOR_PROVIDER = "claude";
+const MODERATOR_MODEL = "claude-opus-5-5";
+const MODERATOR_REF = `${MODERATOR_PROVIDER}/${MODERATOR_MODEL}`;
 const EXECUTION_ID = "DEB-1";
 const SKILL_DIR = join(repoRoot, "skill", "orquestador");
 
@@ -232,7 +235,7 @@ test("debate mode: isolates correspondence, tracks same-model debaters across ro
 
     const orq = (...args: string[]) => runOrq(sandbox, args);
     const capacity = join(privateScratch, "capacidad.json");
-    orq("capacidad", "--orquestador", REVIEWER_REF, "--capacidad", capacity);
+    orq("capacidad", "--orquestador", MODERATOR_REF, "--capacidad", capacity);
     orq(
       "cuota",
       "--presupuesto",
@@ -271,15 +274,22 @@ test("debate mode: isolates correspondence, tracks same-model debaters across ro
       "--modelo",
       DEBATER_MODEL,
     );
-    orq("modelo", "autorizar", "--proveedor", MIRROR_PROVIDER, "--modelo", "a");
+    orq(
+      "modelo",
+      "autorizar",
+      "--proveedor",
+      MIRROR_PROVIDER,
+      "--modelo",
+      REVIEWER_MODEL,
+    );
     orq(
       "registrar",
       "ejecucion",
       "--datos",
       JSON.stringify({
         id: EXECUTION_ID,
-        orquestador_proveedor: MIRROR_PROVIDER,
-        orquestador_modelo: "a",
+        orquestador_proveedor: MODERATOR_PROVIDER,
+        orquestador_modelo: MODERATOR_MODEL,
         scratchpad: privateScratch,
       }),
     );
@@ -450,27 +460,23 @@ test("debate mode: isolates correspondence, tracks same-model debaters across ro
       "--ejecucion",
       EXECUTION_ID,
       "--autores",
-      DEBATER_REF,
+      `${DEBATER_REF},${MODERATOR_REF}`,
       "--asignar",
     ) as Selection;
 
     expect(reviewSelection.elegido).toMatchObject({
       proveedor: MIRROR_PROVIDER,
-      modelo: "a",
+      modelo: REVIEWER_MODEL,
     });
     expect(reviewSelection.asignacion_id).toEqual(expect.any(Number));
-    expect(reviewSelection.candidatos).toContainEqual(
-      expect.objectContaining({
-        ref: DEBATER_REF,
-        excluido: "mismo modelo que un autor de la tarea",
-      }),
-    );
-    expect(reviewSelection.candidatos).toContainEqual(
-      expect.objectContaining({
-        ref: MIRROR_REF,
-        excluido: "mismo modelo que un autor de la tarea",
-      }),
-    );
+    for (const ref of [DEBATER_REF, MIRROR_REF, MODERATOR_REF]) {
+      expect(reviewSelection.candidatos).toContainEqual(
+        expect.objectContaining({
+          ref,
+          excluido: "mismo modelo que un autor de la tarea",
+        }),
+      );
+    }
 
     const reviewBrief = join(privateScratch, "debate", "REV-final.md");
     const reviewReport = join(debateDir, "REV-final", "informe.md");
@@ -485,7 +491,7 @@ test("debate mode: isolates correspondence, tracks same-model debaters across ro
         "--proveedor",
         MIRROR_PROVIDER,
         "--modelo",
-        "a",
+        REVIEWER_MODEL,
         "--rol",
         "revision",
         "--repo",
@@ -542,7 +548,7 @@ test("debate mode: isolates correspondence, tracks same-model debaters across ro
       id: reviewSelection.asignacion_id,
       intento: 1,
       proveedor: MIRROR_PROVIDER,
-      modelo: "a",
+      modelo: REVIEWER_MODEL,
       estado: "terminado",
       evaluaciones: "orquestador:exito",
     });
