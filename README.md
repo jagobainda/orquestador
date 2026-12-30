@@ -26,6 +26,9 @@ integrates, reviews and tests the result before handing it back to you.
   no Claude tokens.
 - **Checks the work.** Another model reviews every change, and tests and builds
   run before anything is accepted.
+- **Runs debates.** Several models, or several instances of one, propose, criticize
+  and vote on anonymized ideas, and you get a document with the winner, the votes
+  and the disagreements.
 - **Keeps you in control.** It asks before using a top-tier model or trying a
   model for the first time.
 
