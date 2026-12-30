@@ -27,10 +27,13 @@ const DEBATER_REF = `${DEBATER_PROVIDER}/${DEBATER_MODEL}`;
 const MIRROR_PROVIDER = "sim";
 const MIRROR_REF = `${MIRROR_PROVIDER}/${DEBATER_MODEL}`;
 const REVIEWER_MODEL = "a";
+const LIGHT_REF = "claude/claude-haiku-5-5";
 const MODERATOR_PROVIDER = "claude";
 const MODERATOR_MODEL = "claude-opus-5-5";
 const MODERATOR_REF = `${MODERATOR_PROVIDER}/${MODERATOR_MODEL}`;
 const EXECUTION_ID = "DEB-1";
+const PRIVATE_MARKER = "correspondencia-privada-7f3a";
+const COMMON_BRIEF = "Eres un participante en un debate técnico.";
 const SKILL_DIR = join(repoRoot, "skill", "orquestador");
 
 const MODEL_VERSION =
@@ -65,6 +68,12 @@ interface LaunchMeta {
 interface ObservedProcess {
   argv: string[];
   cwd: string;
+  brief: string;
+}
+
+interface CatalogProvider {
+  id: string;
+  modelos: { id: string; familia: string; version: string }[];
 }
 
 interface HistoryEntry {
@@ -87,16 +96,14 @@ interface DebateTurn {
 function addMirrorModel(dataDir: string): void {
   const file = join(dataDir, "proveedores.json");
   const config = JSON.parse(readFileSync(file, "utf8"));
-  const simulated = config.proveedores.find(
-    (provider: { id: string }) => provider.id === MIRROR_PROVIDER,
-  );
+  const provider = (id: string): CatalogProvider =>
+    config.proveedores.find((entry: CatalogProvider) => entry.id === id);
+  const simulated = provider(MIRROR_PROVIDER);
+  const { familia, version } = provider(DEBATER_PROVIDER).modelos.find(
+    (model) => model.id === DEBATER_MODEL,
+  )!;
   const [base] = simulated.modelos;
-  simulated.modelos.push({
-    ...base,
-    id: DEBATER_MODEL,
-    familia: "kimi-pro",
-    version: "3.1",
-  });
+  simulated.modelos.push({ ...base, id: DEBATER_MODEL, familia, version });
   writeFileSync(file, JSON.stringify(config, null, 2));
 }
 
@@ -113,11 +120,13 @@ function installFakeKimi(binDir: string): void {
   mkdirSync(dirname(entry), { recursive: true });
   writeFileSync(
     entry,
-    `import { writeFileSync } from "node:fs";
+    `import { readFileSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
 const capture = process.env.FAKE_KIMI_CAPTURE;
 if (capture) {
-  writeFileSync(capture, JSON.stringify({ argv: args, cwd: process.cwd() }));
+  const [, briefPath] = args[args.indexOf("-p") + 1].match(/ en (.+) y /);
+  const brief = readFileSync(briefPath, "utf8");
+  writeFileSync(capture, JSON.stringify({ argv: args, cwd: process.cwd(), brief }));
 }
 const modelIndex = args.indexOf("-m");
 const model = modelIndex >= 0 ? args[modelIndex + 1] : "desconocido";
@@ -155,9 +164,20 @@ function assertIsolatedLaunch(
     roundDir: string;
     publicDir: string;
     otherLetterDir: string;
+    track: string;
   },
 ): void {
   expect(meta.argv.slice(1)).toEqual(observed.argv);
+  expect(observed.brief).toContain(COMMON_BRIEF);
+  expect(observed.brief).toContain(expected.track);
+  for (const secret of [
+    PRIVATE_MARKER,
+    DEBATER_MODEL,
+    expected.privateScratch,
+    expected.otherLetterDir,
+  ]) {
+    expect(comparable(observed.brief)).not.toContain(comparable(secret));
+  }
   for (const { argv, cwd } of [meta, observed]) {
     expect(comparable(cwd)).toBe(comparable(expected.cwd));
     for (const token of argv) {
@@ -171,11 +191,18 @@ function assertIsolatedLaunch(
     expect(directories).toEqual(
       expect.arrayContaining([expected.roundDir, expected.publicDir]),
     );
+    const letterDir = dirname(expected.roundDir);
     for (const directory of [cwd, ...directories]) {
       expect(
         isSameOrAncestor(directory, expected.privateScratch),
         directory,
       ).toBe(false);
+      expect(
+        directory === expected.roundDir ||
+          (!isSameOrAncestor(directory, letterDir) &&
+            !isSameOrAncestor(letterDir, directory)),
+        directory,
+      ).toBe(true);
       expect(
         isSameOrAncestor(directory, expected.otherLetterDir),
         directory,
@@ -226,12 +253,9 @@ test("debate mode: isolates correspondence, tracks same-model debaters across ro
     mkdirSync(publicDir, { recursive: true });
     writeFileSync(
       correspondencePath,
-      `A = ${DEBATER_REF} (minimalista)\nB = ${DEBATER_REF} (ambicioso)\n`,
+      `${PRIVATE_MARKER}\nA = ${DEBATER_REF} (minimalista)\nB = ${DEBATER_REF} (ambicioso)\n`,
     );
-    writeFileSync(
-      commonBriefPath,
-      "Eres un participante en un debate técnico.\n",
-    );
+    writeFileSync(commonBriefPath, `${COMMON_BRIEF}\n`);
 
     const orq = (...args: string[]) => runOrq(sandbox, args);
     const capacity = join(privateScratch, "capacidad.json");
@@ -300,13 +324,13 @@ test("debate mode: isolates correspondence, tracks same-model debaters across ro
       { taskId: "R3-A", letter: "A", round: "R3", perspective: "minimalista" },
       { taskId: "R3-B", letter: "B", round: "R3", perspective: "ambicioso" },
       {
-        taskId: "R6-B-F1",
+        taskId: "R6-B",
         letter: "B",
         round: "R6",
         perspective: "ambicioso",
       },
       {
-        taskId: "R6-A-F2",
+        taskId: "R6-A",
         letter: "A",
         round: "R6",
         perspective: "minimalista",
@@ -367,9 +391,8 @@ test("debate mode: isolates correspondence, tracks same-model debaters across ro
         asignacion: selection.asignacion_id!,
         solo_lectura: true,
       };
-      const prompt = parsePrompt(
-        `${JSON.stringify(header)}\nParticipante: ${turn.letter}. Ronda: ${turn.round}. Perspectiva: ${turn.perspective}.`,
-      );
+      const track = `Participante: ${turn.letter}. Ronda: ${turn.round}. Perspectiva: ${turn.perspective}.`;
+      const prompt = parsePrompt(`${JSON.stringify(header)}\n${track}`);
       if ("error" in prompt) {
         throw new Error(prompt.error);
       }
@@ -404,6 +427,7 @@ test("debate mode: isolates correspondence, tracks same-model debaters across ro
         roundDir,
         publicDir,
         otherLetterDir,
+        track,
       });
       renameSync(launchDir, join(launchesDir, turn.taskId));
 
@@ -425,7 +449,7 @@ test("debate mode: isolates correspondence, tracks same-model debaters across ro
 
     expect(new Set(assignmentIds.values()).size).toBe(turns.length);
 
-    const r6AssignmentId = assignmentIds.get("R6-B-F1")!;
+    const r6AssignmentId = assignmentIds.get("R6-B")!;
     for (const sameModelEvaluator of [DEBATER_REF, MIRROR_REF]) {
       const stderr = runOrqRejected(sandbox, [
         "registrar",
@@ -460,7 +484,7 @@ test("debate mode: isolates correspondence, tracks same-model debaters across ro
       "--ejecucion",
       EXECUTION_ID,
       "--autores",
-      `${DEBATER_REF},${MODERATOR_REF}`,
+      [DEBATER_REF, LIGHT_REF, MODERATOR_REF].join(),
       "--asignar",
     ) as Selection;
 
@@ -469,7 +493,7 @@ test("debate mode: isolates correspondence, tracks same-model debaters across ro
       modelo: REVIEWER_MODEL,
     });
     expect(reviewSelection.asignacion_id).toEqual(expect.any(Number));
-    for (const ref of [DEBATER_REF, MIRROR_REF, MODERATOR_REF]) {
+    for (const ref of [DEBATER_REF, MIRROR_REF, LIGHT_REF, MODERATOR_REF]) {
       expect(reviewSelection.candidatos).toContainEqual(
         expect.objectContaining({
           ref,
