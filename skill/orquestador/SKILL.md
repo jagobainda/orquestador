@@ -1,6 +1,6 @@
 ---
 name: orquestador
-description: "Coordina una tarea como orquestador multiagente desde la sesión principal (Claude, Codex, Kimi, Antigravity u otro entorno compatible) con trabajadores de varios proveedores configurados en Orquestador Desktop (CLI `orq`). Selecciona cada modelo por calidad demostrada en tareas similares, con histórico persistente, exploración controlada y cuotas reales; la eficiencia solo desempata entre equivalentes. Delega cuando compensa, con contratos congelados, propiedad exclusiva de archivos y revisión independiente del código que escriben los trabajadores; admite pausa y reanudación por chat. Usar con /orquestador seguido de la tarea o cuando se pida trabajar con orquestador y subagentes, repartir trabajo entre suscripciones o seguir este flujo multiagente."
+description: "Coordina una tarea como orquestador multiagente desde la sesión principal (Claude, Codex, Kimi, Antigravity u otro entorno compatible) con trabajadores de varios proveedores configurados en Orquestador Desktop (CLI `orq`). Selecciona cada modelo por calidad demostrada en tareas similares, con histórico persistente, exploración controlada y cuotas reales; la eficiencia solo desempata entre equivalentes. Delega cuando compensa, con contratos congelados, propiedad exclusiva de archivos y revisión independiente del código que escriben los trabajadores; admite pausa y reanudación por chat y un modo debate en el que varios modelos, o varias instancias del mismo, proponen, critican y votan a ciegas. Usar con /orquestador seguido de la tarea o cuando se pida trabajar con orquestador y subagentes, poner a debatir a varios modelos, repartir trabajo entre suscripciones o seguir este flujo multiagente."
 ---
 
 # Orquestador multiagente adaptativo
@@ -70,6 +70,12 @@ En modo noche:
 - Cuota agotada sin alternativa: con reset conocido, anótalo en `estado.md`, ejecuta `orq esperar --hasta <reset>` y continúa. `<reset>` es el instante absoluto que da `orq cuota`, nunca un `HH:MM`, que al relanzar la espera tras una pausa podría caer en el día siguiente; si el reset es desconocido o `orq esperar` lo rechaza, cierra con estado reanudable.
 - Una tarea bloqueada (por ejemplo, por `max_intentos_tarea`) se documenta y se sigue con el trabajo independiente.
 - Nunca bajes el esfuerzo ni hagas acciones externas o irreversibles que el encargo no pida.
+
+## Modo debate
+
+Una línea `Debate: <documento | decisión | especificación>` en el encargo, o que el usuario pida «modo debate» o poner a debatir a varios modelos, activa este modo: los debatientes proponen por separado, critican y votan propuestas anonimizadas, acuerdan los puntos en disputa y especifican la ganadora, sin implementar nada. Se combina con `Inicio:`, `Modo:` y `Autorizado:`, que no cambian de significado.
+
+**Lee [referencias/debate.md](referencias/debate.md) antes de crear el scratchpad y de registrar la ejecución**, y usa los textos de [plantillas/debate.md](plantillas/debate.md). El método sustituye a las secciones 3 a 6 y mantiene todo lo demás. Tú moderas: no propones ni votas, guardas en privado qué modelo es cada letra y no afirmas nada sin comprobarlo. Una mención al debate como tema del producto no activa el modo.
 
 ## Pausa y reanudación
 
