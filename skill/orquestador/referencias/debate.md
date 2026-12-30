@@ -154,7 +154,7 @@ Valida cada especificación quien no la escribió. La checklist es obligatoria:
 3. Todo estado o dato de entrada tiene un destino en el formato de salida, y toda salida tiene un origen.
 4. Nada depende de información que el sistema no puede observar.
 
-Cada punto se responde con evidencia, no con un sí. Junta los bloqueos, descarta con motivo los que no se sostengan y pasa el resto al autor en un único lanzamiento, `R6-correccion-…`, limitado a esos bloqueos. Comprueba tú que cada uno quedó cerrado. No hay otra ronda de validación: lo que siga abierto llega marcado a la revisión.
+Cada punto se responde con evidencia, no con un sí. Junta los bloqueos, descarta con motivo los que no se sostengan, publica antes una versión nueva del contrato si alguno viene de él y pasa el resto al autor en un único lanzamiento, `R6-correccion-…`, limitado a esos bloqueos. Comprueba tú que cada uno quedó cerrado. No hay otra ronda de validación: lo que siga abierto llega marcado a la revisión.
 
 ### Documento final
 
@@ -164,15 +164,15 @@ El documento se entrega en la ruta del encargo o, si no la dice, en `<debate>/do
 
 - el producto coincide con la instantánea de R0, salvo el documento si va dentro;
 - no aparece ningún nombre de familia, modelo o proveedor como participante;
-- están todas las secciones, y los votos y sumas coinciden con las actas.
+- están todas las secciones, los votos y sumas coinciden con las actas, y los ejemplos copiados de la especificación son idénticos a ella.
 
 ### Revisión independiente
 
 Elige al revisor con `rol: revision`, y con todos los autores en `--autores` y en `--excluir`. Recibe el encargo, el contrato vigente, las actas completas, las especificaciones y el documento, y aplica `checklist` si hay diff. Las actas completas le muestran qué letra escribió cada propuesta, algo que necesita para comprobar los recuentos, pero no qué modelo es cada letra: no le des `correspondencia.md`.
 
-- Un hallazgo de **contrato** lo resuelves tú con una versión nueva, `contrato-v1.1.md`, con una sección por cambio (A, B… G): hallazgo, decisión, texto nuevo y partes afectadas. Vuelve a votar solo si cambia una decisión de R4.
+- Un hallazgo de **contrato** lo resuelves tú con una versión nueva, `contrato-v1.1.md`, con una sección por cambio (A, B… G): hallazgo, decisión, texto nuevo y partes afectadas. Vuelve a votar solo si cambia una decisión de R4. Si afecta a una especificación, su autor aplica el texto nuevo en un único lanzamiento, `REV-correccion-…`, limitado a esos cambios, y tú compruebas que no tocó nada más.
 - Un hallazgo de **redacción** lo corrige el redactor, en un único lanzamiento con la lista cerrada.
-- Antes de corregir, guarda una copia del documento. La revisión siguiente compara contra ella y se limita a los hallazgos anteriores y a la ausencia de regresiones.
+- Antes de corregir, guarda una copia del documento y de las especificaciones. La revisión siguiente compara contra ella y se limita a los hallazgos anteriores y a la ausencia de regresiones.
 - **Parada:** termina cuando una revisión no deja hallazgos que bloqueen. El máximo son 3 revisiones. Si la tercera aún bloquea, entrega el documento como «no aprobado», con los hallazgos abiertos. Los menores no abren otra vuelta: corrígelos o pásalos a trabajo futuro.
 
 ### Prompt de implementación
@@ -183,7 +183,7 @@ Solo si el encargo lo pide. Con el documento aprobado, genera el prompt con la s
 
 - **Papeleta.** Cada debatiente ordena sus mejores propuestas: 3, 2 y 1 puntos. Con 2 propuestas, 2 y 1. Con 1 no se vota: cada debatiente la acepta o la bloquea con un motivo verificable.
 - **Puntos de una familia.** Cada papeleta le da la mejor puntuación entre sus propuestas, no la suma, para que tener más propuestas no dé ventaja.
-- **Voto propio.** Es el que un debatiente da a una propuesta escrita por él. No cuenta. Haz el recuento con y sin votos propios, decide sin ellos y pon los dos totales en el acta. No pidas al debatiente que evite votarse, porque delataría qué es suyo.
+- **Voto propio.** Es el que un debatiente da a una propuesta escrita por él. No cuenta: en una familia con propuestas suyas y de otros vale la mejor puntuación entre las que no escribió. Haz el recuento con y sin votos propios, decide sin ellos y pon los dos totales en el acta. No pidas al debatiente que evite votarse, porque delataría qué es suyo.
 - **Desempate entre familias**, en orden: más primeros puestos sin votos propios; mayor total con votos propios; menos objeciones bloqueantes comprobadas; y decisión del moderador con los criterios del contrato, en su orden.
 - **Desempate en R4.** Gana la opción más votada aunque no llegue a la mitad. En un empate, incluido el 1–1 de dos debatientes, decide el moderador con los criterios del contrato, en su orden, y con la opción más simple si siguen igualadas. El acta lo llama «desempate del moderador», con su motivo, y registra el disenso.
 - **Un solo votante en R4**, porque `Rondas` excluye a los demás: no hay mayoría. Su voto y su motivo constan en el acta, y decide el moderador con los criterios del contrato. Si se aparta del voto, lo registra como disenso.
@@ -207,7 +207,7 @@ Mide tú cada entrega al recibirla (`(Get-Item <archivo>).Length`) y escribe `me
 
 - **Selección.** El encargo fija los debatientes: usa `orq seleccionar --tarea <tarea.json> --capacidad <capacidad.json> --ejecucion <id> --forzar <proveedor>/<modelo> --motivo "debatiente elegido por el usuario" --asignar`, con `rol: exploracion`. Para el ligero, fuerza también uno ya probado de gama `ligero` o `estandar` con cuota, con el motivo «trabajo mecánico del debate»: sin forzar, `orq` puede elegir uno premium, porque ordena por calidad. Lánzalo siempre con `solo_lectura: true`, también en R2 y en el documento final. Al revisor lo elige `orq` sin forzar.
 - **Confirmaciones.** En modo normal, agrupa en una sola pregunta por ronda los lanzamientos de Fable, Astra y Carbon y, si toca, la primera prueba. Enumera cada lanzamiento y ofrece su alternativa inferior. Confirmar una ronda no confirma la siguiente.
-- **Autorizaciones.** `Autorizado: <claude-fable | gpt-astra | gemini-carbon> para toda la ejecución (máximo N lanzamientos)` es la forma recomendada: un debatiente completo usa hasta 6 (R1, R3, R4, R5, R6 y corrección), más los reintentos. Si la línea nombra rondas, tradúcelas a los ID de los debatientes de esa familia antes de registrar la ejecución, porque después son inmutables. En modo noche, un debatiente sin autorización no participa.
+- **Autorizaciones.** `Autorizado: <claude-fable | gpt-astra | gemini-carbon> para toda la ejecución (máximo N lanzamientos)` es la forma recomendada: un debatiente completo usa hasta 6 (R1, R3, R4, R5, R6 y corrección), más los reintentos y hasta 2 correcciones que pida la revisión. Si la línea nombra rondas, tradúcelas a los ID de los debatientes de esa familia antes de registrar la ejecución, porque después son inmutables. En modo noche, un debatiente sin autorización no participa.
 - **Cuota.** Lee `orq cuota` antes de cada ronda y respeta los suelos del encargo además de las reservas. Un debatiente por debajo de su suelo se trata como sin cuota. Nunca consumas créditos de reinicio sin permiso.
 - **Tareas largas.** Lánzalas en segundo plano con el plugin o con `orq lanzar --progreso`, que emite latidos contra el watchdog. Pide a los Agent de Claude que escriban por partes.
 - **Registro.** Una tarea, una asignación y una evaluación por debatiente y ronda, también entre instancias del mismo modelo. Usa `fuente: orquestador` en todas las rondas, incluida R6: `orq` rechaza `revision` si el evaluador es el mismo modelo que el autor. En `notas`: letra, ronda, `medido/tope` e incidencias.
