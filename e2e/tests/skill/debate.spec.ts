@@ -16,20 +16,21 @@ import { expect, test } from "@playwright/test";
 import { binaries, repoRoot } from "../../fixtures/app";
 import {
   createSandbox,
+  DEFAULTS,
   runOrq,
   seedConfiguration,
   type Sandbox,
 } from "../../fixtures/hosted";
 
 const DEBATER_PROVIDER = "kimi";
-const DEBATER_MODEL = "kimi-code/k3.1-pro";
+const DEBATER_MODEL = modelOfFamily(DEBATER_PROVIDER, "kimi-pro").id;
 const DEBATER_REF = `${DEBATER_PROVIDER}/${DEBATER_MODEL}`;
 const MIRROR_PROVIDER = "sim";
 const MIRROR_REF = `${MIRROR_PROVIDER}/${DEBATER_MODEL}`;
 const REVIEWER_MODEL = "a";
-const LIGHT_REF = "claude/claude-haiku-5-5";
+const LIGHT_REF = `claude/${modelOfFamily("claude", "claude-haiku").id}`;
 const MODERATOR_PROVIDER = "claude";
-const MODERATOR_MODEL = "claude-opus-5-5";
+const MODERATOR_MODEL = modelOfFamily(MODERATOR_PROVIDER, "claude-opus").id;
 const MODERATOR_REF = `${MODERATOR_PROVIDER}/${MODERATOR_MODEL}`;
 const EXECUTION_ID = "DEB-1";
 const PRIVATE_MARKER = "correspondencia-privada-7f3a";
@@ -71,9 +72,15 @@ interface ObservedProcess {
   brief: string;
 }
 
+interface CatalogModel {
+  id: string;
+  familia: string;
+  version: string;
+}
+
 interface CatalogProvider {
   id: string;
-  modelos: { id: string; familia: string; version: string }[];
+  modelos: CatalogModel[];
 }
 
 interface HistoryEntry {
@@ -93,17 +100,26 @@ interface DebateTurn {
   perspective: string;
 }
 
+function modelOfFamily(providerId: string, family: string): CatalogModel {
+  const catalog = JSON.parse(
+    readFileSync(join(DEFAULTS, "proveedores.json"), "utf8"),
+  ) as { proveedores: CatalogProvider[] };
+  const model = catalog.proveedores
+    .find(({ id }) => id === providerId)
+    ?.modelos.find(({ familia }) => familia === family);
+  if (!model) throw new Error(`${providerId} has no ${family} model`);
+  return model;
+}
+
 function addMirrorModel(dataDir: string): void {
   const file = join(dataDir, "proveedores.json");
   const config = JSON.parse(readFileSync(file, "utf8"));
-  const provider = (id: string): CatalogProvider =>
-    config.proveedores.find((entry: CatalogProvider) => entry.id === id);
-  const simulated = provider(MIRROR_PROVIDER);
-  const { familia, version } = provider(DEBATER_PROVIDER).modelos.find(
-    (model) => model.id === DEBATER_MODEL,
-  )!;
+  const simulated = config.proveedores.find(
+    (entry: CatalogProvider) => entry.id === MIRROR_PROVIDER,
+  );
+  const { id, familia, version } = modelOfFamily(DEBATER_PROVIDER, "kimi-pro");
   const [base] = simulated.modelos;
-  simulated.modelos.push({ ...base, id: DEBATER_MODEL, familia, version });
+  simulated.modelos.push({ ...base, id, familia, version });
   writeFileSync(file, JSON.stringify(config, null, 2));
 }
 

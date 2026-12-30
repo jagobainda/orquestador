@@ -21,7 +21,7 @@ import {
 export { expect };
 
 const INHERITED_EXCLUDED = /^(path$|claude|orq|codex|kimi)/i;
-const DEFAULTS = join(repoRoot, "crates", "orq-engine", "defaults");
+export const DEFAULTS = join(repoRoot, "crates", "orq-engine", "defaults");
 
 const SIMULATED_BUDGET = {
   proveedor: "sim",
