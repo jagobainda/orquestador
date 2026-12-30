@@ -54,7 +54,7 @@ A un Agent de Claude pídele que escriba la entrega en su ruta, por partes si es
 1. Requisitos: <los del encargo, numerados>
 2. Fuera de alcance: <...>
 3. Criterios de evaluación, por orden de peso: <...>
-4. Regla de decisión: papeletas 3-2-1; el voto propio no cuenta; en R4 gana la opción más votada; en un empate decide el moderador con los criterios de la sección 3.
+4. Regla de decisión: <copia las reglas de «Votación» de la referencia que se apliquen con estos debatientes>. El moderador usa los criterios de la sección 3.
 5. Criterio de familia: mismo mecanismo para la decisión central, que es <...>.
 6. Formato de salida: <estructura exacta del entregable y de las especificaciones>
 7. Datos de ejemplo: <un único juego de datos para los ejemplos de todas las propuestas>.
@@ -234,7 +234,7 @@ Revisa <documento> contra <encargo>, <contrato vigente>, <actas> y <especificaci
 - Recuentos, desempates y disensos coinciden con las actas.
 - Cada especificación cumple el contrato y pasa la checklist de R6.
 - Están todas las secciones, sin contradicciones entre ellas.
-- No aparece ningún nombre de modelo ni proveedor como participante.
+- No aparece ningún nombre de familia, modelo ni proveedor, salvo los que el encargo pida analizar, y nunca como participantes.
 - Los hechos sobre el producto son ciertos: compruébalos en el código.
 - <Si hay diff:> aplica la skill `checklist`: <ruta absoluta>.
 

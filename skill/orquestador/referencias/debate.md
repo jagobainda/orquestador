@@ -64,7 +64,7 @@ Asigna las letras al azar antes de registrar la ejecución. Usa solo letras en l
 - `<scratch>` y `<debate>` son carpetas distintas y ninguna contiene a la otra. Un debatiente recibe solo `publico/` y su carpeta de esa ronda, nunca `<scratch>` ni `<debate>` entero.
 - Si el harness anuncia a sus subagentes un scratchpad de sesión, como hace Claude Code, crea `<scratch>` y `<debate>` en otras carpetas temporales: dentro de él, cada debatiente tendría anunciado el trabajo de los demás. Comprueba también que ni `repo` ni ningún directorio concedido contiene `<scratch>` o la carpeta de otra letra.
 - `meta.json`, la traza y el brief enviado van en `debate/lanzamientos/<ID>/`. En la cabecera del plugin o en `orq lanzar`: `scratch` es la carpeta de la ronda, `add_dir` lleva `publico/`, `salida` queda en la carpeta de la ronda y `meta`, en la privada.
-- Excepción, Kimi: `orq` le da el encargo como archivo junto a `meta`, así que esa ruta le llega. Para un debatiente de Kimi usa como carpeta de `meta` una temporal solo para ese lanzamiento, fuera de `<scratch>` y de `<debate>`, y muévela a `debate/lanzamientos/<ID>/` cuando termine.
+- Excepción, Kimi: `orq` le da el encargo como archivo junto a `meta`, así que esa ruta le llega. Para un debatiente de Kimi usa como carpeta de `meta` una temporal solo para ese lanzamiento, fuera de `<scratch>`, de `<debate>` y del scratchpad de sesión anunciado, y muévela a `debate/lanzamientos/<ID>/` cuando termine.
 - Cada ronda es una sesión nueva. No reanudes la de una ronda anterior ni des al debatiente sus informes previos: así tampoco sabe con certeza qué propuesta es suya.
 - `publico/` recibe el material de una ronda justo antes de abrirla. En R1 no contiene nada de otro debatiente.
 - `repo` es la raíz git del producto y el resto se añade con `add_dir`. `orq lanzar` ya permite en Codex un directorio que no es git y ya añade las raíces de skills en Antigravity y Kimi.
@@ -165,7 +165,7 @@ El ligero consolida, no copia: resume y remite a cada especificación o acta por
 El documento se entrega en la ruta del encargo o, si no la dice, en `<debate>/documento-final.md`. Después comprueba tú:
 
 - el producto coincide con la instantánea de R0, salvo el documento si va dentro;
-- no aparece ningún nombre de familia, modelo o proveedor como participante;
+- no aparece ningún nombre de familia, modelo o proveedor. Solo si el encargo pide analizar modelos pueden aparecer esos, como objeto del tema y nunca como participantes;
 - están todas las secciones, los votos y sumas coinciden con las actas, y los ejemplos copiados de la especificación son idénticos a ella.
 
 ### Revisión independiente
@@ -187,8 +187,9 @@ Solo si el encargo lo pide. Con el documento aprobado, genera el prompt con la s
 - **Puntos de una familia.** Cada papeleta le da la mejor puntuación entre sus propuestas, no la suma, para que tener más propuestas no dé ventaja.
 - **Voto propio.** Es el que un debatiente da a una propuesta escrita por él. No cuenta: en una familia con propuestas suyas y de otros vale la mejor puntuación entre las que no escribió. Haz el recuento con y sin votos propios, decide sin ellos y pon los dos totales en el acta. No pidas al debatiente que evite votarse, porque delataría qué es suyo.
 - **Desempate entre familias**, en orden: más primeros puestos sin votos propios; mayor total con votos propios; menos objeciones bloqueantes comprobadas; y decisión del moderador con los criterios del contrato, en su orden.
-- **Desempate en R4.** Gana la opción más votada aunque no llegue a la mitad. En un empate, incluido el 1–1 de dos debatientes, decide el moderador con los criterios del contrato, en su orden, y con la opción más simple si siguen igualadas. El acta lo llama «desempate del moderador», con su motivo, y registra el disenso.
-- **Un solo votante en R4**, porque `Rondas` excluye a los demás: no hay mayoría. Su voto y su motivo constan en el acta, y decide el moderador con los criterios del contrato. Si se aparta del voto, lo registra como disenso.
+- **Mayoría en R4.** Con dos o más votos válidos, gana la opción que reúne más de la mitad. Las abstenciones no cuentan.
+- **R4 sin mayoría**, como un 1–1 o un 2–1–1: decide el moderador entre las opciones votadas, con los criterios del contrato, en su orden, y con la más simple si siguen igualadas. El acta lo llama «decisión del moderador sin mayoría», con su motivo, y registra los disensos.
+- **Un solo voto válido en R4**, porque `Rondas` excluye a los demás o se abstienen: es consultivo. Consta en el acta con su motivo, y decide el moderador entre todas las opciones con los mismos criterios. Si se aparta del voto, lo registra como disenso.
 - **Papeleta no válida** (puntos repetidos, propuesta inexistente): una corrección al mismo debatiente. Si vuelve a fallar, cuenta como abstención.
 
 ## Actas
@@ -203,7 +204,10 @@ Mide tú cada entrega al recibirla (`(Get-Item <archivo>).Length`) y escribe `me
 
 - Hasta un 10 % por encima: se acepta y se anota.
 - Más de un 10 %: se devuelve una vez a su autor, solo para recortar.
-- Si vuelve a pasarse: el ligero recorta ejemplos y repeticiones, nunca decisiones, y tú bajas `cumplimiento_instrucciones` en la evaluación. Mide otra vez: si aún no cabe sin quitar decisiones, acéptala y anota el exceso en el acta.
+- Si vuelve a pasarse: el ligero recorta ejemplos y repeticiones, nunca decisiones, y tú bajas `cumplimiento_instrucciones` en la evaluación. Mide otra vez.
+- Si tras ese recorte aún supera el margen, recházala. Una propuesta no pasa a R2, unos votos o una crítica cuentan como abstención y una validación pasa su checklist al revisor. Una especificación o el documento se marcan «incompleto» y el resultado no se entrega como aprobado.
+
+La última medida consta siempre en la evaluación y en el acta.
 
 ## Lanzamientos, cuotas y registro
 
