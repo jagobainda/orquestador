@@ -165,7 +165,7 @@ El ligero consolida, no copia: resume y remite a cada especificación o acta por
 El documento se entrega en la ruta del encargo o, si no la dice, en `<debate>/documento-final.md`. Después comprueba tú:
 
 - el producto coincide con la instantánea de R0, salvo el documento si va dentro;
-- no aparece ningún nombre de familia, modelo o proveedor. Solo si el encargo pide analizar modelos pueden aparecer esos, como objeto del tema y nunca como participantes;
+- no aparece ningún nombre de familia, modelo o proveedor. Si el tema trata de modelos, el documento los cita como M1, M2… y la equivalencia no va en él, sino en el resumen al usuario;
 - están todas las secciones, los votos y sumas coinciden con las actas, y los ejemplos copiados de la especificación son idénticos a ella.
 
 ### Revisión independiente
@@ -190,6 +190,7 @@ Solo si el encargo lo pide. Con el documento aprobado, genera el prompt con la s
 - **Mayoría en R4.** Con dos o más votos válidos, gana la opción que reúne más de la mitad. Las abstenciones no cuentan.
 - **R4 sin mayoría**, como un 1–1 o un 2–1–1: decide el moderador entre las opciones votadas, con los criterios del contrato, en su orden, y con la más simple si siguen igualadas. El acta lo llama «decisión del moderador sin mayoría», con su motivo, y registra los disensos.
 - **Un solo voto válido en R4**, porque `Rondas` excluye a los demás o se abstienen: es consultivo. Consta en el acta con su motivo, y decide el moderador entre todas las opciones con los mismos criterios. Si se aparta del voto, lo registra como disenso.
+- **Ningún voto válido en un punto de R4:** decide el moderador entre todas las opciones con los mismos criterios, y el acta lo anota.
 - **Papeleta no válida** (puntos repetidos, propuesta inexistente): una corrección al mismo debatiente. Si vuelve a fallar, cuenta como abstención.
 
 ## Actas
