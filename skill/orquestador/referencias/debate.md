@@ -195,7 +195,7 @@ Cada acta completa lleva: participantes por letra y ausencias, papeletas o votos
 
 ## Topes de tamaño
 
-Fija los topes en el contrato, en bytes. Punto de partida: 6 KB por propuesta, 12 KB por crítica, 1 KB por punto de R4, 20 KB por especificación y 4 KB por su anexo, 6 KB por validación y 40 KB para el documento final.
+Fija los topes en el contrato, en bytes y con su margen del 10 %. Punto de partida: 6 KB por propuesta, 12 KB por crítica, 1 KB por punto de R4, 20 KB por especificación y 4 KB por su anexo, 6 KB por validación y 40 KB para el documento final.
 
 Mide tú cada entrega al recibirla (`(Get-Item <archivo>).Length`) y escribe `medido/tope` en las notas de la evaluación. No te fíes del tamaño que declare el autor.
 

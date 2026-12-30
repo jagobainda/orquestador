@@ -58,7 +58,7 @@ A un Agent de Claude pídele que escriba la entrega en su ruta, por partes si es
 5. Criterio de familia: mismo mecanismo para la decisión central, que es <...>.
 6. Formato de salida: <estructura exacta del entregable y de las especificaciones>
 7. Datos de ejemplo: <un único juego de datos para los ejemplos de todas las propuestas>.
-8. Topes en bytes: propuesta <n>, crítica <n>, punto de R4 <n>, especificación <n>, anexo <n>, validación <n>, documento <n>.
+8. Topes en bytes, con un margen del 10 %: propuesta <n>, crítica <n>, punto de R4 <n>, especificación <n>, anexo <n>, validación <n>, documento <n>.
 ```
 
 Una versión posterior añade, por cada cambio, una sección con letra:
